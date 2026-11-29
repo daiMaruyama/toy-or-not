@@ -705,7 +705,10 @@ namespace
 
 		bool ClickTitle(FName ButtonName)
 		{
-			auto* Button = Title.IsValid() ? Cast<UButton>(Title->WidgetTree->FindWidget(ButtonName)) : nullptr;
+			UWidget* Widget = Title.IsValid() ? Title->WidgetTree->FindWidget(ButtonName) : nullptr;
+			auto* Button = Cast<UButton>(Widget);
+			// 部品（UTBPaperButton）は、中のボタンを押す。
+			if (auto* Part = Cast<UTBPaperButton>(Widget)) Button = Part->GetButton();
 			if (!Test->TestNotNull(*ButtonName.ToString(), Button)) return false;
 			Button->OnClicked.Broadcast();
 			return true;
@@ -892,7 +895,7 @@ namespace
 				Name = TEXT("02-how-to-play-human");
 				break;
 			case 2:
-				if (!ClickTitle(TEXT("CloseHelp")) || !ClickTitle(TEXT("FindButton"))) return false;
+				if (!ClickTitle(TEXT("HelpCloseButton")) || !ClickTitle(TEXT("FindButton"))) return false;
 				Test->TestTrue(TEXT("Room finder reveals session cards"), Title->AreRoomCardsShown());
 				Name = TEXT("03-room-finder");
 				break;

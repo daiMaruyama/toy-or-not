@@ -99,7 +99,7 @@ bool FTBTitleStoryTest::RunTest(const FString& Parameters)
 	};
 	auto Open = [&]
 	{
-		auto* Menu = CreateWidget<UTBTitleMenu>(PC);
+		auto* Menu = UTBTitleMenu::Create(PC);
 		Menu->AddToViewport();
 		return Menu;
 	};

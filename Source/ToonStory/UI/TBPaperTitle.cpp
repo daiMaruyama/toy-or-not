@@ -2,6 +2,9 @@
 
 #include "UI/TBUIText.h"
 #include "UI/TBTitleMenu.h"
+#include "UI/TBPaperButtonWidget.h"
+#include "UI/TBHelpBadge.h"
+#include "ToonStory.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "Core/TBSession.h"
 #include "Blueprint/WidgetTree.h"
@@ -23,45 +26,27 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "InputCoreTypes.h"
 
-void UTBTitleMenu::BuildPaperLayout()
+bool UTBTitleMenu::BuildPaperLayout()
 {
-	PaperFont = TBPaper::Font(this);
-	LogoFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
-	// WBP が Root、TitleScale、TitleCanvas を置いていればそれを使う。足りなければ、ここで全部作る。
+	// 見た目は WBP_TitleMenu が持つ。置くべき物が無ければ、エラーを記録して作らない。
 	auto* Root = Cast<UCanvasPanel>(WidgetTree->RootWidget);
 	UScaleBox* Scale = TitleScale;
 	UCanvasPanel* Canvas = TitleCanvas;
-	if (Root && Scale && Canvas)
+	const bool bQuitReady = MenuLayer && QuitOverlay && QuitPrompt && QuitBackButton && QuitEndButton;
+	const bool bHelpReady = HelpOverlay && HelpComic && HelpHeading && HelpGoal && HelpToyTab && HelpHumanTab && HelpCloseButton &&
+	    HelpBadge1 && HelpBadge2 && HelpBadge3 && HelpSpeech1 && HelpSpeech2 && HelpSpeech3;
+	if (!Root || !Scale || !Canvas || !bQuitReady || !bHelpReady)
 	{
-		// 暗幕の上に重ねるので、いったん外して、あとで MenuLayer に入れ直す。
-		Scale->RemoveFromParent();
-		// 配置の基準の枠は 1600×900 に固定する。WBP の上書きが効いていなくても、中身の大きさで枠が変わらない。
-		if (auto* Size = Cast<USizeBox>(Canvas->GetParent()))
-		{
-			Size->SetWidthOverride(1600);
-			Size->SetHeightOverride(900);
-		}
+		UE_LOG(LogToonStory, Error, TEXT("WBP_TitleMenu に、BindWidget の部品（Root・TitleScale・TitleCanvas・終了の確認・遊び方）が足りないので、タイトルの画面を作らない"));
+		return false;
 	}
-	else
+	PaperFont = TBPaper::Font(this);
+	LogoFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
+	// 配置の基準の枠は 1600×900 に固定する。WBP の上書きが効いていなくても、中身の大きさで枠が変わらない。
+	if (auto* Size = Cast<USizeBox>(Canvas->GetParent()))
 	{
-		// 古いツリーは捨てるので、WBPのバインドも外す。
-		HostButton = nullptr;
-		FindButton = nullptr;
-		HelpButton = nullptr;
-		OptionsButton = nullptr;
-		QuitButton = nullptr;
-		LogoImage = nullptr;
-		Root = WidgetTree->ConstructWidget<UCanvasPanel>();
-		WidgetTree->RootWidget = Root;
-		Scale = WidgetTree->ConstructWidget<UScaleBox>();
-		Scale->SetStretch(EStretch::ScaleToFit);
-		auto* Size = WidgetTree->ConstructWidget<USizeBox>();
-		// 配置の基準は 16:9 の 1600×900。画面の比率が違っても、この枠ごと収めるので切れない。
 		Size->SetWidthOverride(1600);
 		Size->SetHeightOverride(900);
-		Scale->SetContent(Size);
-		Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
-		Size->SetContent(Canvas);
 	}
 	auto Fill = [&](UWidget* Widget)
 	{
@@ -75,13 +60,6 @@ void UTBTitleMenu::BuildPaperLayout()
 		Slot->SetPosition(FVector2D(X, Y));
 		Slot->SetSize(FVector2D(W, H));
 	};
-	// 後ろの3D（ループの映像）が主役なので、暗幕は敷かない。
-	auto* Layer = WidgetTree->ConstructWidget<UCanvasPanel>();
-	MenuLayer = Layer;
-	Fill(Layer);
-	auto* ScaleSlot = Layer->AddChildToCanvas(Scale);
-	ScaleSlot->SetAnchors(FAnchors(0, 0, 1, 1));
-	ScaleSlot->SetOffsets(FMargin(0));
 	auto Label = [&](const FText& Text, int32 FontSize, FLinearColor Color, bool Logo = false, FName Name = NAME_None)
 	{
 		auto* L = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
@@ -253,88 +231,37 @@ void UTBTitleMenu::BuildPaperLayout()
 	JoinButton->OnClicked.AddDynamic(this, &ThisClass::Join);
 	SetRoomCardsShown(false);
 
-	QuitOverlay = NewPopup(1280, 720, TBPaper::PrintInk.CopyWithNewOpacity(.63f));
-	Face(FSlateRoundedBoxBrush(TBPaper::PrintInk, 0.f), 432, 280, 424, 164);
-	Face(FSlateRoundedBoxBrush(TBPaper::PrintCream, 1.f, TBPaper::PrintInk, 2.f), 428, 276, 424, 164);
-	auto* QuitPrompt = Label(TBText::Get(TEXT("Root.Title.ConfirmQuit")), 18, TBPaper::PrintInk, true);
-	Place(QuitPrompt, 453, 303, 374, 48);
-	CancelQuitButton = DialogButton(TEXT("CancelQuit"), TEXT("Root.Common.Back"), 573, 369, 114, TBPaper::PrintCream);
-	auto* End = DialogButton(TEXT("ConfirmQuit"), TEXT("Root.Title.QuitShort"), 701, 369, 124, TBPaper::PrintHoney);
+	// 終了の確認。見た目と配置は WBP_TitleMenu の QuitOverlay が持つ。ここは文字と操作を結ぶだけ。
+	QuitPrompt->SetText(TBText::Get(TEXT("Root.Title.ConfirmQuit")));
+	QuitBackButton->SetCaption(TBText::Get(TEXT("Root.Common.Back")));
+	QuitEndButton->SetCaption(TBText::Get(TEXT("Root.Title.QuitShort")));
+	CancelQuitButton = QuitBackButton->GetButton();
+	CancelQuitButton->OnHovered.AddDynamic(this, &ThisClass::Hover);
 	CancelQuitButton->OnClicked.AddDynamic(this, &ThisClass::CancelQuit);
-	End->OnClicked.AddDynamic(this, &ThisClass::Quit);
-	QuitOverlay->SetVisibility(ESlateVisibility::Collapsed);
+	QuitEndButton->GetButton()->OnHovered.AddDynamic(this, &ThisClass::Hover);
+	QuitEndButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::Quit);
 
-	// The two text-free photo plates share the same 1230 x 771 print layout.
-	HelpOverlay = NewPopup(1440, 810, TBPaper::PrintInk.CopyWithNewOpacity(.81f));
-	auto* Page = WidgetTree->ConstructWidget<UCanvasPanel>();
-	Place(Page, 105, 20, 1230, 771);
-	Canvas = Page;
-	HelpComic = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("HelpComic"));
-	HelpComic->SetVisibility(ESlateVisibility::HitTestInvisible);
-	Place(HelpComic, 0, 0, 1230, 771);
-
-	auto FitLabel = [&](UTextBlock* Text, float X, float Y, float Width, float Height,
-	                    EHorizontalAlignment Alignment)
+	// 遊び方。見た目と配置は WBP_TitleMenu の HelpOverlay が持つ。ここは文字と操作を結ぶだけ。
+	HelpHeading->SetText(TBText::Get(TEXT("Root.Title.Help")));
+	HelpToyTab->SetCaption(TBText::Get(TEXT("Root.Help.ToyTab")));
+	HelpHumanTab->SetCaption(TBText::Get(TEXT("Root.Help.HumanTab")));
+	HelpCloseButton->SetCaption(TBText::Get(TEXT("Root.Help.Close")));
+	HelpToyButton = HelpToyTab->GetButton();
+	HelpHumanButton = HelpHumanTab->GetButton();
+	HelpBadges = {HelpBadge1, HelpBadge2, HelpBadge3};
+	HelpSpeech = {HelpSpeech1, HelpSpeech2, HelpSpeech3};
+	for (int32 Index = 0; Index < HelpBadges.Num(); ++Index)
 	{
-		Text->SetAutoWrapText(false);
-		auto* Fit = WidgetTree->ConstructWidget<UScaleBox>();
-		Fit->SetStretch(EStretch::ScaleToFit);
-		Fit->SetStretchDirection(EStretchDirection::DownOnly);
-		Fit->SetContent(Text);
-		auto* Slot = CastChecked<UScaleBoxSlot>(Text->Slot);
-		Slot->SetHorizontalAlignment(Alignment);
-		Slot->SetVerticalAlignment(VAlign_Center);
-		Fit->SetVisibility(ESlateVisibility::HitTestInvisible);
-		Place(Fit, X, Y, Width, Height);
-		return Fit;
-	};
-	FitLabel(Label(TBText::Get(TEXT("Root.Title.Help")), 23, TBPaper::PrintInk, true),
-	    43, 28, 328, 43, HAlign_Left);
-	HelpToyTab = DialogButton(TEXT("HelpToyTab"), TEXT("Root.Help.ToyTab"), 967, 28, 104, TBPaper::PrintCream);
-	HelpHumanTab = DialogButton(TEXT("HelpHumanTab"), TEXT("Root.Help.HumanTab"), 1070, 28, 116, TBPaper::PrintCream);
-	HelpToyTab->OnClicked.AddDynamic(this, &ThisClass::ShowToyHelp);
-	HelpHumanTab->OnClicked.AddDynamic(this, &ThisClass::ShowHumanHelp);
-
-	HelpGoal = Label(FText::GetEmpty(), 33, TBPaper::PrintInk, true, TEXT("HelpGoal"));
-	FitLabel(HelpGoal, 43, 106, 294, 112, HAlign_Left);
-
-	auto* HandFont = TBPaper::Font(this, TBPaper::EFontRole::Hand);
-	for (int32 Index = 0; Index < 3; ++Index)
-	{
-		const bool bPhotoOnRight = Index == 1;
-		const float Top = 111.f + 196.f * Index;
-		auto* Badge = WidgetTree->ConstructWidget<UBorder>();
-		Badge->SetBrush(FSlateRoundedBoxBrush(TBPaper::PrintInk, 0.f));
-		Badge->SetPadding(FMargin(8.f, 3.f, 12.f, 4.f));
-		Badge->SetVisibility(ESlateVisibility::HitTestInvisible);
-		auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
-		Badge->SetContent(Row);
-		auto* Number = Label(FText::AsCultureInvariant(FString::Printf(TEXT("%02d"), Index + 1)), 10, TBPaper::PrintHoney, true);
-		Number->SetAutoWrapText(false);
-		auto* NumberSlot = Row->AddChildToHorizontalBox(Number);
-		NumberSlot->SetPadding(FMargin(0, 0, 7, 0));
-		NumberSlot->SetVerticalAlignment(VAlign_Center);
-		auto* Caption = Label(FText::GetEmpty(), 12, TBPaper::PrintCream, true,
-		    FName(*FString::Printf(TEXT("HelpCaption%d"), Index + 1)));
-		Caption->SetAutoWrapText(false);
-		Row->AddChildToHorizontalBox(Caption);
-		HelpCaptions.Add(Caption);
-		auto* BadgeSlot = Page->AddChildToCanvas(Badge);
-		BadgeSlot->SetPosition(FVector2D(bPhotoOnRight ? 640 : 396, Top + 3));
-		BadgeSlot->SetAutoSize(true);
-
-		auto* Line = Label(FText::GetEmpty(), 18, TBPaper::PrintInk, false,
-		    FName(*FString::Printf(TEXT("HelpSpeech%d"), Index + 1)));
-		Line->SetFont(FSlateFontInfo(HandFont, 18));
-		Line->SetJustification(ETextJustify::Center);
-		HelpSpeech.Add(Line);
-		// Keep all lines inside the oval even when a translation needs more horizontal space.
-		auto* SpeechFit = FitLabel(Line, bPhotoOnRight ? 443 : 977, Top + 56.5f, 160, 70, HAlign_Center);
-		SpeechFit->SetRenderTransformAngle(bPhotoOnRight ? 3.f : -3.f);
+		HelpBadges[Index]->SetNumber(Index + 1);
 	}
-	auto* CloseHelpButton = DialogButton(TEXT("CloseHelp"), TEXT("Root.Help.Close"), 1100, 714, 86, TBPaper::PrintCream);
-	CloseHelpButton->OnClicked.AddDynamic(this, &ThisClass::CloseHelp);
-	HelpOverlay->SetVisibility(ESlateVisibility::Collapsed);
+	for (UButton* Button : {HelpToyButton.Get(), HelpHumanButton.Get(), HelpCloseButton->GetButton()})
+	{
+		Button->OnHovered.AddDynamic(this, &ThisClass::Hover);
+	}
+	HelpToyButton->OnClicked.AddDynamic(this, &ThisClass::ShowToyHelp);
+	HelpHumanButton->OnClicked.AddDynamic(this, &ThisClass::ShowHumanHelp);
+	HelpCloseButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::CloseHelp);
+	return true;
 }
 
 void UTBTitleMenu::AskQuit()
@@ -358,14 +285,15 @@ void UTBTitleMenu::Quit()
 
 void UTBTitleMenu::RefreshHelpText()
 {
-	HelpToyTab->SetStyle(TBPaper::PrintButtonStyle(bHumanHelp ? TBPaper::PrintCream : TBPaper::PrintHoney));
-	HelpHumanTab->SetStyle(TBPaper::PrintButtonStyle(bHumanHelp ? TBPaper::PrintAqua : TBPaper::PrintCream));
+	// 選ばれたタブの見た目は WBP の層が持つ。ここでは出し入れだけ。
+	HelpToyTab->SetSelected(!bHumanHelp);
+	HelpHumanTab->SetSelected(bHumanHelp);
 	HelpGoal->SetText(TBText::Get(bHumanHelp ? TEXT("Root.Help.HumanGoal") : TEXT("Root.Help.ToyGoal")));
 	const TCHAR* Role = bHumanHelp ? TEXT("Human") : TEXT("Toy");
-	for (int32 Index = 0; Index < HelpCaptions.Num(); ++Index)
+	for (int32 Index = 0; Index < HelpBadges.Num(); ++Index)
 	{
 		const FString Prefix = FString::Printf(TEXT("Root.Help.%s.Panel%d."), Role, Index + 1);
-		HelpCaptions[Index]->SetText(TBText::Get(*(Prefix + TEXT("Caption"))));
+		HelpBadges[Index]->SetCaption(TBText::Get(*(Prefix + TEXT("Caption"))));
 		HelpSpeech[Index]->SetText(TBText::Get(*(Prefix + TEXT("Speech"))));
 	}
 	HelpComic->SetBrushFromTexture(TBPaper::Art(bHumanHelp ? TEXT("GuideHuman") : TEXT("GuideToy")));
@@ -375,14 +303,14 @@ void UTBTitleMenu::ShowToyHelp()
 {
 	bHumanHelp = false;
 	RefreshHelpText();
-	HelpToyTab->SetKeyboardFocus();
+	HelpToyButton->SetKeyboardFocus();
 }
 
 void UTBTitleMenu::ShowHumanHelp()
 {
 	bHumanHelp = true;
 	RefreshHelpText();
-	HelpHumanTab->SetKeyboardFocus();
+	HelpHumanButton->SetKeyboardFocus();
 }
 
 void UTBTitleMenu::Help()
@@ -401,6 +329,7 @@ void UTBTitleMenu::CloseHelp()
 
 FReply UTBTitleMenu::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent)
 {
+	if (!bLayoutReady) return Super::NativeOnPreviewKeyDown(Geometry, KeyEvent);
 	if (UTBLoadingScreenSubsystem::IsCovering(GetGameInstance())) return FReply::Handled();
 	// 音量・再生などのメディアキーは UE のキーにない（無効なキーで届く）。これでは飛ばさない。
 	if (State == EState::Story && KeyEvent.GetKey().IsValid())
@@ -418,7 +347,7 @@ FReply UTBTitleMenu::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKe
 			CloseHelp();
 			return FReply::Handled();
 		}
-		if (HelpToyTab->HasKeyboardFocus() || HelpHumanTab->HasKeyboardFocus())
+		if (HelpToyButton->HasKeyboardFocus() || HelpHumanButton->HasKeyboardFocus())
 		{
 			if (Key == EKeys::Left || Key == EKeys::Gamepad_DPad_Left) { ShowToyHelp(); return FReply::Handled(); }
 			if (Key == EKeys::Right || Key == EKeys::Gamepad_DPad_Right) { ShowHumanHelp(); return FReply::Handled(); }

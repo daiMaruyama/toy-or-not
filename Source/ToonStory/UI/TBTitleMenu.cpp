@@ -1,6 +1,7 @@
 ﻿// Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "UI/TBTitleMenu.h"
+#include "ToonStory.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "UI/TBUIText.h"
 #include "UI/TBStoryCaption.h"
@@ -25,11 +26,27 @@
 #include "Components/Image.h"
 #include "Framework/Application/SlateApplication.h"
 
+UTBTitleMenu* UTBTitleMenu::Create(APlayerController* Owner)
+{
+	const TCHAR* Path = TEXT("/Game/UI/Designer/WBP_TitleMenu.WBP_TitleMenu_C");
+	UClass* MenuClass = Owner ? LoadClass<UTBTitleMenu>(nullptr, Path, nullptr, LOAD_Quiet | LOAD_NoWarn) : nullptr;
+	if (Owner && !MenuClass)
+	{
+		UE_LOG(LogToonStory, Error, TEXT("%s が読めないので、タイトルのメニューを出さない"), Path);
+	}
+	return MenuClass ? CreateWidget<UTBTitleMenu>(Owner, MenuClass) : nullptr;
+}
+
 void UTBTitleMenu::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 	SetIsFocusable(true);
-	BuildPaperLayout();
+	bLayoutReady = BuildPaperLayout();
+	if (!bLayoutReady)
+	{
+		SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
 	// 寸劇を飛ばしたときに一瞬挟む黒。いちばん手前に重ねる。
 	if (auto* Root = Cast<UCanvasPanel>(WidgetTree->RootWidget))
 	{
@@ -55,6 +72,7 @@ void UTBTitleMenu::SetSkipHintShown(bool bShown)
 void UTBTitleMenu::NativeConstruct()
 {
 	Super::NativeConstruct();
+	if (!bLayoutReady) return;
 	Session = GetGameInstance()->GetSubsystem<UTBSession>();
 	if (Session) Session->Changed.AddUniqueDynamic(this, &ThisClass::Refresh);
 	Refresh(); // A late subscriber also needs the current state.
@@ -235,6 +253,7 @@ void UTBTitleMenu::EnterMenu(bool bBeforeStoryEnd)
 
 FReply UTBTitleMenu::NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& MouseEvent)
 {
+	if (!bLayoutReady) return Super::NativeOnPreviewMouseButtonDown(Geometry, MouseEvent);
 	if (UTBLoadingScreenSubsystem::IsCovering(GetGameInstance())) return FReply::Handled();
 	if (State == EState::Story)
 	{
@@ -247,6 +266,7 @@ FReply UTBTitleMenu::NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, c
 
 FReply UTBTitleMenu::NativeOnAnalogValueChanged(const FGeometry& Geometry, const FAnalogInputEvent& InputEvent)
 {
+	if (!bLayoutReady) return Super::NativeOnAnalogValueChanged(Geometry, InputEvent);
 	if (UTBLoadingScreenSubsystem::IsCovering(GetGameInstance())) return FReply::Handled();
 	if (State == EState::Story && FMath::Abs(InputEvent.GetAnalogValue()) > .5f)
 	{
@@ -266,6 +286,7 @@ void UTBTitleMenu::NativeDestruct()
 void UTBTitleMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
+	if (!bLayoutReady) return;
 	if (LanguageRevision != TBText::GetRevision())
 	{
 		LanguageRevision = TBText::GetRevision();

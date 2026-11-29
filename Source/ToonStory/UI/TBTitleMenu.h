@@ -5,6 +5,7 @@
 #include "Blueprint/UserWidget.h"
 #include "TBTitleMenu.generated.h"
 
+class APlayerController;
 class UTBSession;
 class UButton;
 class UTextBlock;
@@ -22,6 +23,8 @@ public:
 		Story, // 寸劇の終わり際にメニューを重ねる
 		Menu,  // メニューをフェードで出す。後ろでは部屋の様子がループする
 	};
+	// WBP_TitleMenu から作る。WBP が読めないときは、エラーを記録して nullptr を返す。
+	static UTBTitleMenu* Create(APlayerController* Owner);
 	EState GetState() const
 	{
 		return State;
@@ -82,9 +85,32 @@ protected:
 	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<class UImage> HelpBurst;
 	// 寸劇の字幕とスキップの案内（WBP_StoryCaption）。WBP_TitleMenuの中に置く。
 	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<class UTBStoryCaption> StoryCaption;
+	// メニュー全体の層（TitleScale を入れる）。フェードで見え方が変わる。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UWidget> MenuLayer;
+	// 終了の確認。見た目と配置は WBP が持つ。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UWidget> QuitOverlay;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> QuitPrompt;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBPaperButton> QuitBackButton;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBPaperButton> QuitEndButton;
+	// 遊び方。見た目と配置は WBP が持つ。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UWidget> HelpOverlay;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UImage> HelpComic;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> HelpHeading;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> HelpGoal;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBPaperButton> HelpToyTab;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBPaperButton> HelpHumanTab;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBPaperButton> HelpCloseButton;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBHelpBadge> HelpBadge1;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBHelpBadge> HelpBadge2;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBHelpBadge> HelpBadge3;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> HelpSpeech1;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> HelpSpeech2;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> HelpSpeech3;
 
 private:
-	void BuildPaperLayout();
+	// WBP に必要な部品が無いときは、エラーを記録して false を返す（画面は作らない）。
+	bool BuildPaperLayout();
+	bool bLayoutReady = false;
 	void EnterMenu(bool bBeforeStoryEnd = false);
 	bool bOpeningOverlap = false;
 	// 寸劇を流さずメニューへ入るとき、寸劇を最後のコマの状態にする。
@@ -107,7 +133,6 @@ private:
 	uint32 LanguageRevision = 0;
 	TWeakObjectPtr<class ALevelSequenceActor> StoryActor;
 	UPROPERTY(Transient) TObjectPtr<UWidget> Blackout;
-	UPROPERTY(Transient) TObjectPtr<UWidget> MenuLayer;
 	UPROPERTY(Transient) TObjectPtr<UWidget> TitlePrintSheet;
 	void SetSkipHintShown(bool bShown);
 	UPROPERTY(Transient) TObjectPtr<UWidget> FinderOverlay;
@@ -129,7 +154,6 @@ private:
 	void Quit();
 	UFUNCTION() void AskQuit();
 	UFUNCTION() void CancelQuit();
-	UPROPERTY(Transient) TObjectPtr<UWidget> QuitOverlay;
 	UPROPERTY(Transient) TObjectPtr<UButton> CancelQuitButton;
 	UFUNCTION()
 	void Help();
@@ -139,14 +163,12 @@ private:
 	// 陣営を切り替えたら、その漫画と遊び方を一緒に更新する。
 	void RefreshHelpText();
 	bool bHumanHelp = false;
-	UPROPERTY(Transient) TObjectPtr<UButton> HelpToyTab;
-	UPROPERTY(Transient) TObjectPtr<UButton> HelpHumanTab;
-	UPROPERTY(Transient) TObjectPtr<class UImage> HelpComic;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> HelpGoal;
-	UPROPERTY(Transient) TArray<TObjectPtr<UTextBlock>> HelpCaptions;
+	// タブの中のボタン。左右キーで切り替えるとき、どちらにフォーカスがあるかを見る。
+	UPROPERTY(Transient) TObjectPtr<UButton> HelpToyButton;
+	UPROPERTY(Transient) TObjectPtr<UButton> HelpHumanButton;
+	UPROPERTY(Transient) TArray<TObjectPtr<class UTBHelpBadge>> HelpBadges;
 	UPROPERTY(Transient) TArray<TObjectPtr<UTextBlock>> HelpSpeech;
 	UPROPERTY(Transient) TObjectPtr<UWidget> TitleContent;
-	UPROPERTY(Transient) TObjectPtr<UWidget> HelpOverlay;
 	// オプション画面（UTBOptionsMenu）を開く。ロビー・試合中のメニューと同じ画面。
 	UFUNCTION() void OpenOptions();
 	TWeakObjectPtr<class UTBOptionsMenu> Options;
