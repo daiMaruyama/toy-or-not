@@ -870,7 +870,7 @@ void ATBController::UpdateChat()
 	}
 	if (!ChatBox)
 	{
-		ChatBox = CreateWidget<UTBChatBox>(this);
+		ChatBox = UTBChatBox::Create(this);
 		if (!ChatBox)
 		{
 			return;
