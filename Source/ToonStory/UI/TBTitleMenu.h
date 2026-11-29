@@ -106,6 +106,19 @@ protected:
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> HelpSpeech1;
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> HelpSpeech2;
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> HelpSpeech3;
+	// 部屋の一覧。見た目と配置は WBP が持つ。部屋の有無で、2 通りの配置（Rooms・Empty）を出し分ける。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UWidget> FinderOverlay;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> FinderHeading;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UWidget> FinderRoomsLayout;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UWidget> FinderEmptyLayout;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UScrollBox> RoomList;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> RoomHintText;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> RoomEmptyHintText;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBPaperButton> FinderBack;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBPaperButton> FinderRefresh;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBPaperButton> FinderJoin;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBPaperButton> FinderBackEmpty;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBPaperButton> FinderRefreshEmpty;
 
 private:
 	// WBP に必要な部品が無いときは、エラーを記録して false を返す（画面は作らない）。
@@ -135,15 +148,14 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UWidget> Blackout;
 	UPROPERTY(Transient) TObjectPtr<UWidget> TitlePrintSheet;
 	void SetSkipHintShown(bool bShown);
-	UPROPERTY(Transient) TObjectPtr<UWidget> FinderOverlay;
 	UPROPERTY(Transient) TObjectPtr<UTBSession> Session;
-	UPROPERTY(Transient) TObjectPtr<UButton> JoinButton;
-	UPROPERTY(Transient) TObjectPtr<UButton> RefreshRoomsButton;
-	UPROPERTY(Transient) TObjectPtr<UButton> BackFromFinderButton;
-	UPROPERTY(Transient) TObjectPtr<UScrollBox> RoomList;
+	UPROPERTY(Transient) TSubclassOf<class UTBRoomRow> RoomRowClass;
+	// 見えている配置のボタン。部屋があるときは Rooms の配置、ないときは Empty の配置。
+	UButton* ActiveBackButton() const;
+	UButton* ActiveRefreshButton() const;
+	void RefreshFinderText();
 	int32 SelectedRoom = INDEX_NONE;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> StatusText;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> RoomHintText;
 	UFUNCTION() void Refresh();
 	UFUNCTION() void Hover();
 	UFUNCTION() void Host();

@@ -4,6 +4,7 @@
 #include "UI/TBTitleMenu.h"
 #include "UI/TBPaperButtonWidget.h"
 #include "UI/TBHelpBadge.h"
+#include "UI/TBRoomRow.h"
 #include "ToonStory.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "Core/TBSession.h"
@@ -35,9 +36,11 @@ bool UTBTitleMenu::BuildPaperLayout()
 	const bool bQuitReady = MenuLayer && QuitOverlay && QuitPrompt && QuitBackButton && QuitEndButton;
 	const bool bHelpReady = HelpOverlay && HelpComic && HelpHeading && HelpGoal && HelpToyTab && HelpHumanTab && HelpCloseButton &&
 	    HelpBadge1 && HelpBadge2 && HelpBadge3 && HelpSpeech1 && HelpSpeech2 && HelpSpeech3;
-	if (!Root || !Scale || !Canvas || !bQuitReady || !bHelpReady)
+	const bool bFinderReady = FinderOverlay && FinderHeading && FinderRoomsLayout && FinderEmptyLayout && RoomList && RoomHintText &&
+	    RoomEmptyHintText && FinderBack && FinderRefresh && FinderJoin && FinderBackEmpty && FinderRefreshEmpty;
+	if (!Root || !Scale || !Canvas || !bQuitReady || !bHelpReady || !bFinderReady)
 	{
-		UE_LOG(LogToonStory, Error, TEXT("WBP_TitleMenu に、BindWidget の部品（Root・TitleScale・TitleCanvas・終了の確認・遊び方）が足りないので、タイトルの画面を作らない"));
+		UE_LOG(LogToonStory, Error, TEXT("WBP_TitleMenu に、BindWidget の部品（Root・TitleScale・TitleCanvas・終了の確認・遊び方・部屋の一覧）が足りないので、タイトルの画面を作らない"));
 		return false;
 	}
 	PaperFont = TBPaper::Font(this);
@@ -168,67 +171,23 @@ bool UTBTitleMenu::BuildPaperLayout()
 	HelpButton->OnClicked.AddDynamic(this, &ThisClass::Help);
 	OptionsButton->OnClicked.AddDynamic(this, &ThisClass::OpenOptions);
 	TitleContent = Scale;
-	auto NewPopup = [&](float Width = 1280, float Height = 800, FLinearColor Background = TBPaper::Ink.CopyWithNewOpacity(.62f))
+	// 部屋の一覧。見た目と配置は WBP_TitleMenu の FinderOverlay が持つ。ここは文字と操作を結ぶだけ。
+	RoomRowClass = LoadClass<UTBRoomRow>(nullptr, TEXT("/Game/UI/Designer/Parts/WBP_RoomRow.WBP_RoomRow_C"), nullptr, LOAD_Quiet | LOAD_NoWarn);
+	if (!RoomRowClass)
 	{
-		auto* Overlay = WidgetTree->ConstructWidget<UCanvasPanel>();
-		Fill(Overlay);
-		auto FillPopup = [&](UWidget* Widget)
-		{
-			auto* Slot = Overlay->AddChildToCanvas(Widget);
-			Slot->SetAnchors(FAnchors(0, 0, 1, 1));
-			Slot->SetOffsets(FMargin(0));
-		};
-		auto* Dim = WidgetTree->ConstructWidget<UImage>();
-		Dim->SetColorAndOpacity(Background);
-		FillPopup(Dim);
-		auto* PopupScale = WidgetTree->ConstructWidget<UScaleBox>();
-		PopupScale->SetStretch(EStretch::ScaleToFit);
-		FillPopup(PopupScale);
-		auto* PopupSize = WidgetTree->ConstructWidget<USizeBox>();
-		PopupSize->SetWidthOverride(Width);
-		PopupSize->SetHeightOverride(Height);
-		PopupScale->SetContent(PopupSize);
-		Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
-		PopupSize->SetContent(Canvas);
-		return Overlay;
-	};
-	auto Face = [&](const FSlateBrush& Brush, float X, float Y, float W, float H)
+		UE_LOG(LogToonStory, Error, TEXT("/Game/UI/Designer/Parts/WBP_RoomRow が読めないので、タイトルの画面を作らない"));
+		return false;
+	}
+	RefreshFinderText();
+	for (UTBPaperButton* Part : {FinderBack.Get(), FinderBackEmpty.Get(), FinderRefresh.Get(), FinderRefreshEmpty.Get(), FinderJoin.Get()})
 	{
-		auto* Panel = WidgetTree->ConstructWidget<UBorder>();
-		Panel->SetBrush(Brush);
-		Panel->SetVisibility(ESlateVisibility::HitTestInvisible);
-		Place(Panel, X, Y, W, H);
-		return Panel;
-	};
-	auto DialogButton = [&](const TCHAR* Name, const TCHAR* Key, float X, float Y, float W, FLinearColor Color)
-	{
-		auto* Button = AddButton(Name, TBText::Get(Key), X, Y, W);
-		Button->SetStyle(TBPaper::PrintButtonStyle(Color));
-		CastChecked<UTextBlock>(Button->GetContent())->SetFont(FSlateFontInfo(LogoFont, 13));
-		auto* Slot = CastChecked<UButtonSlot>(Button->GetContent()->Slot);
-		Slot->SetHorizontalAlignment(HAlign_Center);
-		Slot->SetVerticalAlignment(VAlign_Center);
-		return Button;
-	};
-	FinderOverlay = NewPopup(1280, 720, TBPaper::PrintInk.CopyWithNewOpacity(.63f));
-	Face(FSlateRoundedBoxBrush(TBPaper::PrintInk, 0.f), 427, 227, 430, 282);
-	Face(FSlateRoundedBoxBrush(TBPaper::PrintCream, 1.f, TBPaper::PrintInk, 2.f), 424, 223, 430, 282);
-	Face(FSlateRoundedBoxBrush(TBPaper::PrintHoney, 1.f, TBPaper::PrintInk, 2.f), 450, 248, 195, 45)->SetRenderTransformAngle(-1.f);
-	auto* FindCaption = Label(TBText::Get(TEXT("Root.Title.Find")), 18, TBPaper::PrintInk, true);
-	FindCaption->SetJustification(ETextJustify::Center);
-	Place(FindCaption, 451, 249, 192, 43);
-	RoomHintText = Label(FText::GetEmpty(), 13, TBPaper::PrintInk);
-	RoomHintText->SetJustification(ETextJustify::Center);
-	Place(RoomHintText, 447, 352, 385, 56);
-	RoomList = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("Rooms"));
-	RoomList->SetScrollbarThickness(FVector2D(5, 5));
-	Place(RoomList, 446, 304, 385, 123);
-	BackFromFinderButton = DialogButton(TEXT("BackFromFinder"), TEXT("Root.Common.Back"), 450, 437, 105, TBPaper::PrintCream);
-	RefreshRoomsButton = DialogButton(TEXT("RefreshRooms"), TEXT("Root.Title.Refresh"), 573, 437, 110, TBPaper::PrintHoney);
-	JoinButton = DialogButton(TEXT("Join"), TEXT("Root.Title.Join"), 697, 437, 132, TBPaper::PrintAqua);
-	BackFromFinderButton->OnClicked.AddDynamic(this, &ThisClass::CloseFinder);
-	RefreshRoomsButton->OnClicked.AddDynamic(this, &ThisClass::Find);
-	JoinButton->OnClicked.AddDynamic(this, &ThisClass::Join);
+		Part->GetButton()->OnHovered.AddDynamic(this, &ThisClass::Hover);
+	}
+	FinderBack->GetButton()->OnClicked.AddDynamic(this, &ThisClass::CloseFinder);
+	FinderBackEmpty->GetButton()->OnClicked.AddDynamic(this, &ThisClass::CloseFinder);
+	FinderRefresh->GetButton()->OnClicked.AddDynamic(this, &ThisClass::Find);
+	FinderRefreshEmpty->GetButton()->OnClicked.AddDynamic(this, &ThisClass::Find);
+	FinderJoin->GetButton()->OnClicked.AddDynamic(this, &ThisClass::Join);
 	SetRoomCardsShown(false);
 
 	// 終了の確認。見た目と配置は WBP_TitleMenu の QuitOverlay が持つ。ここは文字と操作を結ぶだけ。

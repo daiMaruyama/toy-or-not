@@ -5,6 +5,8 @@
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "UI/TBUIText.h"
 #include "UI/TBStoryCaption.h"
+#include "UI/TBRoomRow.h"
+#include "UI/TBPaperButtonWidget.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Core/TBSession.h"
 #include "Core/TBTitleStory.h"
@@ -332,56 +334,74 @@ void UTBTitleMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	}
 }
 
+UButton* UTBTitleMenu::ActiveBackButton() const
+{
+	return (FinderRoomsLayout->IsVisible() ? FinderBack : FinderBackEmpty)->GetButton();
+}
+
+UButton* UTBTitleMenu::ActiveRefreshButton() const
+{
+	return (FinderRoomsLayout->IsVisible() ? FinderRefresh : FinderRefreshEmpty)->GetButton();
+}
+
+void UTBTitleMenu::RefreshFinderText()
+{
+	FinderHeading->SetText(TBText::Get(TEXT("Root.Title.Find")));
+	for (UTBPaperButton* Back : {FinderBack.Get(), FinderBackEmpty.Get()})
+	{
+		Back->SetCaption(TBText::Get(TEXT("Root.Common.Back")));
+	}
+	for (UTBPaperButton* Refresh : {FinderRefresh.Get(), FinderRefreshEmpty.Get()})
+	{
+		Refresh->SetCaption(TBText::Get(TEXT("Root.Title.Refresh")));
+	}
+	FinderJoin->SetCaption(TBText::Get(TEXT("Root.Title.Join")));
+}
+
 void UTBTitleMenu::Refresh()
 {
 	if (!Session) return;
 	const bool Ready = !Session->IsBusy();
 	HostButton->SetIsEnabled(Ready);
 	FindButton->SetIsEnabled(Ready);
-	RefreshRoomsButton->SetIsEnabled(Ready);
+	FinderRefresh->GetButton()->SetIsEnabled(Ready);
+	FinderRefreshEmpty->GetButton()->SetIsEnabled(Ready);
 	const bool bRestoreRowFocus = bRoomCardsShown && RoomList->HasFocusedDescendants();
+	const bool bBackHadFocus = FinderBack->GetButton()->HasKeyboardFocus() || FinderBackEmpty->GetButton()->HasKeyboardFocus();
+	const bool bRefreshHadFocus = FinderRefresh->GetButton()->HasKeyboardFocus() || FinderRefreshEmpty->GetButton()->HasKeyboardFocus();
 	RoomList->SetIsEnabled(Ready);
 	RoomList->ClearChildren();
 	SelectedRoom = Session->Rooms.IsEmpty() ? INDEX_NONE : FMath::Clamp(SelectedRoom, 0, Session->Rooms.Num() - 1);
-	FCheckBoxStyle RowStyle;
-	const FSlateRoundedBoxBrush Normal(TBPaper::Paper, 7.f, TBPaper::Outline.CopyWithNewOpacity(.55f), 2.f);
-	const FSlateRoundedBoxBrush Hovered(TBPaper::Cream, 7.f, TBPaper::Outline, 2.f);
-	const FSlateRoundedBoxBrush Selected(FMath::Lerp(TBPaper::Paper, TBPaper::Teal, .48f), 7.f, TBPaper::Outline, 2.5f);
-	RowStyle.SetCheckBoxType(ESlateCheckBoxType::ToggleButton).SetPadding(FMargin(18, 12));
-	RowStyle.SetUncheckedImage(Normal).SetUncheckedHoveredImage(Hovered).SetUncheckedPressedImage(Selected);
-	RowStyle.SetCheckedImage(Selected).SetCheckedHoveredImage(Selected).SetCheckedPressedImage(Selected);
 	for (int32 Index = 0; Index < Session->Rooms.Num(); ++Index)
 	{
-		auto* Row = WidgetTree->ConstructWidget<UCheckBox>();
-		Row->SetWidgetStyle(RowStyle);
-		auto* Caption = WidgetTree->ConstructWidget<UTextBlock>();
-		Caption->SetText(Session->GetRoomLabel(Index));
-		Caption->SetFont(FSlateFontInfo(PaperFont, 15));
-		Caption->SetColorAndOpacity(TBPaper::Ink);
-		Caption->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
-		Row->SetContent(Caption);
-		Row->SetIsChecked(SelectedRoom == Index);
-		Row->OnCheckStateChanged.AddDynamic(this, &ThisClass::RoomChecked);
-		CastChecked<UScrollBoxSlot>(RoomList->AddChild(Row))->SetPadding(FMargin(0, 0, 8, 8));
+		auto* Row = CreateWidget<UTBRoomRow>(this, RoomRowClass);
+		Row->SetLabel(Session->GetRoomLabel(Index));
+		Row->GetCheckBox()->SetIsChecked(SelectedRoom == Index);
+		Row->GetCheckBox()->OnCheckStateChanged.AddDynamic(this, &ThisClass::RoomChecked);
+		RoomList->AddChild(Row);
 	}
+	// 部屋があるかどうかで、配置を丸ごと出し分ける。見た目と位置は WBP が持つ。
+	const bool bShowRooms = Ready && !Session->Rooms.IsEmpty();
+	FinderRoomsLayout->SetVisibility(bShowRooms ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	FinderEmptyLayout->SetVisibility(bShowRooms ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	if (bRestoreRowFocus)
 	{
-		UWidget* NextFocus = Ready ? RefreshRoomsButton.Get() : BackFromFinderButton.Get();
-		if (Ready && SelectedRoom != INDEX_NONE) NextFocus = RoomList->GetChildAt(SelectedRoom);
+		UWidget* NextFocus = Ready ? ActiveRefreshButton() : ActiveBackButton();
+		if (Ready && SelectedRoom != INDEX_NONE) NextFocus = Cast<UTBRoomRow>(RoomList->GetChildAt(SelectedRoom))->GetCheckBox();
 		NextFocus->SetKeyboardFocus();
 	}
-	JoinButton->SetIsEnabled(Ready && SelectedRoom != INDEX_NONE);
-	RoomHintText->SetText(FText::FromString(TBPaper::Status(Session->Status)));
-	const bool bShowRooms = Ready && !Session->Rooms.IsEmpty();
-	auto* HintSlot = CastChecked<UCanvasPanelSlot>(RoomHintText->Slot);
-	HintSlot->SetPosition(bShowRooms ? FVector2D(652, 251) : FVector2D(447, 352));
-	HintSlot->SetSize(bShowRooms ? FVector2D(174, 47) : FVector2D(385, 56));
-	RoomHintText->SetJustification(bShowRooms ? ETextJustify::Right : ETextJustify::Center);
-	RoomList->SetVisibility(bShowRooms ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	JoinButton->SetVisibility(bShowRooms ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	auto* RefreshSlot = CastChecked<UCanvasPanelSlot>(RefreshRoomsButton->Slot);
-	RefreshSlot->SetPosition(FVector2D(bShowRooms ? 573 : 719, 437));
-	CastChecked<UCanvasPanelSlot>(BackFromFinderButton->Slot)->SetPosition(FVector2D(bShowRooms ? 450 : 601, 437));
+	else if (bBackHadFocus)
+	{
+		ActiveBackButton()->SetKeyboardFocus();
+	}
+	else if (bRefreshHadFocus)
+	{
+		ActiveRefreshButton()->SetKeyboardFocus();
+	}
+	FinderJoin->GetButton()->SetIsEnabled(Ready && SelectedRoom != INDEX_NONE);
+	const FText Hint = FText::FromString(TBPaper::Status(Session->Status));
+	RoomHintText->SetText(Hint);
+	RoomEmptyHintText->SetText(Hint);
 	// 普段の案内は出さない。通信中やエラーなど、知らせることがあるときだけ出す。
 	const bool bIdle = Session->Status == TEXT("Create a room or find friends to begin.");
 	StatusText->SetText(bIdle ? FText::GetEmpty() : FText::FromString(TBPaper::Status(Session->Status)));
@@ -389,11 +409,15 @@ void UTBTitleMenu::Refresh()
 
 void UTBTitleMenu::RoomChecked(bool bChecked)
 {
+	auto Check = [this](int32 Index)
+	{
+		return Cast<UTBRoomRow>(RoomList->GetChildAt(Index))->GetCheckBox();
+	};
 	if (bChecked)
 	{
 		for (int32 Index = 0; Index < RoomList->GetChildrenCount(); ++Index)
 		{
-			if (Index != SelectedRoom && CastChecked<UCheckBox>(RoomList->GetChildAt(Index))->IsChecked())
+			if (Index != SelectedRoom && Check(Index)->IsChecked())
 			{
 				SelectedRoom = Index;
 				Hover();
@@ -403,7 +427,7 @@ void UTBTitleMenu::RoomChecked(bool bChecked)
 	}
 	for (int32 Index = 0; Index < RoomList->GetChildrenCount(); ++Index)
 	{
-		CastChecked<UCheckBox>(RoomList->GetChildAt(Index))->SetIsChecked(Index == SelectedRoom);
+		Check(Index)->SetIsChecked(Index == SelectedRoom);
 	}
 }
 namespace
@@ -420,7 +444,7 @@ void UTBTitleMenu::Find()
 {
 	PlayMenuClick(GetGameInstance());
 	SetRoomCardsShown(true);
-	BackFromFinderButton->SetKeyboardFocus();
+	ActiveBackButton()->SetKeyboardFocus();
 	if (Session) Session->Find();
 }
 void UTBTitleMenu::CloseFinder()

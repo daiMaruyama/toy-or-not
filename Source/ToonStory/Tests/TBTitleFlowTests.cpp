@@ -11,6 +11,7 @@
 #include "Core/TBPlayerState.h"
 #include "Core/TBController.h"
 #include "UI/TBTitleMenu.h"
+#include "UI/TBPaperButtonWidget.h"
 #include "UI/TBPaperStyle.h"
 #include "UI/TBHUD.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
@@ -91,8 +92,9 @@ namespace
 					}
 					{
 						auto* Menu = GetTitle();
-						auto* Rooms = Cast<UScrollBox>(Menu->WidgetTree->FindWidget(TEXT("Rooms")));
-						auto* Join = Cast<UButton>(Menu->WidgetTree->FindWidget(TEXT("Join")));
+						auto* Rooms = Cast<UScrollBox>(Menu->WidgetTree->FindWidget(TEXT("RoomList")));
+						auto* JoinPart = Cast<UTBPaperButton>(Menu->WidgetTree->FindWidget(TEXT("FinderJoin")));
+							auto* Join = JoinPart ? JoinPart->GetButton() : nullptr;
 						if (!Rooms || !Join)
 						{
 							Test->AddError(TEXT("Room selection UI missing"));
@@ -103,7 +105,7 @@ namespace
 						Test->TestEqual(TEXT("Join requires a selected result"), Join->GetIsEnabled(),
 						                !Session->Rooms.IsEmpty());
 					}
-					if (!ClickTitle(TEXT("BackFromFinder")) || !ClickTitle(TEXT("HostButton")))
+					if (!ClickTitle(TEXT("FinderBack")) || !ClickTitle(TEXT("HostButton")))
 					{
 						return true;
 					}
@@ -335,7 +337,9 @@ namespace
 		bool ClickTitle(FName Name)
 		{
 			auto* Menu = GetTitle();
-			auto* Button = Menu ? Cast<UButton>(Menu->WidgetTree->FindWidget(Name)) : nullptr;
+			UWidget* Found = Menu ? Menu->WidgetTree->FindWidget(Name) : nullptr;
+			auto* Button = Cast<UButton>(Found);
+			if (auto* Part = Cast<UTBPaperButton>(Found)) Button = Part->GetButton();
 			if (!Button || !Button->GetIsEnabled())
 			{
 				Test->AddError(FString::Printf(TEXT("Title button missing/disabled: %s"), *Name.ToString()));

@@ -901,7 +901,7 @@ namespace
 				break;
 			case 3:
 			{
-				if (!ClickTitle(TEXT("BackFromFinder")) || !ClickTitle(TEXT("OptionsButton"))) return false;
+				if (!ClickTitle(TEXT("FinderBack")) || !ClickTitle(TEXT("OptionsButton"))) return false;
 				TArray<UUserWidget*> Found;
 				UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Found, UTBOptionsMenu::StaticClass(), true);
 				if (!Test->TestEqual(TEXT("Title opens shared options"), Found.Num(), 1)) return false;
