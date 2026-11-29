@@ -117,16 +117,4 @@ namespace TBPaper
 		return LoadObject<UTexture2D>(nullptr,
 		    *FString::Printf(TEXT("/Game/UI/Designer/Imported/T_UI_%s.T_UI_%s"), Name, Name));
 	}
-	// Small interactive controls need solid corners; the paper texture is for large cards.
-	inline FButtonStyle CompactButtonStyle()
-	{
-		FButtonStyle Style;
-		Style.SetNormal(FSlateRoundedBoxBrush(Paper, 9.f, Outline, 2.5f));
-		Style.SetHovered(FSlateRoundedBoxBrush(Gold, 9.f, Outline, 3.f));
-		Style.SetPressed(FSlateRoundedBoxBrush(Teal, 9.f, Outline, 3.f));
-		Style.SetDisabled(FSlateRoundedBoxBrush(Cream, 9.f, Muted, 2.f));
-		Style.SetNormalPadding(FMargin(6, 2));
-		Style.SetPressedPadding(FMargin(6, 4, 6, 0));
-		return Style;
-	}
 } // namespace TBPaper

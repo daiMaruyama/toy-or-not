@@ -48,6 +48,7 @@
 #include "UI/TBHUD.h"
 #include "UI/TBOptionsMenu.h"
 #include "UI/TBOptionsPages.h"
+#include "UI/TBPaperButtonWidget.h"
 #include "UI/TBPaperStyle.h"
 #include "UI/TBTitleMenu.h"
 #include "UI/TBUIText.h"
@@ -716,7 +717,8 @@ namespace
 			for (const TCHAR* ButtonName : {TEXT("SettingsTab0"), TEXT("SettingsTab1"), TEXT("SettingsTab2"),
 			    TEXT("SettingsTab3"), TEXT("SettingsReset"), TEXT("SettingsClose")})
 			{
-				auto* Button = Cast<UButton>(Options->WidgetTree->FindWidget(ButtonName));
+				auto* Part = Cast<UTBPaperButton>(Options->WidgetTree->FindWidget(ButtonName));
+				auto* Button = Part ? Part->GetButton() : nullptr;
 				if (!Test->TestNotNull(ButtonName, Button)) return false;
 				const auto& Frame = Button->GetCachedGeometry();
 				Valid &= Test->TestTrue(TEXT("Settings controls have a visible inked face"),

@@ -19,6 +19,7 @@
 #include "Misc/ScopeExit.h"
 #include "UI/TBOptionsMenu.h"
 #include "UI/TBOptionsPages.h"
+#include "UI/TBPaperButtonWidget.h"
 #include "UI/TBUIText.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -84,11 +85,17 @@ namespace
 
 	UTextBlock* FindText(UTBOptionsMenu& Menu, const FString& Value)
 	{
+		// ボタンなどの部品は別の WBP なので、その中も探す。
 		UTextBlock* Found = nullptr;
-		Menu.WidgetTree->ForEachWidget([&](UWidget* Widget)
+		TFunction<void(UWidgetTree&)> Search = [&](UWidgetTree& Tree)
 		{
-			if (auto* Text = Cast<UTextBlock>(Widget); Text && Text->GetText().ToString() == Value) Found = Text;
-		});
+			Tree.ForEachWidget([&](UWidget* Widget)
+			{
+				if (auto* Text = Cast<UTextBlock>(Widget); Text && Text->GetText().ToString() == Value) Found = Text;
+				if (auto* Part = Cast<UUserWidget>(Widget); Part && Part->WidgetTree) Search(*Part->WidgetTree);
+			});
+		};
+		Search(*Menu.WidgetTree);
 		return Found;
 	}
 }
@@ -244,7 +251,7 @@ bool FTBUILocalizationOptionsTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("Japanese activates before creating options"), TBText::SetLanguage(TEXT("ja")))) return false;
 	auto* PC = LocalizationController();
 	if (!TestNotNull(TEXT("Game controller"), PC)) return false;
-	auto* Menu = CreateWidget<UTBOptionsMenu>(PC);
+	auto* Menu = UTBOptionsMenu::Create(PC);
 	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
 	ON_SCOPE_EXIT { Menu->Dismiss(); };
 	TestEqual(TEXT("Existing audio tab index is preserved"), int32(TBOptionsPage::Audio), 0);
@@ -270,9 +277,11 @@ bool FTBUILocalizationOptionsTest::RunTest(const FString& Parameters)
 	Menu->ShowPage(TBOptionsPage::Language);
 	TestEqual(TEXT("Language page can be selected"), Menu->GetPage(), 3);
 	TestNotNull(TEXT("Japanese language tab uses its plain caption"), FindText(*Menu, TEXT("言語")));
-	auto* SelectionMark = Menu->WidgetTree->FindWidget(TEXT("LanguageSelectionMark"));
-	if (!TestNotNull(TEXT("Language selection uses a drawn check mark"), SelectionMark)) return false;
-	TestTrue(TEXT("The check starts on Japanese"), SelectionMark->GetRenderTransform().Translation.IsNearlyZero());
+	// 選ばれた言語のボタンだけ、選ばれた層（チェックの印つき）が見える。
+	auto* Japanese = Cast<UTBPaperButton>(Menu->WidgetTree->FindWidget(TEXT("LanguageJapanese")));
+	auto* English = Cast<UTBPaperButton>(Menu->WidgetTree->FindWidget(TEXT("LanguageEnglish")));
+	if (!TestNotNull(TEXT("Language buttons"), Japanese) || !TestNotNull(TEXT("English button"), English)) return false;
+	TestTrue(TEXT("The check starts on Japanese"), Japanese->IsSelected() && !English->IsSelected());
 	UTextBlock* ExistingTitle = FindText(*Menu, TEXT("設定"));
 	if (!TestNotNull(TEXT("Existing title text block"), ExistingTitle)) return false;
 	TestTrue(TEXT("Switches while the menu already exists"), TBText::SetLanguage(TEXT("en")));
@@ -288,7 +297,7 @@ bool FTBUILocalizationOptionsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Language page remains selected"), Menu->GetPage(), 3);
 	TestNotNull(TEXT("English language tab uses its plain caption"), FindText(*Menu, TEXT("Language")));
 	TestNotNull(TEXT("The English option has its native caption"), FindText(*Menu, TEXT("English")));
-	TestTrue(TEXT("The check moves to the English choice"), SelectionMark->GetRenderTransform().Translation.X > 0.f);
+	TestTrue(TEXT("The check moves to the English choice"), English->IsSelected() && !Japanese->IsSelected());
 	TestNotNull(TEXT("Japanese remains available in its native script"), FindText(*Menu, TEXT("日本語")));
 	TestTrue(TEXT("Switches back with the same menu"), TBText::SetLanguage(TEXT("ja")));
 	TestEqual(TEXT("Same title widget returns to Japanese"), ExistingTitle->GetText().ToString(), FString(TEXT("設定")));

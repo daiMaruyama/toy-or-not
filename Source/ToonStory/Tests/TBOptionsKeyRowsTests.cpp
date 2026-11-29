@@ -169,7 +169,7 @@ bool FTBOptionsKeyRowsTest::RunTest(const FString& Parameters)
 	auto* User = KeyUiUser(PC);
 	if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("User settings"), User)) return false;
 
-	auto* Menu = CreateWidget<UTBOptionsMenu>(PC);
+	auto* Menu = UTBOptionsMenu::Create(PC);
 	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
 	TestEqual(TEXT("One key row per mappable name"), Menu->GetKeyRows().Num(), TB::Keys::All().Num());
 	for (const FName& Name : TB::Keys::All())
@@ -199,7 +199,7 @@ bool FTBKeyCaptureTest::RunTest(const FString& Parameters)
 	auto* PC = KeyUiController();
 	auto* User = KeyUiUser(PC);
 	if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("User settings"), User)) return false;
-	auto* Menu = CreateWidget<UTBOptionsMenu>(PC);
+	auto* Menu = UTBOptionsMenu::Create(PC);
 	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
 	FTBKeyRemapper Remapper(*this, User);
 	FKeySaveGuard Saves;
@@ -248,7 +248,7 @@ bool FTBKeyCaptureSwapTest::RunTest(const FString& Parameters)
 	auto* PC = KeyUiController();
 	auto* User = KeyUiUser(PC);
 	if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("User settings"), User)) return false;
-	auto* Menu = CreateWidget<UTBOptionsMenu>(PC);
+	auto* Menu = UTBOptionsMenu::Create(PC);
 	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
 	FTBKeyRemapper Remapper(*this, User);
 	FKeySaveGuard Saves;
@@ -350,7 +350,7 @@ bool FTBKeyResetRowTest::RunTest(const FString& Parameters)
 	auto* PC = KeyUiController();
 	auto* User = KeyUiUser(PC);
 	if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("User settings"), User)) return false;
-	auto* Menu = CreateWidget<UTBOptionsMenu>(PC);
+	auto* Menu = UTBOptionsMenu::Create(PC);
 	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
 	FKeySaveGuard Saves;
 	FTBKeyRemapper Remapper(*this, User);
