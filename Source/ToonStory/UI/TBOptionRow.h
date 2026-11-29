@@ -9,17 +9,17 @@
 class UProgressBar;
 class UComboBoxString;
 class UButton;
-class UFont;
 class USlider;
+class UTBChoiceItem;
 class UTextBlock;
 
-/** A settings row with a stepped slider or a localized list of choices. */
+/** 設定の 1 行（スライダー型か選択肢型）。見た目と配置は WBP_OptionRow 系が持ち、C++ は値と入力だけを扱う。 */
 UCLASS()
 class TOONSTORY_API UTBOptionRow : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	void Build(const FText& Label, UFont* HeadingFont, UFont* NumericFont, bool bBar);
+	void SetLabel(const FText& Label);
 	void Refresh();
 	TFunction<FString()> Value;
 	TFunction<TArray<FString>()> Choices;
@@ -36,6 +36,9 @@ public:
 	// 値を変えたあと。ほかの行の表示も変わることがある。
 	TFunction<void()> Changed;
 
+protected:
+	virtual void NativeOnInitialized() override;
+
 private:
 	UFUNCTION()
 	UWidget* ChoiceText(FString Choice);
@@ -45,8 +48,6 @@ private:
 	void SliderMoved(float Fraction);
 	UFUNCTION() void Decrease();
 	UFUNCTION() void Increase();
-	UPROPERTY(Transient) TObjectPtr<UButton> MinusButton;
-	UPROPERTY(Transient) TObjectPtr<UButton> PlusButton;
 	UFUNCTION()
 	void SliderGrabbed();
 	UFUNCTION()
@@ -54,14 +55,24 @@ private:
 	void RefreshText();
 	bool bDragging = false;
 	bool bRefreshing = false;
-	UPROPERTY(Transient)
+	// 選択肢の一覧の 1 行に使う WBP（WBP_ChoiceItem）。選択肢型の行の WBP で指定する。
+	UPROPERTY(EditDefaultsOnly, Category = "Option Row")
+	TSubclassOf<UTBChoiceItem> ChoiceItemClass;
+	// 見出し。どの型の行にもある。
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UTextBlock> OptionLabel;
+	// 選択肢型の行だけにある。
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UComboBoxString> Picker;
-	UPROPERTY(Transient)
-	TObjectPtr<UFont> ChoiceFont;
-	UPROPERTY(Transient)
+	// 以下はスライダー型の行だけにある。
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
+	TObjectPtr<UButton> MinusButton;
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
+	TObjectPtr<UButton> PlusButton;
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UProgressBar> TrackFill;
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<USlider> Slider;
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> ValueText;
 };

@@ -6,16 +6,15 @@
 #include "TBKeyRow.generated.h"
 
 class UButton;
-class UFont;
 class UTextBlock;
 
-/** A key binding row. Pressing the key cap opens the remapping prompt. */
+/** キー割り当ての 1 行。見た目と配置は WBP_KeyRow が持つ。キーの欄を押すと割り当て直しに入る。 */
 UCLASS()
 class TOONSTORY_API UTBKeyRow : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	void Build(const FText& Label, FName InMappingName, UFont* Font, UFont* HeadingFont);
+	void Setup(const FText& Label, FName InMappingName);
 	// 割り当ては変わるので、毎回キー名を引き直す。
 	void Refresh();
 	FName GetMappingName() const
@@ -30,16 +29,23 @@ public:
 	// 「戻す」を押したとき。
 	TFunction<void()> Reset;
 
+protected:
+	virtual void NativeOnInitialized() override;
+
 private:
 	UFUNCTION()
 	void Clicked();
 	UFUNCTION()
 	void ResetClicked();
 	FName MappingName;
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UTextBlock> KeyLabel;
+	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UTextBlock> KeyText;
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UTextBlock> ResetLabel;
+	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UButton> ChangeButton;
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UButton> ResetButton;
 };

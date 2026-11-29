@@ -102,7 +102,8 @@ private:
 		AskSwap,  // かぶった相手と入れ替えるかを聞いている
 		Notice,   // 事情をお知らせしている
 	};
-	void Build(UTBGameUserSettings& Settings);
+	// 行の WBP が 1 つでも無いと、エラーを記録して false を返す（中身は作らない）。
+	bool Build(UTBGameUserSettings& Settings);
 	UTextBlock* MakeLabel(const FText& Text, int32 FontSize, FLinearColor Color);
 	void RefreshLocalizedText();
 	void RefreshRows();
@@ -171,6 +172,13 @@ private:
 	TObjectPtr<UWidget> LanguageCheck;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTBOptionRow>> Rows;
+	// 行の WBP（スライダー型、選択肢型、キー）。Build の最初で読み込む。
+	UPROPERTY(Transient)
+	TSubclassOf<UTBOptionRow> SliderRowClass;
+	UPROPERTY(Transient)
+	TSubclassOf<UTBOptionRow> ChoiceRowClass;
+	UPROPERTY(Transient)
+	TSubclassOf<UTBKeyRow> KeyRowClass;
 	UPROPERTY(Transient)
 	TObjectPtr<UScrollBox> ControlsScroll;
 	// キーの付け替えの板。待ち、入れ替えの確認、お知らせで文とボタンが変わる。
@@ -203,6 +211,4 @@ private:
 	TObjectPtr<UFont> PaperFont;
 	UPROPERTY(Transient)
 	TObjectPtr<UFont> HeadingFont;
-	UPROPERTY(Transient)
-	TObjectPtr<UFont> NumericFont;
 };

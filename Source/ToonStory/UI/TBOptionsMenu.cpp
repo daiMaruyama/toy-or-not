@@ -28,6 +28,7 @@
 #include "InputCoreTypes.h"
 #include "TBKeyRow.h"
 #include "TBOptionRow.h"
+#include "ToonStory.h"
 #include "TBOptionsPages.h"
 #include "TBPaperButton.h"
 #include "TBPaperStyle.h"
@@ -52,17 +53,28 @@ void UTBOptionsMenu::NativeOnInitialized()
 	SetIsFocusable(true);
 	if (auto* Settings = UTBGameUserSettings::Get())
 	{
-		Build(*Settings);
+		if (!Build(*Settings))
+		{
+			return;
+		}
 		ShowPage(0);
 		LanguageChangedHandle = TBText::OnLanguageChanged().AddUObject(this, &ThisClass::RefreshLocalizedText);
 	}
 }
 
-void UTBOptionsMenu::Build(UTBGameUserSettings& Settings)
+bool UTBOptionsMenu::Build(UTBGameUserSettings& Settings)
 {
+	// 行の見た目は WBP が持つ。1 つでも無ければ、設定画面の中身は作らない。
+	SliderRowClass = LoadClass<UTBOptionRow>(nullptr, TEXT("/Game/UI/Designer/WBP_OptionSliderRow.WBP_OptionSliderRow_C"));
+	ChoiceRowClass = LoadClass<UTBOptionRow>(nullptr, TEXT("/Game/UI/Designer/WBP_OptionChoiceRow.WBP_OptionChoiceRow_C"));
+	KeyRowClass = LoadClass<UTBKeyRow>(nullptr, TEXT("/Game/UI/Designer/WBP_KeyRow.WBP_KeyRow_C"));
+	if (!SliderRowClass || !ChoiceRowClass || !KeyRowClass)
+	{
+		UE_LOG(LogToonStory, Error, TEXT("設定の行の WBP（WBP_OptionSliderRow、WBP_OptionChoiceRow、WBP_KeyRow）が見つからないので、設定画面を作らない"));
+		return false;
+	}
 	PaperFont = TBPaper::Font(this);
 	HeadingFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
-	NumericFont = TBPaper::Font(this, TBPaper::EFontRole::Numeric);
 	auto* Root = WidgetTree->ConstructWidget<UCanvasPanel>();
 	WidgetTree->RootWidget = Root;
 	auto Fill = [&](UWidget* Widget)
@@ -258,12 +270,14 @@ void UTBOptionsMenu::Build(UTBGameUserSettings& Settings)
 	KeyCloseButton->OnClicked.AddDynamic(this, &ThisClass::CancelKey);
 	KeyOverlay = KeyLayer;
 	KeyOverlay->SetVisibility(ESlateVisibility::Collapsed);
+	return true;
 }
 
 UTBOptionRow* UTBOptionsMenu::AddRow(int32 PageIndex, const FText& Label, bool bBar)
 {
-	auto* Row = CreateWidget<UTBOptionRow>(this);
-	Row->Build(Label, PaperFont, NumericFont, bBar);
+	// 見た目は WBP が持つ。スライダー型と選択肢型は別の WBP（Build で読み込み済み）。
+	auto* Row = CreateWidget<UTBOptionRow>(this, bBar ? SliderRowClass : ChoiceRowClass);
+	Row->SetLabel(Label);
 	// 変えたあとの音量・設定で鳴らす。ほかの行の表示も変わることがあるので、全部の行を更新する。
 	Row->Changed = [this]
 	{
@@ -292,8 +306,8 @@ void UTBOptionsMenu::AddHeading(int32 PageIndex, const FText& Text)
 
 UTBKeyRow* UTBOptionsMenu::AddKeyRow(int32 PageIndex, const FText& Label, FName MappingName)
 {
-	auto* Row = CreateWidget<UTBKeyRow>(this);
-	Row->Build(Label, MappingName, PaperFont, HeadingFont);
+	auto* Row = CreateWidget<UTBKeyRow>(this, KeyRowClass);
+	Row->Setup(Label, MappingName);
 	Row->Pressed = [this, MappingName] { BeginKeyCapture(MappingName); };
 	Row->Reset = [this, MappingName] { BeginKeyReset(MappingName); };
 	Pages[PageIndex]->AddChildToVerticalBox(Row);
