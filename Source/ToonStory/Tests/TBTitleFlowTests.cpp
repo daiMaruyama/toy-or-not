@@ -12,6 +12,7 @@
 #include "Core/TBController.h"
 #include "UI/TBTitleMenu.h"
 #include "UI/TBPaperButtonWidget.h"
+#include "UI/TBTitleChoice.h"
 #include "UI/TBPaperStyle.h"
 #include "UI/TBHUD.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
@@ -340,6 +341,7 @@ namespace
 			UWidget* Found = Menu ? Menu->WidgetTree->FindWidget(Name) : nullptr;
 			auto* Button = Cast<UButton>(Found);
 			if (auto* Part = Cast<UTBPaperButton>(Found)) Button = Part->GetButton();
+			if (auto* Choice = Cast<UTBTitleChoice>(Found)) Button = Choice->GetButton();
 			if (!Button || !Button->GetIsEnabled())
 			{
 				Test->AddError(FString::Printf(TEXT("Title button missing/disabled: %s"), *Name.ToString()));

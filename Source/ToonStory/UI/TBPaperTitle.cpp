@@ -5,6 +5,7 @@
 #include "UI/TBPaperButtonWidget.h"
 #include "UI/TBHelpBadge.h"
 #include "UI/TBRoomRow.h"
+#include "UI/TBTitleChoice.h"
 #include "ToonStory.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "Core/TBSession.h"
@@ -30,147 +31,35 @@
 bool UTBTitleMenu::BuildPaperLayout()
 {
 	// 見た目は WBP_TitleMenu が持つ。置くべき物が無ければ、エラーを記録して作らない。
-	auto* Root = Cast<UCanvasPanel>(WidgetTree->RootWidget);
-	UScaleBox* Scale = TitleScale;
-	UCanvasPanel* Canvas = TitleCanvas;
+	const bool bBodyReady = TitleScale && TitlePrintSheet && HostButton && FindButton && HelpButton && OptionsButton && QuitButton &&
+	    LogoImage && StatusText && Blackout;
 	const bool bQuitReady = MenuLayer && QuitOverlay && QuitPrompt && QuitBackButton && QuitEndButton;
 	const bool bHelpReady = HelpOverlay && HelpComic && HelpHeading && HelpGoal && HelpToyTab && HelpHumanTab && HelpCloseButton &&
 	    HelpBadge1 && HelpBadge2 && HelpBadge3 && HelpSpeech1 && HelpSpeech2 && HelpSpeech3;
 	const bool bFinderReady = FinderOverlay && FinderHeading && FinderRoomsLayout && FinderEmptyLayout && RoomList && RoomHintText &&
 	    RoomEmptyHintText && FinderBack && FinderRefresh && FinderJoin && FinderBackEmpty && FinderRefreshEmpty;
-	if (!Root || !Scale || !Canvas || !bQuitReady || !bHelpReady || !bFinderReady)
+	if (!bBodyReady || !bQuitReady || !bHelpReady || !bFinderReady)
 	{
-		UE_LOG(LogToonStory, Error, TEXT("WBP_TitleMenu に、BindWidget の部品（Root・TitleScale・TitleCanvas・終了の確認・遊び方・部屋の一覧）が足りないので、タイトルの画面を作らない"));
+		UE_LOG(LogToonStory, Error, TEXT("WBP_TitleMenu に、BindWidget の部品（タイトルの本体・終了の確認・遊び方・部屋の一覧）が足りないので、タイトルの画面を作らない"));
 		return false;
 	}
-	PaperFont = TBPaper::Font(this);
-	LogoFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
-	// 配置の基準の枠は 1600×900 に固定する。WBP の上書きが効いていなくても、中身の大きさで枠が変わらない。
-	if (auto* Size = Cast<USizeBox>(Canvas->GetParent()))
+	// タイトルの本体。見た目と配置は WBP が持つ。ここは文字と操作を結ぶだけ。
+	// 文字は言語に追従する文字（TBText::Get）なので、作ったときに 1 回入れるだけでよい。
+	HostButton->SetCaption(TBText::Get(TEXT("Root.Title.Host")));
+	FindButton->SetCaption(TBText::Get(TEXT("Root.Title.Find")));
+	HelpButton->SetCaption(TBText::Get(TEXT("Root.Title.Help")));
+	OptionsButton->SetCaption(TBText::Get(TEXT("Options.Title")));
+	QuitButton->SetCaption(TBText::Get(TEXT("Root.Title.QuitShort")));
+	HostButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::Host);
+	FindButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::Find);
+	QuitButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::AskQuit);
+	HelpButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::Help);
+	OptionsButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::OpenOptions);
+	for (UTBTitleChoice* Choice : {HostButton.Get(), FindButton.Get(), HelpButton.Get(), OptionsButton.Get(), QuitButton.Get()})
 	{
-		Size->SetWidthOverride(1600);
-		Size->SetHeightOverride(900);
+		Choice->GetButton()->OnHovered.AddUniqueDynamic(this, &ThisClass::Hover);
 	}
-	auto Fill = [&](UWidget* Widget)
-	{
-		auto* Slot = Root->AddChildToCanvas(Widget);
-		Slot->SetAnchors(FAnchors(0, 0, 1, 1));
-		Slot->SetOffsets(FMargin(0));
-	};
-	auto Place = [&](UWidget* Widget, float X, float Y, float W, float H)
-	{
-		auto* Slot = Canvas->AddChildToCanvas(Widget);
-		Slot->SetPosition(FVector2D(X, Y));
-		Slot->SetSize(FVector2D(W, H));
-	};
-	auto Label = [&](const FText& Text, int32 FontSize, FLinearColor Color, bool Logo = false, FName Name = NAME_None)
-	{
-		auto* L = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
-		L->SetText(Text);
-		L->SetFont(FSlateFontInfo(Logo ? LogoFont : PaperFont, FontSize));
-		L->SetColorAndOpacity(Color);
-		L->SetAutoWrapText(true);
-		return L;
-	};
-	// Only the logo and controls slide in over the title sequence.
-	Canvas->ClearChildren();
-	Canvas->SetClipping(EWidgetClipping::ClipToBounds);
-	auto* Sheet = WidgetTree->ConstructWidget<UCanvasPanel>();
-	Place(Sheet, 0, 0, 1600, 900);
-	TitlePrintSheet = Sheet;
-	Canvas = Sheet;
-	if (!LogoImage) LogoImage = WidgetTree->ConstructWidget<UImage>();
-	LogoImage->SetRenderTransform(FWidgetTransform());
-	LogoImage->SetColorAndOpacity(FLinearColor::White);
-	LogoImage->SetBrushFromTexture(TBPaper::Art(TEXT("TitleSteamMark")));
-	LogoImage->SetVisibility(ESlateVisibility::HitTestInvisible);
-	Place(LogoImage, 63, 63, 415, 297);
-
-	auto AddButton = [&](const TCHAR* Name, const FText& Text, float X, float Y, float W)
-	{
-		auto* B = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), FName(Name));
-		B->SetStyle(TBPaper::PrintButtonStyle(TBPaper::PrintCream));
-		B->OnHovered.AddDynamic(this, &ThisClass::Hover);
-		auto* Caption = Label(Text, 16, TBPaper::PrintInk, true);
-		Caption->SetAutoWrapText(false);
-		B->SetContent(Caption);
-		Place(B, X, Y, W, 44);
-		return B;
-	};
-	auto Rect = [&](UCanvasPanel* Parent, float X, float Y, float W, float H, FLinearColor Color)
-	{
-		auto* Face = WidgetTree->ConstructWidget<UImage>();
-		Face->SetColorAndOpacity(Color);
-		Face->SetVisibility(ESlateVisibility::HitTestInvisible);
-		auto* Slot = Parent->AddChildToCanvas(Face);
-		Slot->SetPosition(FVector2D(X,Y));
-		Slot->SetSize(FVector2D(W,H));
-		return Face;
-	};
-	auto TitleButton = [&](UButton* Bound, const TCHAR* Name, const FButtonStyle& Style)
-	{
-		auto* Button = Bound ? Bound : WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), FName(Name));
-		Button->SetVisibility(ESlateVisibility::Visible);
-		Button->SetRenderTransform(FWidgetTransform());
-		Button->SetColorAndOpacity(FLinearColor::White);
-		Button->SetBackgroundColor(FLinearColor::White);
-		Button->SetStyle(Style);
-		Button->OnHovered.AddUniqueDynamic(this, &ThisClass::Hover);
-		return Button;
-	};
-	auto CoverChoice = [&](UButton* Bound, const TCHAR* Name, const TCHAR* Key, float X, float Y, FLinearColor Color, bool bCompact = false)
-	{
-		const float W = bCompact ? 140.f : 390.f;
-		const float H = bCompact ? 44.f : 61.f;
-		const float DetailScale = H / 61.f;
-		Rect(Canvas, X + 4 * DetailScale, Y + 5 * DetailScale, W, H, TBPaper::PrintInk);
-		FButtonStyle Style = TBPaper::PrintButtonStyle(Color);
-		Style.SetNormalPadding(FMargin(0)).SetPressedPadding(FMargin(0));
-		auto* Button = TitleButton(Bound, Name, Style);
-		auto* Content = WidgetTree->ConstructWidget<UCanvasPanel>();
-		auto* ContentSlot = CastChecked<UButtonSlot>(Button->SetContent(Content));
-		ContentSlot->SetHorizontalAlignment(HAlign_Fill);
-		ContentSlot->SetVerticalAlignment(VAlign_Fill);
-		ContentSlot->SetPadding(FMargin(0));
-		auto* Caption = Label(TBText::Get(Key), bCompact ? 16 : 20, TBPaper::PrintInk, true);
-		Caption->SetAutoWrapText(false);
-		auto* Fit = WidgetTree->ConstructWidget<UScaleBox>();
-		Fit->SetStretch(EStretch::ScaleToFit);
-		Fit->SetStretchDirection(EStretchDirection::DownOnly);
-		Fit->SetContent(Caption);
-		CastChecked<UScaleBoxSlot>(Caption->Slot)->SetHorizontalAlignment(HAlign_Left);
-		auto* TextSlot = Content->AddChildToCanvas(Fit);
-		TextSlot->SetAnchors(FAnchors(0, 0, 1, 1));
-		TextSlot->SetOffsets(FMargin(24 * DetailScale, 3, 52 * DetailScale, 3));
-		Rect(Content, W - 39 * DetailScale, H * .5f - 4 * DetailScale, 12 * DetailScale, 3 * DetailScale, TBPaper::PrintInk)->SetRenderTransformAngle(45);
-		Rect(Content, W - 39 * DetailScale, H * .5f + 3 * DetailScale, 12 * DetailScale, 3 * DetailScale, TBPaper::PrintInk)->SetRenderTransformAngle(-45);
-		Place(Button, X, Y, W, H);
-		return Button;
-	};
-	HostButton = CoverChoice(HostButton, TEXT("HostButton"), TEXT("Root.Title.Host"), 80, 496, TBPaper::PrintHoney);
-	FindButton = CoverChoice(FindButton, TEXT("FindButton"), TEXT("Root.Title.Find"), 80, 569, TBPaper::PrintCream);
-	HelpButton = CoverChoice(HelpButton, TEXT("HelpButton"), TEXT("Root.Title.Help"), 80, 642, TBPaper::PrintCream);
-	OptionsButton = CoverChoice(OptionsButton, TEXT("OptionsButton"), TEXT("Options.Title"), 80, 798, TBPaper::PrintCream, true);
-	QuitButton = CoverChoice(QuitButton, TEXT("QuitButton"), TEXT("Root.Title.QuitShort"), 234, 798, TBPaper::PrintCream, true);
-	StatusText = Label(FText::FromString(TEXT("")), 17, TBPaper::Paper);
-	StatusText->SetShadowColorAndOpacity(TBPaper::Ink);
-	StatusText->SetShadowOffset(FVector2D(1, 2));
-	StatusText->SetWrapTextAt(560.f);
-	auto* StatusFit = WidgetTree->ConstructWidget<UScaleBox>();
-	StatusFit->SetStretch(EStretch::ScaleToFit);
-	StatusFit->SetStretchDirection(EStretchDirection::DownOnly);
-	StatusFit->SetVisibility(ESlateVisibility::HitTestInvisible);
-	StatusFit->SetContent(StatusText);
-	auto* StatusSlot = CastChecked<UScaleBoxSlot>(StatusText->Slot);
-	StatusSlot->SetHorizontalAlignment(HAlign_Left);
-	StatusSlot->SetVerticalAlignment(VAlign_Center);
-	Place(StatusFit, 80, 716, 560, 70);
-	HostButton->OnClicked.AddDynamic(this, &ThisClass::Host);
-	FindButton->OnClicked.AddDynamic(this, &ThisClass::Find);
-	QuitButton->OnClicked.AddDynamic(this, &ThisClass::AskQuit);
-	HelpButton->OnClicked.AddDynamic(this, &ThisClass::Help);
-	OptionsButton->OnClicked.AddDynamic(this, &ThisClass::OpenOptions);
-	TitleContent = Scale;
+	TitleContent = TitleScale;
 	// 部屋の一覧。見た目と配置は WBP_TitleMenu の FinderOverlay が持つ。ここは文字と操作を結ぶだけ。
 	RoomRowClass = LoadClass<UTBRoomRow>(nullptr, TEXT("/Game/UI/Designer/Parts/WBP_RoomRow.WBP_RoomRow_C"), nullptr, LOAD_Quiet | LOAD_NoWarn);
 	if (!RoomRowClass)
@@ -178,7 +67,12 @@ bool UTBTitleMenu::BuildPaperLayout()
 		UE_LOG(LogToonStory, Error, TEXT("/Game/UI/Designer/Parts/WBP_RoomRow が読めないので、タイトルの画面を作らない"));
 		return false;
 	}
-	RefreshFinderText();
+	FinderHeading->SetText(TBText::Get(TEXT("Root.Title.Find")));
+	FinderBack->SetCaption(TBText::Get(TEXT("Root.Common.Back")));
+	FinderBackEmpty->SetCaption(TBText::Get(TEXT("Root.Common.Back")));
+	FinderRefresh->SetCaption(TBText::Get(TEXT("Root.Title.Refresh")));
+	FinderRefreshEmpty->SetCaption(TBText::Get(TEXT("Root.Title.Refresh")));
+	FinderJoin->SetCaption(TBText::Get(TEXT("Root.Title.Join")));
 	for (UTBPaperButton* Part : {FinderBack.Get(), FinderBackEmpty.Get(), FinderRefresh.Get(), FinderRefreshEmpty.Get(), FinderJoin.Get()})
 	{
 		Part->GetButton()->OnHovered.AddDynamic(this, &ThisClass::Hover);
@@ -234,7 +128,7 @@ void UTBTitleMenu::CancelQuit()
 {
 	QuitOverlay->SetVisibility(ESlateVisibility::Collapsed);
 	TitleContent->SetIsEnabled(true);
-	QuitButton->SetKeyboardFocus();
+	QuitButton->GetButton()->SetKeyboardFocus();
 }
 
 void UTBTitleMenu::Quit()
@@ -283,7 +177,7 @@ void UTBTitleMenu::CloseHelp()
 {
 	HelpOverlay->SetVisibility(ESlateVisibility::Collapsed);
 	TitleContent->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	HelpButton->SetKeyboardFocus();
+	HelpButton->GetButton()->SetKeyboardFocus();
 }
 
 FReply UTBTitleMenu::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent)

@@ -20,7 +20,13 @@
 #include "UI/TBOptionsMenu.h"
 #include "UI/TBOptionsPages.h"
 #include "UI/TBPaperButtonWidget.h"
+#include "UI/TBTitleChoice.h"
+#include "UI/TBTitleMenu.h"
 #include "UI/TBUIText.h"
+#include "Core/TBTitleStory.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
+#include "LevelSequenceActor.h"
 #include "UObject/StrongObjectPtr.h"
 
 namespace
@@ -301,6 +307,165 @@ bool FTBUILocalizationOptionsTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Japanese remains available in its native script"), FindText(*Menu, TEXT("日本語")));
 	TestTrue(TEXT("Switches back with the same menu"), TBText::SetLanguage(TEXT("ja")));
 	TestEqual(TEXT("Same title widget returns to Japanese"), ExistingTitle->GetText().ToString(), FString(TEXT("設定")));
+	return true;
+}
+
+namespace
+{
+	// タイトルのメニューは、言語が変わったことを NativeTick で見つけて文字を付け直す。数フレーム待って確かめる。
+	class FTitleLanguageCheck : public IAutomationLatentCommand
+	{
+	public:
+		FTitleLanguageCheck(FAutomationTestBase* InTest, UTBTitleMenu* InMenu, FString InOriginalLanguage, FString InOriginalCulture,
+		    bool bInWasShown, TArray<TPair<ALevelSequenceActor*, FName>> InUntagged)
+		    : Test(InTest), Menu(InMenu), OriginalLanguage(MoveTemp(InOriginalLanguage)), OriginalCulture(MoveTemp(InOriginalCulture)),
+		      bWasShown(bInWasShown), Untagged(MoveTemp(InUntagged))
+		{
+		}
+
+		virtual bool Update() override
+		{
+			if (++Frames < 5) return false;
+			Frames = 0;
+			if (!Menu.IsValid())
+			{
+				Test->AddError(TEXT("The title menu was lost"));
+				return Finish();
+			}
+			// 部屋の一覧の見出し・3 つのボタン（もどる・再検索・入る）・タイトルの 5 つの選択肢の文字を、名前つきで集める。
+			TArray<TPair<FString, FString>> Texts;
+			auto Text = [&](const TCHAR* Name) -> UTextBlock* { return Cast<UTextBlock>(Menu->WidgetTree->FindWidget(Name)); };
+			auto Button = [&](const TCHAR* Name) -> UTBPaperButton* { return Cast<UTBPaperButton>(Menu->WidgetTree->FindWidget(Name)); };
+			if (auto* Heading = Text(TEXT("FinderHeading"))) Texts.Emplace(TEXT("FinderHeading"), Heading->GetText().ToString());
+			for (const TCHAR* Name : {TEXT("FinderBack"), TEXT("FinderBackEmpty"), TEXT("FinderRefresh"), TEXT("FinderRefreshEmpty"), TEXT("FinderJoin")})
+			{
+				if (auto* Part = Button(Name)) Texts.Emplace(Name, Part->GetCaption().ToString());
+			}
+			for (const TCHAR* Name : {TEXT("HostButton"), TEXT("FindButton"), TEXT("HelpButton"), TEXT("OptionsButton"), TEXT("QuitButton")})
+			{
+				auto* Choice = Cast<UTBTitleChoice>(Menu->WidgetTree->FindWidget(Name));
+				// 4 つの層の文字は、すべて同じ。
+				for (const TCHAR* Layer : {TEXT("NormalCaption"), TEXT("HoverCaption"), TEXT("PressedCaption"), TEXT("DisabledCaption")})
+				{
+					if (auto* Caption = Choice ? Cast<UTextBlock>(Choice->WidgetTree->FindWidget(Layer)) : nullptr)
+						Texts.Emplace(FString::Printf(TEXT("%s/%s"), Name, Layer), Caption->GetText().ToString());
+				}
+			}
+			if (!Test->TestEqual(TEXT("All title texts are found (1 heading + 5 finder buttons + 5 choices x 4 layers)"), Texts.Num(), 26)) return Finish();
+			if (Step == 0)
+			{
+				Japanese = Texts;
+				const TMap<FString, FString> Expected = {
+				    {TEXT("FinderHeading"), TBText::String(TEXT("Root.Title.Find"))}, {TEXT("FinderBack"), TBText::String(TEXT("Root.Common.Back"))},
+				    {TEXT("FinderRefresh"), TBText::String(TEXT("Root.Title.Refresh"))}, {TEXT("FinderJoin"), TBText::String(TEXT("Root.Title.Join"))},
+				    {TEXT("HostButton/NormalCaption"), TBText::String(TEXT("Root.Title.Host"))}, {TEXT("FindButton/NormalCaption"), TBText::String(TEXT("Root.Title.Find"))},
+				    {TEXT("HelpButton/NormalCaption"), TBText::String(TEXT("Root.Title.Help"))}, {TEXT("OptionsButton/NormalCaption"), TBText::String(TEXT("Options.Title"))},
+				    {TEXT("QuitButton/NormalCaption"), TBText::String(TEXT("Root.Title.QuitShort"))}};
+				for (const auto& [Name, Value] : Expected)
+				{
+					const FString* Got = nullptr;
+					for (const auto& Entry : Texts) if (Entry.Key == Name) Got = &Entry.Value;
+					Test->TestTrue(*FString::Printf(TEXT("Japanese: %s shows the catalog text"), *Name), Got && *Got == Value);
+				}
+				Test->TestTrue(TEXT("Switches to English while the title menu exists"), TBText::SetLanguage(TEXT("en")));
+			}
+			else if (Step == 1)
+			{
+				// どの文字も、日本語のときと変わっている。見出しとボタンの文字が付け直されていることの確かめ。
+				for (int32 Index = 0; Index < Texts.Num(); ++Index)
+				{
+					Test->TestTrue(*FString::Printf(TEXT("English: %s changed from Japanese"), *Texts[Index].Key),
+					    Texts[Index].Value != Japanese[Index].Value && !Texts[Index].Value.IsEmpty());
+				}
+				auto Value = [&](const TCHAR* Name) { for (const auto& Entry : Texts) if (Entry.Key == Name) return Entry.Value; return FString(); };
+				Test->TestEqual(TEXT("English: finder heading"), Value(TEXT("FinderHeading")), TBText::String(TEXT("Root.Title.Find")));
+				Test->TestEqual(TEXT("English: finder back button"), Value(TEXT("FinderBack")), TBText::String(TEXT("Root.Common.Back")));
+				Test->TestEqual(TEXT("English: finder empty back button"), Value(TEXT("FinderBackEmpty")), TBText::String(TEXT("Root.Common.Back")));
+				Test->TestEqual(TEXT("English: finder refresh button"), Value(TEXT("FinderRefresh")), TBText::String(TEXT("Root.Title.Refresh")));
+				Test->TestEqual(TEXT("English: finder join button"), Value(TEXT("FinderJoin")), TBText::String(TEXT("Root.Title.Join")));
+				Test->TestEqual(TEXT("English: host choice"), Value(TEXT("HostButton/HoverCaption")), TBText::String(TEXT("Root.Title.Host")));
+				Test->TestEqual(TEXT("English: find choice"), Value(TEXT("FindButton/PressedCaption")), TBText::String(TEXT("Root.Title.Find")));
+				Test->TestEqual(TEXT("English: help choice"), Value(TEXT("HelpButton/DisabledCaption")), TBText::String(TEXT("Root.Title.Help")));
+				Test->TestEqual(TEXT("English: options choice"), Value(TEXT("OptionsButton/NormalCaption")), TBText::String(TEXT("Options.Title")));
+				Test->TestEqual(TEXT("English: quit choice"), Value(TEXT("QuitButton/NormalCaption")), TBText::String(TEXT("Root.Title.QuitShort")));
+				Test->TestTrue(TEXT("Switches back to Japanese with the same menu"), TBText::SetLanguage(TEXT("ja")));
+			}
+			else
+			{
+				for (int32 Index = 0; Index < Texts.Num(); ++Index)
+				{
+					Test->TestEqual(*FString::Printf(TEXT("Back to Japanese: %s"), *Texts[Index].Key), Texts[Index].Value, Japanese[Index].Value);
+				}
+				return Finish();
+			}
+			++Step;
+			return false;
+		}
+
+	private:
+		bool Finish()
+		{
+			if (Menu.IsValid())
+			{
+				Menu->RemoveFromParent();
+				if (auto* Memory = Menu->GetGameInstance()->GetSubsystem<UTBTitleStory>()) Memory->bShown = bWasShown;
+			}
+			for (const auto& [Actor, Tag] : Untagged) Actor->Tags.Add(Tag);
+			TBText::SetLanguage(OriginalLanguage);
+			FInternationalization::Get().SetCurrentCulture(OriginalCulture);
+			return true;
+		}
+
+		FAutomationTestBase* Test;
+		TWeakObjectPtr<UTBTitleMenu> Menu;
+		FString OriginalLanguage;
+		FString OriginalCulture;
+		bool bWasShown;
+		TArray<TPair<ALevelSequenceActor*, FName>> Untagged;
+		TArray<TPair<FString, FString>> Japanese;
+		int32 Frames = 0;
+		int32 Step = 0;
+	};
+}
+
+// タイトルで言語を切り替えたら、部屋の一覧の見出し・3 つのボタン・タイトルの 5 つの選択肢の文字が、新しい言語になる。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBUILocalizationTitleTest, "ToonStory.UI.Localization.Title",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBUILocalizationTitleTest::RunTest(const FString& Parameters)
+{
+	APlayerController* PC = nullptr;
+	for (const auto& Context : GEngine->GetWorldContexts())
+	{
+		if (Context.WorldType == EWorldType::Game && Context.World()) PC = Context.World()->GetFirstPlayerController();
+	}
+	if (!TestNotNull(TEXT("Player controller"), PC)) return false;
+	auto* Memory = PC->GetGameInstance()->GetSubsystem<UTBTitleStory>();
+	if (!TestNotNull(TEXT("Story memory"), Memory)) return false;
+	const FString OriginalLanguage = TBText::GetLanguage();
+	const FString OriginalCulture = FInternationalization::Get().GetCurrentCulture()->GetName();
+	if (!TestTrue(TEXT("Japanese activates before creating the title"), TBText::SetLanguage(TEXT("ja")))) return false;
+	const bool bWasShown = Memory->bShown;
+	Memory->bShown = true;
+	// 本物の寸劇とループを動かさないよう、テストの間だけ印を外す。
+	TArray<TPair<ALevelSequenceActor*, FName>> Untagged;
+	for (TActorIterator<ALevelSequenceActor> It(PC->GetWorld()); It; ++It)
+	{
+		for (const FName Tag : {FName(TEXT("TitleStory")), FName(TEXT("TitleLoop"))})
+		{
+			if (It->Tags.Remove(Tag) > 0) Untagged.Emplace(*It, Tag);
+		}
+	}
+	auto* Menu = UTBTitleMenu::Create(PC);
+	if (!TestNotNull(TEXT("Title menu"), Menu))
+	{
+		Memory->bShown = bWasShown;
+		for (const auto& [Actor, Tag] : Untagged) Actor->Tags.Add(Tag);
+		TBText::SetLanguage(OriginalLanguage);
+		return false;
+	}
+	Menu->AddToViewport();
+	Menu->TakeWidget();
+	ADD_LATENT_AUTOMATION_COMMAND(FTitleLanguageCheck(this, Menu, OriginalLanguage, OriginalCulture, bWasShown, MoveTemp(Untagged)));
 	return true;
 }
 #endif

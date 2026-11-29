@@ -50,6 +50,7 @@
 #include "UI/TBOptionsPages.h"
 #include "UI/TBPaperButtonWidget.h"
 #include "UI/TBPaperStyle.h"
+#include "UI/TBTitleChoice.h"
 #include "UI/TBTitleMenu.h"
 #include "UI/TBUIText.h"
 #include "UI/Loading/TBLoadingScreenSettings.h"
@@ -709,6 +710,7 @@ namespace
 			auto* Button = Cast<UButton>(Widget);
 			// 部品（UTBPaperButton）は、中のボタンを押す。
 			if (auto* Part = Cast<UTBPaperButton>(Widget)) Button = Part->GetButton();
+			if (auto* Choice = Cast<UTBTitleChoice>(Widget)) Button = Choice->GetButton();
 			if (!Test->TestNotNull(*ButtonName.ToString(), Button)) return false;
 			Button->OnClicked.Broadcast();
 			return true;
@@ -779,16 +781,15 @@ namespace
 			for (const TCHAR* ButtonName : {TEXT("HostButton"), TEXT("FindButton"), TEXT("HelpButton"),
 			    TEXT("OptionsButton"), TEXT("QuitButton")})
 			{
-				auto* Button = Cast<UButton>(Title->WidgetTree->FindWidget(FName(ButtonName)));
-				if (!Test->TestNotNull(ButtonName, Button)) return false;
-				UWidgetTree::ForEachWidgetAndChildrenUntil(Button, [&](UWidget* Widget)
+				auto* Choice = Cast<UTBTitleChoice>(Title->WidgetTree->FindWidget(FName(ButtonName)));
+				if (!Test->TestNotNull(ButtonName, Choice)) return false;
+				Choice->WidgetTree->ForEachWidget([&](UWidget* Widget)
 				{
 					const auto Slate = Widget->GetCachedWidget();
 					const auto Tooltip = Slate.IsValid() ? Slate->GetToolTip() : nullptr;
 					bValid &= Test->TestTrue(*FString::Printf(TEXT("Title control has no default tooltip: %s/%s"),
 					    ButtonName, *Widget->GetName()), Widget->GetToolTipText().IsEmpty() && !Widget->GetToolTip() &&
 					    (!Tooltip.IsValid() || Tooltip->IsEmpty()));
-					return true;
 				});
 			}
 			bool bHasSteamLogo = false;
@@ -827,11 +828,10 @@ namespace
 			{
 				TitleVisualButton->SetPressMethod(OldTitlePressMethod);
 				TitleVisualButton->OnClicked = OldTitleClicked;
-				TitleVisualButton->OnPressed = OldTitlePressed;
-				TitleVisualButton->OnReleased = OldTitleReleased;
 			}
 			TitleSlateButton.Reset();
 			TitleVisualButton.Reset();
+			TitleVisualChoice.Reset();
 		}
 
 		bool HoldTitleButton()
@@ -851,24 +851,28 @@ namespace
 
 		bool CheckTitleButton()
 		{
-			if (!Test->TestTrue(TEXT("Title visual fixture has no bound click/press/release actions"),
-			    !TitleVisualButton->OnClicked.IsBound() && !TitleVisualButton->OnPressed.IsBound() &&
-			    !TitleVisualButton->OnReleased.IsBound()) ||
+			if (!Test->TestTrue(TEXT("Title visual fixture has no bound click action"), !TitleVisualButton->OnClicked.IsBound()) ||
 			    !Test->TestTrue(TEXT("UMG title control is hovered"), TitleVisualButton->IsHovered()) ||
 			    !Test->TestEqual(TEXT("UMG title control reports the captured pressed state"),
-			        TitleVisualButton->IsPressed(), bTitlePressed)) return false;
-			const TCHAR* Key = TitleVisualButton->GetFName() == FName(TEXT("HostButton")) ? TEXT("Root.Title.Host") :
-			    TitleVisualButton->GetFName() == FName(TEXT("FindButton")) ? TEXT("Root.Title.Find") : TEXT("Root.Title.Help");
-			bool bMatches = false;
-			UWidgetTree::ForEachWidgetAndChildrenUntil(TitleVisualButton.Get(), [&](UWidget* Widget)
+			        TitleVisualButton->IsPressed(), bTitlePressed) ||
+			    !Test->TestTrue(TEXT("Title control choice is alive"), TitleVisualChoice.IsValid())) return false;
+			// 見た目は WBP の層が持つ。状態に合った層が出ていることを確かめる。
+			const auto Expected = bTitlePressed ? UTBTitleChoice::EFace::Pressed : UTBTitleChoice::EFace::Hover;
+			if (!Test->TestTrue(TEXT("Title control shows the face for its mouse state"),
+			        TitleVisualChoice->GetFace() == Expected)) return false;
+			const TCHAR* Key = TitleVisualChoice->GetFName() == FName(TEXT("HostButton")) ? TEXT("Root.Title.Host") :
+			    TitleVisualChoice->GetFName() == FName(TEXT("FindButton")) ? TEXT("Root.Title.Find") : TEXT("Root.Title.Help");
+			bool bMatches = true;
+			int32 Captions = 0;
+			TitleVisualChoice->WidgetTree->ForEachWidget([&](UWidget* Widget)
 			{
-				if (const auto* Caption = Cast<UTextBlock>(Widget)) bMatches = Caption->GetText().EqualTo(TBText::Get(Key));
-				return !bMatches;
+				if (const auto* Caption = Cast<UTextBlock>(Widget))
+				{
+					++Captions;
+					bMatches &= Caption->GetText().EqualTo(TBText::Get(Key));
+				}
 			});
-			const auto& Style = TitleVisualButton->GetStyle();
-			return Test->TestTrue(TEXT("Pressed and hovered ink colors differ"),
-			           Style.Pressed.TintColor != Style.Hovered.TintColor) &&
-			       Test->TestTrue(TEXT("Cover button keeps the localized caption through mouse states"), bMatches);
+			return Test->TestTrue(TEXT("Cover button keeps the localized caption through mouse states"), bMatches && Captions > 0);
 		}
 
 		bool EnterTitle()
@@ -921,20 +925,19 @@ namespace
 				const TCHAR* Captures[] = {TEXT("38-title-host-hover"), TEXT("39-title-host-pressed"),
 				    TEXT("40-title-find-hover"), TEXT("41-title-find-pressed"), TEXT("42-title-help-hover"),
 				    TEXT("43-title-help-pressed")};
-				auto* Button = Cast<UButton>(Title->WidgetTree->FindWidget(FName(Buttons[(Step - 4) / 2])));
+				auto* Choice = Cast<UTBTitleChoice>(Title->WidgetTree->FindWidget(FName(Buttons[(Step - 4) / 2])));
+				auto* Button = Choice ? Choice->GetButton() : nullptr;
 				if (!Test->TestNotNull(TEXT("Title visual control"), Button) ||
 				    !Test->TestTrue(TEXT("Title visual control has a Slate widget"), Button->GetCachedWidget().IsValid()) ||
 				    !Test->TestFalse(TEXT("Title control starts unpressed"), Button->IsPressed())) return false;
 				TitleVisualButton = Button;
+				TitleVisualChoice = Choice;
 				TitleSlateButton = StaticCastSharedPtr<SButton>(Button->GetCachedWidget());
 				OldTitleClicked = Button->OnClicked;
-				OldTitlePressed = Button->OnPressed;
-				OldTitleReleased = Button->OnReleased;
 				OldTitlePressMethod = Button->GetPressMethod();
 				bOldTitleHovered = Button->IsHovered();
+				// 押す・離すは、層の切り替えにも使われる。外すのは、押したときの動作（OnClicked）だけ。
 				Button->OnClicked.Clear();
-				Button->OnPressed.Clear();
-				Button->OnReleased.Clear();
 				Button->SetPressMethod(EButtonPressMethod::DownAndUp);
 				bTitlePressed = Step % 2 == 1;
 				Name = Captures[Step - 4];
@@ -1457,11 +1460,10 @@ namespace
 		TWeakObjectPtr<ATBHUD> HUD;
 		TWeakObjectPtr<UTBTitleMenu> Title;
 		TWeakObjectPtr<UButton> TitleVisualButton;
+		TWeakObjectPtr<UTBTitleChoice> TitleVisualChoice;
 		TSharedPtr<SButton> TitleSlateButton;
 		TArray<TStrongObjectPtr<UTexture2D>> ReviewTextures;
 		FOnButtonClickedEvent OldTitleClicked;
-		FOnButtonPressedEvent OldTitlePressed;
-		FOnButtonReleasedEvent OldTitleReleased;
 		EButtonPressMethod::Type OldTitlePressMethod = EButtonPressMethod::DownAndUp;
 		bool bTitlePressed = false, bOldTitleHovered = false;
 		TWeakObjectPtr<UTBOptionsMenu> Options;

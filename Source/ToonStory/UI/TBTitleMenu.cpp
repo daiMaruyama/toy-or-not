@@ -6,6 +6,7 @@
 #include "UI/TBUIText.h"
 #include "UI/TBStoryCaption.h"
 #include "UI/TBRoomRow.h"
+#include "UI/TBTitleChoice.h"
 #include "UI/TBPaperButtonWidget.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Core/TBSession.h"
@@ -48,17 +49,6 @@ void UTBTitleMenu::NativeOnInitialized()
 	{
 		SetVisibility(ESlateVisibility::Collapsed);
 		return;
-	}
-	// 寸劇を飛ばしたときに一瞬挟む黒。いちばん手前に重ねる。
-	if (auto* Root = Cast<UCanvasPanel>(WidgetTree->RootWidget))
-	{
-		auto* Black = WidgetTree->ConstructWidget<UImage>();
-		Black->SetColorAndOpacity(FLinearColor::Black);
-		Black->SetVisibility(ESlateVisibility::Collapsed);
-		auto* BlackoutSlot = Root->AddChildToCanvas(Black);
-		BlackoutSlot->SetAnchors(FAnchors(0, 0, 1, 1));
-		BlackoutSlot->SetOffsets(FMargin(0));
-		Blackout = Black;
 	}
 	if (!StoryCaption)
 	{
@@ -250,7 +240,7 @@ void UTBTitleMenu::EnterMenu(bool bBeforeStoryEnd)
 	TitlePrintSheet->SetRenderTranslation(FVector2D(-680.f, 0));
 	MenuLayer->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	if (Blackout && BlackoutFade <= 0.f) Blackout->SetVisibility(ESlateVisibility::Collapsed);
-	HostButton->SetKeyboardFocus();
+	HostButton->GetButton()->SetKeyboardFocus();
 }
 
 FReply UTBTitleMenu::NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& MouseEvent)
@@ -326,12 +316,6 @@ void UTBTitleMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		LastCursor = CursorPosition;
 	}
 	UpdateIdle(DeltaTime);
-	for (UButton* Button : {HostButton.Get(), FindButton.Get(), HelpButton.Get()})
-	{
-		const FVector2D Target = Button->IsPressed() ? FVector2D(5, 4) :
-		    Button->IsHovered() ? FVector2D(5, -1) : FVector2D::ZeroVector;
-		Button->SetRenderTranslation(Target);
-	}
 }
 
 UButton* UTBTitleMenu::ActiveBackButton() const
@@ -342,20 +326,6 @@ UButton* UTBTitleMenu::ActiveBackButton() const
 UButton* UTBTitleMenu::ActiveRefreshButton() const
 {
 	return (FinderRoomsLayout->IsVisible() ? FinderRefresh : FinderRefreshEmpty)->GetButton();
-}
-
-void UTBTitleMenu::RefreshFinderText()
-{
-	FinderHeading->SetText(TBText::Get(TEXT("Root.Title.Find")));
-	for (UTBPaperButton* Back : {FinderBack.Get(), FinderBackEmpty.Get()})
-	{
-		Back->SetCaption(TBText::Get(TEXT("Root.Common.Back")));
-	}
-	for (UTBPaperButton* Refresh : {FinderRefresh.Get(), FinderRefreshEmpty.Get()})
-	{
-		Refresh->SetCaption(TBText::Get(TEXT("Root.Title.Refresh")));
-	}
-	FinderJoin->SetCaption(TBText::Get(TEXT("Root.Title.Join")));
 }
 
 void UTBTitleMenu::Refresh()
@@ -451,7 +421,7 @@ void UTBTitleMenu::CloseFinder()
 {
 	PlayMenuClick(GetGameInstance(), ETBSoundEvent::UIBack);
 	SetRoomCardsShown(false);
-	if (FindButton->GetIsEnabled()) FindButton->SetKeyboardFocus();
+	if (FindButton->GetButton()->GetIsEnabled()) FindButton->GetButton()->SetKeyboardFocus();
 	else SetKeyboardFocus();
 }
 void UTBTitleMenu::Join() { PlayMenuClick(GetGameInstance()); if (Session) Session->Join(SelectedRoom); }
@@ -460,7 +430,7 @@ void UTBTitleMenu::Hover() { PlayMenuClick(GetGameInstance(), ETBSoundEvent::UIH
 void UTBTitleMenu::OpenOptions()
 {
 	PlayMenuClick(GetGameInstance());
-	TWeakObjectPtr<UButton> Button = OptionsButton;
+	TWeakObjectPtr<UButton> Button = OptionsButton->GetButton();
 	TWeakObjectPtr<UWidget> Title = MenuLayer;
 	Options = UTBOptionsMenu::Open(GetOwningPlayer(), [Button, Title]
 	{

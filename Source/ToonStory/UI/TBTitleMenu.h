@@ -68,21 +68,21 @@ protected:
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent) override;
 	virtual void NativeTick(const FGeometry& Geometry, float DeltaTime) override;
 
-	// 以下は WBP_TitleMenu に置けば、置いたものを使う。名前を合わせる。無ければ C++ が従来どおり作る。
-	// ScaleBox（TitleScale）の中の 1600×900 の Canvas（TitleCanvas）に、ボタンなどを置く。
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<class UScaleBox> TitleScale;
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<class UCanvasPanel> TitleCanvas;
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<UButton> HostButton;
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<UButton> FindButton;
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<UButton> HelpButton;
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<UButton> OptionsButton;
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<UButton> QuitButton;
-	// ロゴの画像。ブラシに画像を設定すると、仮の TOY / or NOT? の文字は出さない。画像が無ければ隠す。
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<class UImage> LogoImage;
-	// カーソルを乗せたボタンの左に出す集中線。普段は隠れている。
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<class UImage> HostBurst;
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<class UImage> FindBurst;
-	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<class UImage> HelpBurst;
+	// 以下は WBP_TitleMenu に置く。名前を合わせる。無いと、エラーを記録して画面を作らない。
+	// ScaleBox（TitleScale）の中の 1600×900 の枠に、ロゴと選択肢を置く。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UScaleBox> TitleScale;
+	// 起動時にロゴと選択肢がすべり込む板。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UWidget> TitlePrintSheet;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBTitleChoice> HostButton;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBTitleChoice> FindButton;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBTitleChoice> HelpButton;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBTitleChoice> OptionsButton;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UTBTitleChoice> QuitButton;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<class UImage> LogoImage;
+	// 通信中やエラーなど、知らせることがあるときだけ出す文。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> StatusText;
+	// 寸劇を飛ばしたときに一瞬挟む黒。いちばん手前に置く。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UWidget> Blackout;
 	// 寸劇の字幕とスキップの案内（WBP_StoryCaption）。WBP_TitleMenuの中に置く。
 	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<class UTBStoryCaption> StoryCaption;
 	// メニュー全体の層（TitleScale を入れる）。フェードで見え方が変わる。
@@ -145,17 +145,13 @@ private:
 	bool bRoomCardsShown = false;
 	uint32 LanguageRevision = 0;
 	TWeakObjectPtr<class ALevelSequenceActor> StoryActor;
-	UPROPERTY(Transient) TObjectPtr<UWidget> Blackout;
-	UPROPERTY(Transient) TObjectPtr<UWidget> TitlePrintSheet;
 	void SetSkipHintShown(bool bShown);
 	UPROPERTY(Transient) TObjectPtr<UTBSession> Session;
 	UPROPERTY(Transient) TSubclassOf<class UTBRoomRow> RoomRowClass;
 	// 見えている配置のボタン。部屋があるときは Rooms の配置、ないときは Empty の配置。
 	UButton* ActiveBackButton() const;
 	UButton* ActiveRefreshButton() const;
-	void RefreshFinderText();
 	int32 SelectedRoom = INDEX_NONE;
-	UPROPERTY(Transient) TObjectPtr<UTextBlock> StatusText;
 	UFUNCTION() void Refresh();
 	UFUNCTION() void Hover();
 	UFUNCTION() void Host();
@@ -184,9 +180,5 @@ private:
 	// オプション画面（UTBOptionsMenu）を開く。ロビー・試合中のメニューと同じ画面。
 	UFUNCTION() void OpenOptions();
 	TWeakObjectPtr<class UTBOptionsMenu> Options;
-	UPROPERTY(Transient)
-	TObjectPtr<class UFont> PaperFont;
-	UPROPERTY(Transient)
-	TObjectPtr<class UFont> LogoFont;
 	UFUNCTION() void RoomChecked(bool bChecked);
 };
