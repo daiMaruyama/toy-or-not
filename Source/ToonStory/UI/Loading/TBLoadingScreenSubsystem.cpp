@@ -154,6 +154,8 @@ void UTBLoadingScreenSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		NetworkFailureHandle = GEngine->OnNetworkFailure().AddUObject(this, &ThisClass::Failed);
 		TravelFailureHandle = GEngine->OnTravelFailure().AddUObject(this, &ThisClass::TravelFailed);
 	}
+	if (IsMoviePlayerEnabled())
+		MovieFinishedHandle = GetMoviePlayer()->OnMoviePlaybackFinished().AddWeakLambda(this, [this] { bNativeFilmPlaying = false; });
 }
 
 void UTBLoadingScreenSubsystem::Deinitialize()
@@ -169,6 +171,7 @@ void UTBLoadingScreenSubsystem::Deinitialize()
 		GEngine->OnTravelFailure().Remove(TravelFailureHandle);
 	}
 	StopMovie();
+	if (IsMoviePlayerEnabled()) GetMoviePlayer()->OnMoviePlaybackFinished().Remove(MovieFinishedHandle);
 	RemoveOverlay();
 	Screen.Reset();
 	MovieScreen.Reset();
@@ -231,17 +234,22 @@ void UTBLoadingScreenSubsystem::PreLoadMap(const FWorldContext& Context, const F
 	Attributes.WidgetLoadingScreen = MovieScreen;
 	Attributes.MoviePaths.Add(STBLoadingScreen::MovieName(FilmEdition));
 	Attributes.PlaybackType = MT_LoadingLoop;
+	// bAllowEngineTick だと、読み終わった直後（PostLoadMap）にエンジンが動画を待たないので、そのフレームの終わりまで
+	// 別スレッドで動画が流れ続ける。読み込みが終わっていれば自動で終わるので、ゲームを回す待機ループには入らない
+	// （入るとレイトレーシングの描画と衝突して落ちる）。
 	Attributes.bAutoCompleteWhenLoadingCompletes = true;
+	Attributes.bAllowEngineTick = true;
 	Attributes.bMoviesAreSkippable = false;
 	Attributes.MinimumLoadingScreenDisplayTime = 0.f;
 	GetMoviePlayer()->SetupLoadingScreen(Attributes);
-	if (!GetMoviePlayer()->PlayMovie())
+	bNativeFilmPlaying = GetMoviePlayer()->PlayMovie();
+	if (!bNativeFilmPlaying)
 	{
 		// A registered streamer can still refuse the file. A widget-only loading screen remains valid.
 		MovieScreen->ShowNativePoster();
 		Attributes.MoviePaths.Reset();
 		GetMoviePlayer()->SetupLoadingScreen(Attributes);
-		GetMoviePlayer()->PlayMovie();
+		bNativeFilmPlaying = GetMoviePlayer()->PlayMovie();
 	}
 	else if (GetMoviePlayer()->GetMovieName().IsEmpty())
 	{
@@ -264,6 +272,12 @@ void UTBLoadingScreenSubsystem::PostLoadMap(UWorld* World)
 	if (!bHardLoad) return;
 	LoadedAt = FPlatformTime::Seconds();
 	ShowOverlay();
+	// MoviePlayer の動画はこのあと止まるので、ゲーム画面の動画を同じ位置に合わせて待たせておく。
+	if (MovieScreen && bNativeFilmPlaying && NativeFilmStartedAt > 0. && Screen)
+	{
+		NativeFrozenPosition = LoadedAt - NativeFilmStartedAt;
+		bFilmPrimed = Screen->PrimeMovie(NativeFrozenPosition);
+	}
 }
 
 void UTBLoadingScreenSubsystem::Failed(UWorld* World, UNetDriver*, ENetworkFailure::Type, const FString&)
@@ -282,7 +296,10 @@ void UTBLoadingScreenSubsystem::EndFailedTravel(UWorld* World)
 	if (World ? World->GetGameInstance() != GetGameInstance() : GetGameInstance()->GetWorld() != nullptr) return;
 	TravelDestMap.Reset();
 	StopMovie();
+	MovieScreen.Reset();
 	NativeFilmStartedAt = 0.;
+	NativeFrozenPosition = -1.;
+	bFilmPrimed = false;
 	PendingDeparture.Unbind();
 	if (Screen) Screen->FinishDeparture(GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds);
 	bFilmSelected = false;
@@ -296,7 +313,8 @@ void UTBLoadingScreenSubsystem::EndFailedTravel(UWorld* World)
 
 void UTBLoadingScreenSubsystem::StopMovie()
 {
-	if (MovieScreen && IsMoviePlayerEnabled() && GetMoviePlayer()->IsMovieCurrentlyPlaying()) GetMoviePlayer()->StopMovie();
+	// IsMovieCurrentlyPlaying() は読み終わりの処理の途中で先に false になるので、再生中かは自分の印で見る。
+	if (bNativeFilmPlaying && IsMoviePlayerEnabled()) GetMoviePlayer()->StopMovie();
 }
 
 void UTBLoadingScreenSubsystem::ShowOverlay()
@@ -364,14 +382,17 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	if (PendingDeparture.IsBound())
 	{
 		ShowOverlay();
+		// マップを読み直す移動は、幕が閉じきったらすぐ移る。幕を開けて動画を見せるのは、読み込みと一緒に始まる MoviePlayer に任せる
+		// （ゲーム画面側で開けると、MoviePlayer が動画の頭から流し直すので、先頭の静止画で待つことになる）。
+		const bool bNativeNext = !bTravelSeamless && !GIsEditor && IsMoviePlayerEnabled();
 		if (Screen && Screen->IsHoldingDeparture())
 		{
 			if (!Screen->HasPaintedClosed() && Now - TravelShownAt < Settings->FadeInSeconds * .5 + .25) return;
-			Screen->FinishDeparture(Settings->FadeInSeconds);
+			if (!bNativeNext) Screen->FinishDeparture(Settings->FadeInSeconds);
 		}
 		// Reveal the film in the old viewport before a blocking load can interrupt the motion.
 		// An invisible window may stop painting, but must still be able to join or leave a room.
-		if (Screen && Screen->GetFilmReveal() < 1.f &&
+		if (!bNativeNext && Screen && Screen->GetFilmReveal() < 1.f &&
 		    Now - FMath::Max(TravelShownAt, Screen->GetLastRevealPaint()) < Settings->FadeInSeconds + 1.) return;
 		FSimpleDelegate Travel = MoveTemp(PendingDeparture);
 		if (TravelFromWorld.Get() == World) Travel.ExecuteIfBound();
@@ -402,8 +423,8 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	const auto* Match = World ? World->GetGameState<ATBGameState>() : nullptr;
 	const bool bPlaying = Match && Match->Phase == ETBPhase::Playing;
 	if (Now < SwitchUntil) bCover = true;
-	// 読み終わっても、MoviePlayer はしばらく画面の一番上に出たまま。消えるまでは下のかぶせを薄れさせない。
-	if (bHardLoad && MovieScreen && IsMoviePlayerEnabled() && GetMoviePlayer()->IsMovieCurrentlyPlaying())
+	// 読み終わっても、MoviePlayer はそのフレームの終わりまで画面の一番上に出たまま。消えるまでは下のかぶせを薄れさせない。
+	if (bHardLoad && MovieScreen && bNativeFilmPlaying)
 	{
 		LoadedAt = FPlatformTime::Seconds();
 		bCover = true;
@@ -413,8 +434,12 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 		if (MovieScreen && Screen)
 		{
 			Screen->ContinueFilmReveal(*MovieScreen);
-			Screen->SetMovieVisible(true, NativeFilmStartedAt);
+			// 合わせておけたら、その位置から流す。間に合わなければ、固まった位置へ合わせ直してから流す。
+			const double ResumeFrom = bFilmPrimed ? 0. : NativeFrozenPosition >= 0. ? FPlatformTime::Seconds() - NativeFrozenPosition : NativeFilmStartedAt;
+			Screen->SetMovieVisible(true, ResumeFrom);
 			NativeFilmStartedAt = 0.;
+			NativeFrozenPosition = -1.;
+			bFilmPrimed = false;
 			MovieScreen.Reset();
 		}
 		// キャラのいない画面（タイトル）は待たずに明ける。

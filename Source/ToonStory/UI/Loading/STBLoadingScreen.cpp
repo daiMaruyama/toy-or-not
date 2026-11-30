@@ -132,6 +132,15 @@ void STBLoadingScreen::SetMovieVisible(bool bVisible, double MovieStartedAt)
 	if (!bVisible && Player.IsValid() && Player->IsPlaying()) Player->Pause();
 }
 
+bool STBLoadingScreen::PrimeMovie(double Position)
+{
+	if (!Player.IsValid() || !Player->IsReady()) return false;
+	const double Duration = Player->GetDuration().GetTotalSeconds();
+	if (Duration > 0.) Position = FMath::Fmod(FMath::Max(0., Position), Duration);
+	if (Player->IsPlaying()) Player->Pause();
+	return Player->Seek(FTimespan::FromSeconds(Position));
+}
+
 void STBLoadingScreen::Tick(const FGeometry&, double, float)
 {
 	if (!bStartMovieWhenReady || !Player.IsValid() || !Player->IsReady()) return;

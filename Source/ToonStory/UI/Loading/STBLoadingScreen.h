@@ -35,6 +35,8 @@ public:
 	void ShowNativePoster() { bShowNativePoster.Store(true); }
 	void SetViewportPoster(UTexture2D* Texture);
 	void SetMovieVisible(bool bVisible, double MovieStartedAt = 0.);
+	// 見せる前に、再生位置（秒）へ合わせて止めておく。続きは SetMovieVisible(true) で流しはじめる。まだ開けていなければ false。
+	bool PrimeMovie(double Position);
 	virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
 #if WITH_DEV_AUTOMATION_TESTS
 	UMediaPlayer* GetPlaybackForReview() const { return Player.Get(); }
