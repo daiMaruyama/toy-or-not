@@ -2,6 +2,8 @@
 
 #include "TBHUD.h"
 #include "UI/TBGameViewportClient.h"
+#include "UI/TBHudConfirm.h"
+#include "Misc/ScopeExit.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "Core/TBLobbySettings.h"
 #include "TBPaperStyle.h"
@@ -139,6 +141,12 @@ bool ATBHUD::IsChatBlocked() const
 // HUDは状態の表示だけを行う。勝敗や取得の判定はサーバー側で行う。
 void ATBHUD::DrawHUD()
 {
+	// 確認ダイアログは WBP。このフレームで出す必要がなければ（途中の return も含めて）隠す。
+	bConfirmWanted = false;
+	ON_SCOPE_EXIT
+	{
+		if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
+	};
 	Super::DrawHUD();
 	if (!Canvas || UTBGameViewportClient::IsUIHidden(GetWorld()))
 	{

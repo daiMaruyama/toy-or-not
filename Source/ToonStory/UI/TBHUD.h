@@ -25,7 +25,13 @@ public:
 private:
 	bool bConfirmingLeave = false;
 	void DrawPause();
+	// 確認ダイアログ（WBP_HudConfirm）。毎フレームの DrawHUD で、出す必要があるときだけ Show する。出さないフレームは隠す。
 	void DrawConfirmation(const FString& Question, const FString& Detail, FName Cancel, FName Confirm, const FString& Action);
+	class UTBHudConfirm* EnsureConfirmWidget();
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudConfirm> ConfirmWidget;
+	bool bConfirmWanted = false;
+	bool bConfirmWidgetFailed = false;
  bool bPlayersOpen = false;
  TWeakObjectPtr<class APlayerState> KickSelection;
  void DrawPlayers();

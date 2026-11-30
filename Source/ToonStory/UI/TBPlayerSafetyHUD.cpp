@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 #include "UI/TBUIText.h"
 #include "TBHUD.h"
+#include "UI/TBHudConfirm.h"
 #include "TBPaperStyle.h"
 #include "Core/TBController.h"
 #include "Core/TBGameState.h"
@@ -126,27 +127,24 @@ void ATBHUD::DrawPlayers()
 
 void ATBHUD::DrawConfirmation(const FString& Question, const FString& Detail, FName Cancel, FName Confirm, const FString& Action)
 {
-	using namespace TBPaper;
-	const float S = FMath::Min(Canvas->ClipX / 1440.f, Canvas->ClipY / 810.f);
-	const float W = 494, H = Detail.IsEmpty() ? 170 : 202;
-	const float X = (Canvas->ClipX - W * S) * .5f, Y = (Canvas->ClipY - H * S) * .5f;
-	DrawRect(PrintInk.CopyWithNewOpacity(.65f), 0, 0, Canvas->ClipX, Canvas->ClipY);
-	DrawRoomPanel(X, Y, W * S, H * S, S, PrintStock);
-	// Two torn strips bridge the paper edge, like the approval mock.
-	if (const auto* Tape = ArtTextures.Find(TEXT("Tape_Cream")); Tape && *Tape)
+	// 見た目と配置は WBP_HudConfirm が持つ。ここは文字と、押下・カーソルの伝え先を渡すだけ。
+	if (UTBHudConfirm* Widget = EnsureConfirmWidget())
 	{
-		for (const auto& Corner : {FVector2D(27, 8), FVector2D(W - 25, H - 8)})
-			DrawTexture(Tape->Get(), X + (Corner.X - 43) * S, Y + (Corner.Y - 43) * S,
-			    86 * S, 86 * S, 0, 0, 1, 1, FLinearColor::White, BLEND_Translucent, 1, false, 12.f, FVector2D(.5, .5));
+		Widget->Show(this, Question, Detail, Cancel, Confirm, Action);
+		bConfirmWanted = true;
 	}
-	float TW = 0, TH = 0;
-	GetTextSize(Question, TW, TH, HeadingFont, 1.48f);
-	const float LabelW = FMath::Min(W - 70, TW + 38);
-	DrawRoomPanel(X + 34 * S, Y + 30 * S, LabelW * S, 48 * S, S * .72f, PrintHoney);
-	DrawFittedText(Question, PrintInk, X + 44 * S, Y + 50 * S, (LabelW - 20) * S, 1.48f * S, true, true);
-	if (!Detail.IsEmpty())
-		DrawFittedText(Detail, PrintQuiet, X + 36 * S, Y + 109 * S, (W - 72) * S, .86f * S);
-	DrawRoomButton(Cancel, TBText::String(TEXT("Root.Common.Back")), X + 214 * S,
-	    Y + (H - 68) * S, 101 * S, 38 * S, S, PrintCream);
-	DrawRoomButton(Confirm, Action, X + 330 * S, Y + (H - 68) * S, 129 * S, 38 * S, S, PrintHoney);
+}
+
+UTBHudConfirm* ATBHUD::EnsureConfirmWidget()
+{
+	if (ConfirmWidget) return ConfirmWidget;
+	if (bConfirmWidgetFailed) return nullptr;
+	ConfirmWidget = UTBHudConfirm::Create(GetOwningPlayerController());
+	if (!ConfirmWidget)
+	{
+		bConfirmWidgetFailed = true;
+		return nullptr;
+	}
+	ConfirmWidget->AddToViewport(55);
+	return ConfirmWidget;
 }

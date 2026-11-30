@@ -50,6 +50,7 @@
 #include "UI/TBOptionsPages.h"
 #include "UI/TBPaperButtonWidget.h"
 #include "UI/TBPaperStyle.h"
+#include "UI/TBHudConfirm.h"
 #include "UI/TBTitleChoice.h"
 #include "UI/TBTitleMenu.h"
 #include "UI/TBUIText.h"
@@ -315,8 +316,13 @@ namespace
 				}
 				if (!bTitle && Step == 47)
 				{
-					if (!Test->TestNotNull(TEXT("Exit confirmation offers cancel"), HUD->GetHitBoxWithName(TEXT("CancelLeave"))) ||
-					    !Test->TestNotNull(TEXT("Exit confirmation offers confirm"), HUD->GetHitBoxWithName(TEXT("ConfirmLeave"))) ||
+					// 確認ダイアログは WBP。見えている配置に、押せる戻るボタンと決定ボタンがある。
+					TArray<UUserWidget*> Dialogs;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Dialogs, UTBHudConfirm::StaticClass(), true);
+					const auto* Dialog = Dialogs.IsEmpty() ? nullptr : Cast<UTBHudConfirm>(Dialogs[0]);
+					if (!Test->TestTrue(TEXT("Exit confirmation is shown"), Dialog && Dialog->IsVisible()) ||
+					    !Test->TestTrue(TEXT("Exit confirmation offers cancel"), Dialog->GetCancelButton() && Dialog->GetCancelButton()->GetIsEnabled()) ||
+					    !Test->TestTrue(TEXT("Exit confirmation offers confirm"), Dialog->GetConfirmButton() && Dialog->GetConfirmButton()->GetIsEnabled()) ||
 					    !Test->TestNull(TEXT("Lobby controls are hidden behind the prompt"), HUD->GetHitBoxWithName(TEXT("Ready")))) return true;
 				}
 				if (!bTitle && Step == 9 &&
