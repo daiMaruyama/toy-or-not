@@ -288,6 +288,13 @@ bool FTBUILocalizationOptionsTest::RunTest(const FString& Parameters)
 	auto* English = Cast<UTBPaperButton>(Menu->WidgetTree->FindWidget(TEXT("LanguageEnglish")));
 	if (!TestNotNull(TEXT("Language buttons"), Japanese) || !TestNotNull(TEXT("English button"), English)) return false;
 	TestTrue(TEXT("The check starts on Japanese"), Japanese->IsSelected() && !English->IsSelected());
+	// 内部の印だけでなく、チェックの層の見え方も見る。画面に出していないので IsVisible ではなく設定値で見る。
+	auto MarkShown = [](UTBPaperButton* Button)
+	{
+		const UWidget* Layer = Button->WidgetTree->FindWidget(TEXT("SelectedLayer"));
+		return Layer && Layer->GetVisibility() != ESlateVisibility::Collapsed && Layer->GetVisibility() != ESlateVisibility::Hidden;
+	};
+	TestTrue(TEXT("The visible mark starts on Japanese"), MarkShown(Japanese) && !MarkShown(English));
 	UTextBlock* ExistingTitle = FindText(*Menu, TEXT("設定"));
 	if (!TestNotNull(TEXT("Existing title text block"), ExistingTitle)) return false;
 	TestTrue(TEXT("Switches while the menu already exists"), TBText::SetLanguage(TEXT("en")));
@@ -304,6 +311,7 @@ bool FTBUILocalizationOptionsTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("English language tab uses its plain caption"), FindText(*Menu, TEXT("Language")));
 	TestNotNull(TEXT("The English option has its native caption"), FindText(*Menu, TEXT("English")));
 	TestTrue(TEXT("The check moves to the English choice"), English->IsSelected() && !Japanese->IsSelected());
+	TestTrue(TEXT("The visible mark moves to English"), MarkShown(English) && !MarkShown(Japanese));
 	TestNotNull(TEXT("Japanese remains available in its native script"), FindText(*Menu, TEXT("日本語")));
 	TestTrue(TEXT("Switches back with the same menu"), TBText::SetLanguage(TEXT("ja")));
 	TestEqual(TEXT("Same title widget returns to Japanese"), ExistingTitle->GetText().ToString(), FString(TEXT("設定")));
@@ -382,6 +390,7 @@ namespace
 				Test->TestEqual(TEXT("English: finder back button"), Value(TEXT("FinderBack")), TBText::String(TEXT("Root.Common.Back")));
 				Test->TestEqual(TEXT("English: finder empty back button"), Value(TEXT("FinderBackEmpty")), TBText::String(TEXT("Root.Common.Back")));
 				Test->TestEqual(TEXT("English: finder refresh button"), Value(TEXT("FinderRefresh")), TBText::String(TEXT("Root.Title.Refresh")));
+				Test->TestEqual(TEXT("English: finder empty refresh button"), Value(TEXT("FinderRefreshEmpty")), TBText::String(TEXT("Root.Title.Refresh")));
 				Test->TestEqual(TEXT("English: finder join button"), Value(TEXT("FinderJoin")), TBText::String(TEXT("Root.Title.Join")));
 				Test->TestEqual(TEXT("English: host choice"), Value(TEXT("HostButton/HoverCaption")), TBText::String(TEXT("Root.Title.Host")));
 				Test->TestEqual(TEXT("English: find choice"), Value(TEXT("FindButton/PressedCaption")), TBText::String(TEXT("Root.Title.Find")));
@@ -461,6 +470,7 @@ bool FTBUILocalizationTitleTest::RunTest(const FString& Parameters)
 		Memory->bShown = bWasShown;
 		for (const auto& [Actor, Tag] : Untagged) Actor->Tags.Add(Tag);
 		TBText::SetLanguage(OriginalLanguage);
+		FInternationalization::Get().SetCurrentCulture(OriginalCulture);
 		return false;
 	}
 	Menu->AddToViewport();

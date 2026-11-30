@@ -362,7 +362,9 @@ namespace
 					const auto Covers = [&](const UTBTitleChoice* Part, FVector2D Center)
 					{
 						const FVector2D Absolute = Root.LocalToAbsolute((Origin + Center * Scale) * ToLocal);
-						return Part && Part->GetButton()->GetCachedGeometry().IsUnderLocation(Absolute);
+						// 位置だけでなく、見えていて押せることも見る（押せないボタンでも位置は合ってしまう）。
+						return Part && Part->IsVisible() && Part->GetButton()->GetIsEnabled() &&
+						    Part->GetButton()->GetCachedGeometry().IsUnderLocation(Absolute);
 					};
 					if (!Test->TestTrue(TEXT("Reset, resume and players respond on their three hanging cards"),
 					        Covers(Pause->GetResetCard(), {150, 280}) && Covers(Pause->GetResumeCard(), {384, 280}) &&
@@ -447,16 +449,20 @@ namespace
 				if (!bTitle && Step >= 29 && Step <= 36 && !CheckNavigation()) return true;
 				if (!bTitle && Step >= 29 && Step <= 36)
 				{
-					// 案内札は WBP。箱へ運ぶ撮影では箱の札が出ていて、案内が消えた撮影では 1 つも出ていない。
-					TArray<UUserWidget*> Guides;
-					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Guides, UTBHudGuideCue::StaticClass(), false);
-					const bool bAnyShown = Guides.ContainsByPredicate([](const UUserWidget* Cue)
+					// 案内札は WBP。目的地ごとの札を別々に見る。箱へ運ぶ間は箱の札、ママが来ている間（32 から）はママの札も出て、
+					// 案内が消えた撮影（36）では 1 枚も出ていない。出口の札はこの撮影では出ない。
+					TArray<UUserWidget*> Found;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Found, UTBHudGuides::StaticClass(), false);
+					const UUserWidget* Guides = Found.IsEmpty() ? nullptr : Found[0];
+					if (!Test->TestTrue(TEXT("Guide labels are on screen"), Guides && Guides->IsVisible())) return true;
+					auto Shown = [Guides](const TCHAR* Name)
 					{
-						for (const UWidget* Widget = Cue; Widget; Widget = Widget->GetParent())
-							if (!Widget->IsVisible()) return false;
-						return true;
-					});
-					if (!Test->TestEqual(TEXT("Guide labels follow the destinations"), bAnyShown, Step != 36)) return true;
+						const UWidget* Cue = Guides->WidgetTree->FindWidget(Name);
+						return Cue && Cue->IsVisible();
+					};
+					if (!Test->TestEqual(TEXT("Box guide follows the carried toy"), Shown(TEXT("BoxCue")), Step != 36) ||
+					    !Test->TestEqual(TEXT("Mom guide follows the active mom zone"), Shown(TEXT("MomCue")), Step >= 32 && Step != 36) ||
+					    !Test->TestFalse(TEXT("Exit guide stays hidden outside the escape"), Shown(TEXT("ExitCue")))) return true;
 				}
 				if (!bTitle && Step == 37 && !Test->TestTrue(TEXT("Floor marker is a visible active transient event"),
 				    NavigationMom.IsValid() && !NavigationMom->IsHidden() &&
@@ -861,14 +867,17 @@ namespace
 			{
 				auto* Choice = Cast<UTBTitleChoice>(Title->WidgetTree->FindWidget(FName(ButtonName)));
 				if (!Test->TestNotNull(ButtonName, Choice)) return false;
-				Choice->WidgetTree->ForEachWidget([&](UWidget* Widget)
+				// ForEachWidget は中の部品だけを回るので、外側の部品そのものも見る。
+				auto CheckNoTooltip = [&](UWidget* Widget)
 				{
 					const auto Slate = Widget->GetCachedWidget();
 					const auto Tooltip = Slate.IsValid() ? Slate->GetToolTip() : nullptr;
 					bValid &= Test->TestTrue(*FString::Printf(TEXT("Title control has no default tooltip: %s/%s"),
 					    ButtonName, *Widget->GetName()), Widget->GetToolTipText().IsEmpty() && !Widget->GetToolTip() &&
 					    (!Tooltip.IsValid() || Tooltip->IsEmpty()));
-				});
+				};
+				CheckNoTooltip(Choice);
+				Choice->WidgetTree->ForEachWidget(CheckNoTooltip);
 			}
 			bool bHasSteamLogo = false;
 			bool bHasCover = false;
@@ -983,7 +992,11 @@ namespace
 				break;
 			case 3:
 			{
-				if (!ClickTitle(TEXT("FinderBack")) || !ClickTitle(TEXT("OptionsButton"))) return false;
+				// 撮った画面で見えている方のもどるで閉じ、一覧が閉じたのを確かめてから設定を開く。
+				const UWidget* Empty = Title->WidgetTree->FindWidget(TEXT("FinderEmptyLayout"));
+				if (!ClickTitle(Empty && Empty->IsVisible() ? FName(TEXT("FinderBackEmpty")) : FName(TEXT("FinderBack"))) ||
+				    !Test->TestFalse(TEXT("The visible finder Back closes the room list"), Title->AreRoomCardsShown()) ||
+				    !ClickTitle(TEXT("OptionsButton"))) return false;
 				TArray<UUserWidget*> Found;
 				UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Found, UTBOptionsMenu::StaticClass(), true);
 				if (!Test->TestEqual(TEXT("Title opens shared options"), Found.Num(), 1)) return false;

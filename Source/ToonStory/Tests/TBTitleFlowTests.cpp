@@ -106,7 +106,10 @@ namespace
 						Test->TestEqual(TEXT("Join requires a selected result"), Join->GetIsEnabled(),
 						                !Session->Rooms.IsEmpty());
 					}
-					if (!ClickTitle(TEXT("FinderBack")) || !ClickTitle(TEXT("HostButton")))
+					// 部屋の有無で配置を出し分けるので、見えている方のもどるを押して、一覧が閉じたのを確かめてから部屋を作る。
+					if (!ClickTitle(VisibleFinderBack()) ||
+					    !Test->TestFalse(TEXT("The visible finder Back closes the room list"), GetTitle()->AreRoomCardsShown()) ||
+					    !ClickTitle(TEXT("HostButton")))
 					{
 						return true;
 					}
@@ -335,6 +338,14 @@ namespace
 			}
 			return nullptr;
 		}
+		// 部屋の一覧と「部屋がない」のうち、見えている配置のもどる。
+		FName VisibleFinderBack()
+		{
+			auto* Menu = GetTitle();
+			const UWidget* Empty = Menu ? Menu->WidgetTree->FindWidget(TEXT("FinderEmptyLayout")) : nullptr;
+			return Empty && Empty->IsVisible() ? FName(TEXT("FinderBackEmpty")) : FName(TEXT("FinderBack"));
+		}
+
 		bool ClickTitle(FName Name)
 		{
 			auto* Menu = GetTitle();

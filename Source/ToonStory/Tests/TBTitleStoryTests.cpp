@@ -101,9 +101,11 @@ bool FTBTitleStoryTest::RunTest(const FString& Parameters)
 		for (ALevelSequenceActor* Actor : Spawned) Actor->Destroy();
 		for (const auto& [Actor, Tag] : Untagged) Actor->Tags.Add(Tag);
 	};
-	auto Open = [&]
+	// 作れなかったら失敗を記録して nullptr。呼んだ側はそこで止める（後片付けは ON_SCOPE_EXIT）。
+	auto Open = [&]() -> UTBTitleMenu*
 	{
 		auto* Menu = UTBTitleMenu::Create(PC);
+		if (!TestNotNull(TEXT("Title menu"), Menu)) return nullptr;
 		Menu->AddToViewport();
 		return Menu;
 	};
@@ -111,6 +113,7 @@ bool FTBTitleStoryTest::RunTest(const FString& Parameters)
 	// 寸劇が無いときは、その段階を飛ばしてすぐメニュー。右のカードは隠れている。
 	Memory->bShown = false;
 	UTBTitleMenu* Menu = Open();
+	if (!Menu) return false;
 	TestTrue(TEXT("No sequence goes straight to the menu"), Menu->GetState() == UTBTitleMenu::EState::Menu);
 	TestTrue(TEXT("The story counts as shown"), Memory->bShown);
 	TestFalse(TEXT("The room cards are hidden"), Menu->AreRoomCardsShown());
@@ -141,6 +144,7 @@ bool FTBTitleStoryTest::RunTest(const FString& Parameters)
 	}
 	Memory->bShown = false;
 	Menu = Open();
+	if (!Menu) return false;
 	TestTrue(TEXT("The first time plays the story"), Menu->GetState() == UTBTitleMenu::EState::Story);
 	TestTrue(TEXT("The story is playing"), Story->GetSequencePlayer()->IsPlaying());
 	TestFalse(TEXT("The loop waits"), Loop->GetSequencePlayer()->IsPlaying());
@@ -192,6 +196,7 @@ bool FTBTitleStoryTest::RunTest(const FString& Parameters)
 
 	// 試合から戻ったとき（もう見せた）は、寸劇があってもすぐメニュー。
 	Menu = Open();
+	if (!Menu) return false;
 	TestTrue(TEXT("Coming back goes straight to the menu"), Menu->GetState() == UTBTitleMenu::EState::Menu);
 
 	// 検索中は寸劇で割り込まない。カードを閉じても続く検索が終わってから次のテストへ進む。
