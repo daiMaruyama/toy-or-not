@@ -12,7 +12,6 @@
 
 class UTexture2D;
 
-enum class EMediaEvent;
 enum class ETBLoadingBackdrop { Illustrations, NativeMovie, ViewportMovie };
 
 /**
@@ -36,8 +35,6 @@ public:
 	void ShowNativePoster() { bShowNativePoster.Store(true); }
 	void SetViewportPoster(UTexture2D* Texture);
 	void SetMovieVisible(bool bVisible, double MovieStartedAt = 0.);
-	// 見せる前に、再生位置（秒）へ合わせて止めておく。続きは SetMovieVisible(true) で流しはじめる。まだ開けていなければ false。
-	bool PrimeMovie(double Position);
 	virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
 #if WITH_DEV_AUTOMATION_TESTS
 	UMediaPlayer* GetPlaybackForReview() const { return Player.Get(); }
@@ -103,13 +100,6 @@ private:
 	bool bStartMovieWhenReady = false;
 	bool bViewportMovieVisible = false;
 	double ResumeMovieFrom = 0.;
-	// 再生位置を合わせている途中か。Mac は Seek を頼んだ時点で true を返し、終わりは後から通知で届く。
-	// 終わるまでは流さず、動画のコマも見せない（古いコマから目的の位置へ飛んで見えるため）。
-	bool bSeekPending = false;
-	double SeekRequestedAt = 0.;
-	FDelegateHandle MediaEventHandle;
-	bool RequestSeek(double Position);
-	void HandleMediaEvent(EMediaEvent Event);
 	TStrongObjectPtr<UMediaPlayer> Player;
 	TStrongObjectPtr<UMediaTexture> Film;
 	TStrongObjectPtr<UTexture2D> Poster;

@@ -7,8 +7,6 @@
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
 #include "FileMediaSource.h"
-#include "IMediaEventSink.h"
-#include "MediaPlayerFacade.h"
 #include "Fonts/FontMeasure.h"
 #include "Fonts/SlateFontInfo.h"
 #include "Framework/Application/SlateApplication.h"
@@ -82,7 +80,6 @@ void STBLoadingScreen::Construct(const FArguments& InArgs)
 		Film->NewStyleOutput = true;
 		Film->SetMediaPlayer(Player.Get());
 		Film->UpdateResource();
-		MediaEventHandle = Player->GetPlayerFacade()->OnMediaEvent().AddRaw(this, &STBLoadingScreen::HandleMediaEvent);
 		FilmBrush.SetResourceObject(Film.Get());
 		auto* Source = NewObject<UFileMediaSource>(Player.Get());
 		Source->SetFilePath(FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("Movies") /
@@ -117,23 +114,7 @@ void STBLoadingScreen::Construct(const FArguments& InArgs)
 
 STBLoadingScreen::~STBLoadingScreen()
 {
-	if (!Player.IsValid()) return;
-	Player->GetPlayerFacade()->OnMediaEvent().Remove(MediaEventHandle);
-	Player->Close();
-}
-
-void STBLoadingScreen::HandleMediaEvent(EMediaEvent Event)
-{
-	if (Event == EMediaEvent::SeekCompleted) bSeekPending = false;
-}
-
-bool STBLoadingScreen::RequestSeek(double Position)
-{
-	const double Duration = Player->GetDuration().GetTotalSeconds();
-	if (Duration > 0.) Position = FMath::Fmod(FMath::Max(0., Position), Duration);
-	SeekRequestedAt = FPlatformTime::Seconds();
-	bSeekPending = Player->Seek(FTimespan::FromSeconds(Position));
-	return bSeekPending;
+	if (Player.IsValid()) Player->Close();
 }
 
 void STBLoadingScreen::SetViewportPoster(UTexture2D* Texture)
@@ -151,26 +132,17 @@ void STBLoadingScreen::SetMovieVisible(bool bVisible, double MovieStartedAt)
 	if (!bVisible && Player.IsValid() && Player->IsPlaying()) Player->Pause();
 }
 
-bool STBLoadingScreen::PrimeMovie(double Position)
-{
-	if (!Player.IsValid() || !Player->IsReady()) return false;
-	if (Player->IsPlaying()) Player->Pause();
-	return RequestSeek(Position);
-}
-
 void STBLoadingScreen::Tick(const FGeometry&, double, float)
 {
 	if (!bStartMovieWhenReady || !Player.IsValid() || !Player->IsReady()) return;
-	const double Now = FPlatformTime::Seconds();
 	if (ResumeMovieFrom > 0.)
 	{
 		// Match the native stream's current position when map travel hands off to the game viewport.
-		RequestSeek(Now - ResumeMovieFrom);
+		const double Duration = Player->GetDuration().GetTotalSeconds();
+		if (Duration > 0.)
+			Player->Seek(FTimespan::FromSeconds(FMath::Fmod(FPlatformTime::Seconds() - ResumeMovieFrom, Duration)));
 		ResumeMovieFrom = 0.;
 	}
-	// 位置を合わせ終わってから流す。終わりの通知が来ないままなら、1秒で待つのをやめて流す。
-	if (bSeekPending && Now - SeekRequestedAt < 1.) return;
-	bSeekPending = false;
 	bStartMovieWhenReady = !Player->Play();
 }
 
@@ -277,7 +249,7 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 			FSlateDrawElement::MakeBox(Out, Layer++, Geometry.ToPaintGeometry(), White, ESlateDrawEffect::None,
 			                           FLinearColor::FromSRGBColor(FColor(35, 30, 24)));
 			const FSlateBrush* Frame = Poster.IsValid() ? &PosterBrush : nullptr;
-			if (bViewportMovieVisible && !bSeekPending && Film.IsValid() && Film->GetWidth() > 2 && Film->GetHeight() > 2) Frame = &FilmBrush;
+			if (bViewportMovieVisible && Film.IsValid() && Film->GetWidth() > 2 && Film->GetHeight() > 2) Frame = &FilmBrush;
 			if (Frame)
 			{
 				const FVector2f FilmSize(1280 * S, 720 * S);

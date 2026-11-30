@@ -72,14 +72,6 @@ private:
 	// MoviePlayer に渡す絵と、ゲーム画面にかぶせる絵。同じ部品を2か所に付けないよう分ける。
 	TSharedPtr<STBLoadingScreen> MovieScreen;
 	double NativeFilmStartedAt = 0.;
-	// MoviePlayer の動画がまだ流れているか。終わりはエンジンの待機処理の中で、IsMovieCurrentlyPlaying() が
-	// 先に false になるので、再生の終わりの通知で自分で持つ。
-	bool bNativeFilmPlaying = false;
-	FDelegateHandle MovieFinishedHandle;
-	// 読み終わった直後は新しいマップの最初の描画で画面が止まり、動画もそこで固まる。固まった位置（秒）から
-	// ゲーム画面の動画を続けて、止まっていた分だけ先へ飛ばないようにする。負なら使わない。
-	double NativeFrozenPosition = -1.;
-	bool bFilmPrimed = false;
 	// The same film still covers decoder startup and devices without a supported movie player.
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTexture2D>> FilmPosters;
