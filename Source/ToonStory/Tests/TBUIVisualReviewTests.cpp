@@ -53,6 +53,7 @@
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPause.h"
 #include "UI/TBHudBlackout.h"
+#include "UI/TBHudGuides.h"
 #include "UI/TBHudLobby.h"
 #include "UI/TBHudStagePicker.h"
 #include "UI/TBHudMatchCues.h"
@@ -438,6 +439,19 @@ namespace
 					    !Test->TestEqual(TEXT("Frozen feedback is driven by the local frozen state"), Body->IsGazeFrozen(), Step == 26)) return true;
 				}
 				if (!bTitle && Step >= 29 && Step <= 36 && !CheckNavigation()) return true;
+				if (!bTitle && Step >= 29 && Step <= 36)
+				{
+					// 案内札は WBP。箱へ運ぶ撮影では箱の札が出ていて、案内が消えた撮影では 1 つも出ていない。
+					TArray<UUserWidget*> Guides;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Guides, UTBHudGuideCue::StaticClass(), false);
+					const bool bAnyShown = Guides.ContainsByPredicate([](const UUserWidget* Cue)
+					{
+						for (const UWidget* Widget = Cue; Widget; Widget = Widget->GetParent())
+							if (!Widget->IsVisible()) return false;
+						return true;
+					});
+					if (!Test->TestEqual(TEXT("Guide labels follow the destinations"), bAnyShown, Step != 36)) return true;
+				}
 				if (!bTitle && Step == 37 && !Test->TestTrue(TEXT("Floor marker is a visible active transient event"),
 				    NavigationMom.IsValid() && !NavigationMom->IsHidden() &&
 				    ATBMomArrivalZone::FindActive(World.Get()) == NavigationMom.Get())) return true;

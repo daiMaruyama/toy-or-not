@@ -6,6 +6,8 @@
 #include "TBUIText.h"
 #include "UI/TBHudResults.h"
 #include "UI/TBHudBlackout.h"
+#include "UI/TBHudGuides.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "UI/TBHudLobby.h"
 #include "UI/TBHudStagePicker.h"
 #include "UI/TBHudMatchCues.h"
@@ -371,11 +373,6 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	const float U = FMath::Min(W / 1600.f, H / 900.f);
 	const float ActionW = 222 * U, ActionH = 40 * U;
 	const float ActionX = (W - ActionW) * .5f, ActionY = H * .878f - ActionH;
-	TGuardValue<bool> SubtitleText(bDrawingMatchSubtitles, true);
-	const FLinearColor Ink = FLinearColor::FromSRGBColor(FColor(255, 249, 223));
-	const FLinearColor Gold = FLinearColor::FromSRGBColor(FColor(255, 220, 136));
-	const FLinearColor Mint = FLinearColor::FromSRGBColor(FColor(176, 228, 216));
-	const FLinearColor Alert = FLinearColor::FromSRGBColor(FColor(255, 164, 138));
 	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
 	if (Controller.ShouldHidePreparationView())
 	{
@@ -418,7 +415,9 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	    (Child && LocalCharacter->StoreStarted >= 0 && LocalCharacter->HasCarriedToy())))
 		GuidePanels.Emplace(FVector2D(ActionX - 10 * U, ActionY - 8 * U),
 		    FVector2D(ActionX + ActionW + 6 * U, ActionY + ActionH + 4 * U));
-	auto DirectionCue = [&](const FVector& Destination, const TCHAR* LabelKey, FLinearColor Color,
+	// 案内札の見た目は WBP_HudGuides。ここは置き場所を決めて、目的地ごとの札に渡すだけ。
+	TOptional<FTBHudGuideLayout> MomGuide, BoxGuide, ExitGuide;
+	auto DirectionCue = [&](const FVector& Destination, const TCHAR* LabelKey, TOptional<FTBHudGuideLayout>& Out,
 	    float EdgeLane, bool bReached, const FString& Detail = FString())
 	{
 		if (!LocalCharacter || MatchState.IsPreparing() || Destination.ContainsNaN()) return;
@@ -460,63 +459,22 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 			}
 		}
 		GuidePanels.Emplace(FVector2D(X, Y), FVector2D(X + Width, Y + Height));
-		auto Stroke = [&](FVector2D A, FVector2D B, float Thickness, FLinearColor Tint)
-		{
-			const FVector2D Along = (B - A).GetSafeNormal();
-			const FVector2D Across(-Along.Y * Thickness * .5f, Along.X * Thickness * .5f);
-			DrawSmoothPolygon({A - Across, A + Across, B + Across, B - Across}, Tint);
-		};
-		auto Dot = [&](FVector2D Center, float Radius, FLinearColor Tint)
-		{
-			TArray<FVector2D> Points;
-			Points.Reserve(24);
-			for (int32 I = 0; I < 24; ++I)
-			{
-				const float Angle = I * UE_TWO_PI / 24;
-				Points.Add(Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius);
-			}
-			DrawSmoothPolygon(Points, Tint);
-		};
-		if (bAnchored)
-		{
-			const FVector2D Join(FMath::Clamp(Pin.X, double(X + 12 * S), double(X + Width - 12 * S)),
-			    Pin.Y < Y ? Y : Y + Height);
-			Stroke(Pin, Join, 1.4f * S, Color.CopyWithNewOpacity(.65f));
-			if (bVerticalEdge)
-			{
-				const float Sign = Projected.Y < Pin.Y ? -1.f : 1.f;
-				const FVector2D Tip = Pin + FVector2D(0, 4 * Sign) * S;
-				Stroke(Pin + FVector2D(-6, -2 * Sign) * S, Tip, 3.5f * S, Color);
-				Stroke(Tip, Pin + FVector2D(6, -2 * Sign) * S, 3.5f * S, Color);
-				Dot(Tip, 1.75f * S, Color);
-			}
-			else
-			{
-				Dot(Pin, 4 * S, TBPaper::Outline);
-				Dot(Pin, 2.3f * S, Color);
-			}
-		}
-		DrawSubtitleShade(X, Y, Width, Height, bAnchored ? ESubtitleShade::Center : ESubtitleShade::Uniform);
-		float TextX = X + 8 * U, TextWidth = Width - 16 * U;
-		if (!bAnchored && !bReached)
-		{
-			const FVector2D Center(X + (bLeft ? 13 * U : Width - 13 * U), Y + Height * .5f);
-			const float Sign = bLeft ? -1.f : 1.f;
-			const FVector2D Tip = Center + FVector2D(4 * Sign, 0) * U;
-			Stroke(Center + FVector2D(-2 * Sign, -5) * U, Tip, 3 * U, Color);
-			Stroke(Tip, Center + FVector2D(-2 * Sign, 5) * U, 3 * U, Color);
-			if (bLeft) TextX += 17 * U;
-			TextWidth -= 17 * U;
-		}
-		DrawFittedText(Label, Ink, TextX, Y + (Detail.IsEmpty() ? 15 : 11) * U,
-		    TextWidth, .81f * U, true, true);
-		if (!Detail.IsEmpty())
-			DrawFittedText(Detail, Ink, X + 7 * U, Y + 31 * U, Width - 14 * U, .73f * U, false, true);
+		FTBHudGuideLayout& Guide = Out.Emplace();
+		Guide.Panel = FVector2D(X, Y);
+		Guide.Size = FVector2D(Width, Height);
+		Guide.bAnchored = bAnchored;
+		Guide.Pin = Pin;
+		Guide.Join = FVector2D(FMath::Clamp(Pin.X, double(X + 12 * S), double(X + Width - 12 * S)), Pin.Y < Y ? Y : Y + Height);
+		Guide.bVerticalEdge = bVerticalEdge;
+		Guide.EdgeSign = Projected.Y < Pin.Y ? -1.f : 1.f;
+		Guide.bArrowLeft = !bAnchored && !bReached && bLeft;
+		Guide.bArrowRight = !bAnchored && !bReached && !bLeft;
+		Guide.Label = Label;
+		Guide.Detail = Detail;
 	};
 	if (const auto* Mom = ATBMomArrivalZone::FindActive(GetWorld()); Mom && !MatchState.IsPreparing())
 	{
 		const auto& Event = Mom->State;
-		const FLinearColor Warning = Alert;
 		Cues.MomBanner = FString::Format(TBText::Literal(TEXT("Canvas.MomSeconds")), {FMath::CeilToInt(Event.Remaining)});
 		BannerY += 42 * S;
 		if (Child)
@@ -530,7 +488,7 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 			}
 			if (LocalCharacter)
 				DirectionCue(Mom->GetActorLocation() + FVector(0, 0, 60), TEXT("Canvas.MomDestination"),
-				    Warning, .36f, Mom->ContainsHuman(*LocalCharacter));
+				    MomGuide, .36f, Mom->ContainsHuman(*LocalCharacter));
 		}
 	}
 	// Use a short, persistent objective. World feedback and emotes never displace it.
@@ -582,7 +540,7 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 		const FString Prompt = !Storing && NearBox
 		    ? FString::Format(TBText::Literal(TEXT("Canvas.StorePrompt")), {*InteractKey, FMath::RoundToInt(Duration)})
 		    : FString();
-		DirectionCue(BoxLocation + FVector(0, 0, 60), TEXT("Canvas.BoxDestination"), Mint,
+		DirectionCue(BoxLocation + FVector(0, 0, 60), TEXT("Canvas.BoxDestination"), BoxGuide,
 		    .52f, NearBox, Prompt);
 		if (Storing) InteractionProgress(TEXT("Canvas.StoreProgress"), Elapsed / Duration);
 	}
@@ -595,7 +553,7 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 			EscapeGuideExit = It ? *It : nullptr;
 		}
 		if (EscapeGuideExit.IsValid() && IsValid(EscapeGuideExit->ExitArea))
-			DirectionCue(EscapeGuideExit->ExitArea->GetComponentLocation(), TEXT("Canvas.ExitDestination"), Gold, .52f, false);
+			DirectionCue(EscapeGuideExit->ExitArea->GetComponentLocation(), TEXT("Canvas.ExitDestination"), ExitGuide, .52f, false);
 	}
 	Cues.bStuckHint = Controller.bStuckHint;
 	if (!Controller.Notice.IsEmpty()) Cues.Notice = TBText::TranslateNotice(Controller.Notice);
@@ -603,6 +561,13 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	{
 		MatchCues->Show(Cues);
 		bCuesWanted = true;
+	}
+	if (UTBHudGuides* Guides = EnsureGuidesWidget())
+	{
+		// 置き場所は Canvas のピクセルで決めたので、ウィジェットの単位（DPI で割った大きさ）に直して渡す。
+		const float ToLocal = 1.f / FMath::Max(UWidgetLayoutLibrary::GetViewportScale(this), .01f);
+		Guides->Show(MomGuide.GetPtrOrNull(), BoxGuide.GetPtrOrNull(), ExitGuide.GetPtrOrNull(), U, S, ToLocal);
+		bGuidesWanted = true;
 	}
 	if (CVarTBDebugHUD.GetValueOnGameThread() != 0)
 	{
@@ -670,6 +635,21 @@ UTBHudStagePicker* ATBHUD::EnsureStagePickerWidget()
 	return StagePickerWidget;
 }
 
+UTBHudGuides* ATBHUD::EnsureGuidesWidget()
+{
+	if (GuidesWidget) return GuidesWidget;
+	if (bGuidesWidgetFailed) return nullptr;
+	GuidesWidget = UTBHudGuides::Create(GetOwningPlayerController());
+	if (!GuidesWidget)
+	{
+		bGuidesWidgetFailed = true;
+		return nullptr;
+	}
+	// 上の 3 つと同じく、黒帯の内側に置く（置き場所も黒帯の内側のピクセルで決めている）。
+	GuidesWidget->AddToPlayerScreen();
+	return GuidesWidget;
+}
+
 UTBHudBlackout* ATBHUD::EnsureBlackoutWidget()
 {
 	if (BlackoutWidget) return BlackoutWidget;
@@ -690,28 +670,6 @@ void ATBHUD::BeginPlay()
 	Super::BeginPlay();
 	PaperFont = TBPaper::Font(this);
 	HeadingFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
-	// Feather the background behind centered subtitles such as banners and action progress.
-	constexpr int32 MaskSize = 64;
-	TArray64<uint8> MaskPixels;
-	MaskPixels.SetNumUninitialized(MaskSize * MaskSize * 4);
-	for (int32 Y = 0; Y < MaskSize; ++Y)
-	{
-		for (int32 X = 0; X < MaskSize; ++X)
-		{
-			const FVector2D Position(2.f * X / (MaskSize - 1) - 1.f, 2.f * Y / (MaskSize - 1) - 1.f);
-			const float Opacity = 1.f - FMath::SmoothStep(.2f, 1.f, float(Position.Size()));
-			const int32 Pixel = 4 * (Y * MaskSize + X);
-			MaskPixels[Pixel] = MaskPixels[Pixel + 1] = MaskPixels[Pixel + 2] = 255;
-			MaskPixels[Pixel + 3] = FMath::RoundToInt(255 * Opacity);
-		}
-	}
-	MatchSubtitleMask = UTexture2D::CreateTransient(MaskSize, MaskSize, PF_B8G8R8A8, NAME_None, MaskPixels);
-	if (MatchSubtitleMask)
-	{
-		MatchSubtitleMask->Filter = TF_Bilinear;
-		MatchSubtitleMask->AddressX = MatchSubtitleMask->AddressY = TA_Clamp;
-		MatchSubtitleMask->UpdateResource();
-	}
 	PaperTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/PaperClub/Panel.Panel"));
 }
 
@@ -731,24 +689,9 @@ void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y,
 	FCanvasTextItem Item(FVector2D(FMath::RoundToFloat(X), FMath::RoundToFloat(Y - 10.f * Scale)), FText::FromString(Text),
 	    FSlateFontInfo(Face, RasterPoints), Color);
 	Item.Scale = FVector2D(Points / RasterPoints);
-	if (bDrawingMatchSubtitles)
-	{
-		const float Offset = FMath::Max(1.f, FMath::Min(Canvas->ClipX / 1600.f, Canvas->ClipY / 900.f));
-		Item.EnableShadow(FLinearColor(.006f, .012f, .01f, .95f), FVector2D(Offset, Offset));
-	}
 	Item.bOutlined = Outlined;
 	Item.OutlineColor = TBPaper::Ink.CopyWithNewOpacity(Color.A);
 	Canvas->DrawItem(Item);
-}
-
-void ATBHUD::DrawFittedText(const FString& Text, FLinearColor Color, float X, float Y, float Width,
-                           float Scale, bool Heading, bool Center, bool Outlined)
-{
-	UFont* Font = Heading && HeadingFont ? HeadingFont.Get() : PaperFont.Get();
-	float TW = 0, TH = 0;
-	GetTextSize(Text, TW, TH, Font, Scale);
-	const float Fit = FMath::Min(1.f, Width / FMath::Max(1.f, TW));
-	DrawText(Text, Color, X + (Center ? (Width - TW * Fit) * .5f : 0.f), Y, Font, Scale * Fit, false, Outlined);
 }
 
 void ATBHUD::PaperPanel(FLinearColor Tint, float X, float Y, float W, float H)
@@ -778,15 +721,6 @@ void ATBHUD::PaperPanel(FLinearColor Tint, float X, float Y, float W, float H)
 	Layer(Outline, X, Y, W, H);
 	const float Border = FMath::Min(3.f * S, FMath::Min(W, H) * .08f);
 	Layer(Tint, X + Border, Y + Border, W - 2 * Border, H - 2 * Border);
-}
-
-void ATBHUD::DrawSubtitleShade(float X, float Y, float W, float H, ESubtitleShade Shade)
-{
-	if (W <= 0.f || H <= 0.f) return;
-	if (Shade == ESubtitleShade::Uniform)
-		DrawRect(FLinearColor::FromSRGBColor(FColor(16, 35, 32, 66)), X, Y, W, H);
-	else if (MatchSubtitleMask)
-		DrawTexture(MatchSubtitleMask, X, Y, W, H, 0.f, 0.f, 1.f, 1.f, FLinearColor::FromSRGBColor(FColor(16, 35, 32, 198)));
 }
 
 void ATBHUD::PaperSign(FLinearColor Fill, float X, float Y, float W, float H)

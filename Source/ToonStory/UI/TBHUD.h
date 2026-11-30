@@ -68,14 +68,7 @@ private:
 	TObjectPtr<class UFont> HeadingFont;
 	UPROPERTY(Transient)
 	TObjectPtr<class UTexture2D> PaperTexture;
-	void DrawFittedText(const FString& Text, FLinearColor Color, float X, float Y, float Width, float Scale,
-	                    bool Heading = false, bool Center = false, bool Outlined = false);
 	void PaperPanel(FLinearColor Tint, float X, float Y, float W, float H);
-	enum class ESubtitleShade : uint8 { Center, Uniform };
-	UPROPERTY(Transient)
-	TObjectPtr<class UTexture2D> MatchSubtitleMask;
-	bool bDrawingMatchSubtitles = false;
-	void DrawSubtitleShade(float X, float Y, float W, float H, ESubtitleShade Shade = ESubtitleShade::Center);
 	void PaperSign(FLinearColor Fill, float X, float Y, float W, float H);
 	void DrawSmoothPolygon(const TArray<FVector2D>& Points, FLinearColor Color, bool ShadePaper = false);
 	void DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font = nullptr, float Scale = 1.f,
@@ -118,6 +111,12 @@ private:
 	TObjectPtr<class UTBHudStagePicker> StagePickerWidget;
 	bool bStagePickerWanted = false;
 	bool bStagePickerWidgetFailed = false;
+	// 3D の目的地に付く案内札（WBP_HudGuides）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
+	class UTBHudGuides* EnsureGuidesWidget();
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudGuides> GuidesWidget;
+	bool bGuidesWanted = false;
+	bool bGuidesWidgetFailed = false;
 	TWeakObjectPtr<class ATBEscapeExit> EscapeGuideExit;
 	void DrawLobby();
 	void DrawDebugHUD();

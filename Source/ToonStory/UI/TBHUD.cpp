@@ -7,6 +7,7 @@
 #include "UI/TBHudResults.h"
 #include "UI/TBHudPause.h"
 #include "UI/TBHudBlackout.h"
+#include "UI/TBHudGuides.h"
 #include "UI/TBHudLobby.h"
 #include "UI/TBHudStagePicker.h"
 #include "UI/TBHudMatchCues.h"
@@ -159,6 +160,7 @@ void ATBHUD::DrawHUD()
 	bBlackoutWanted = false;
 	bLobbyWanted = false;
 	bStagePickerWanted = false;
+	bGuidesWanted = false;
 	ON_SCOPE_EXIT
 	{
 		if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
@@ -170,6 +172,7 @@ void ATBHUD::DrawHUD()
 		if (BlackoutWidget && !bBlackoutWanted) BlackoutWidget->Hide();
 		if (LobbyWidget && !bLobbyWanted) LobbyWidget->Hide();
 		if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
+		if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
 	};
 	Super::DrawHUD();
 	if (!Canvas || UTBGameViewportClient::IsUIHidden(GetWorld()))
