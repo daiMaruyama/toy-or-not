@@ -6,6 +6,7 @@
 #include "UI/TBHudPlayers.h"
 #include "UI/TBHudResults.h"
 #include "UI/TBHudPause.h"
+#include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
 #include "Misc/ScopeExit.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
@@ -151,6 +152,7 @@ void ATBHUD::DrawHUD()
 	bResultsWanted = false;
 	bPauseWanted = false;
 	bTopBarWanted = false;
+	bCuesWanted = false;
 	ON_SCOPE_EXIT
 	{
 		if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
@@ -158,6 +160,7 @@ void ATBHUD::DrawHUD()
 		if (ResultsWidget && !bResultsWanted) ResultsWidget->Hide();
 		if (PauseWidget && !bPauseWanted) PauseWidget->Hide();
 		if (TopBarWidget && !bTopBarWanted) TopBarWidget->Hide();
+		if (CuesWidget && !bCuesWanted) CuesWidget->Hide();
 	};
 	Super::DrawHUD();
 	if (!Canvas || UTBGameViewportClient::IsUIHidden(GetWorld()))

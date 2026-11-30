@@ -5,6 +5,7 @@
 #include "TBOptionsMenu.h"
 #include "TBUIText.h"
 #include "UI/TBHudResults.h"
+#include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
 #include "Core/TBLobbySettings.h"
 #include "Core/TBPlayerState.h"
@@ -533,21 +534,15 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 		return;
 	}
 	DrawGazeEffects(Controller);
+	// 帯・進行バー・救助・説得・お知らせ・照準は WBP_HudMatchCues。ここは中身を集めて渡すだけ。
+	FTBHudCues Cues;
+	// 3D の案内札が帯と重ならないよう、帯の下端だけ数える。
 	float BannerY = 128 * S;
-	auto Banner = [&](const FString& Label, FLinearColor Color)
-	{
-		const float TextScale = .9f * S;
-		float TW = 0, TH = 0;
-		GetTextSize(Label, TW, TH, HeadingFont, TextScale);
-		const float Width = FMath::Min(520 * S, TW + 38 * S);
-		const float Left = (W - Width) * .5f;
-		DrawSubtitleShade(Left, BannerY, Width, 34 * S);
-		DrawFittedText(Label, Color, Left + 12 * S, BannerY + 11 * S,
-		    Width - 24 * S, TextScale, true, true);
-		BannerY += 42 * S;
-	};
 	if (MatchState.IsPreparing())
-		Banner(FString::Format(TBText::Literal(TEXT("Canvas.HideSeconds")), {FMath::CeilToInt(MatchState.HideRemaining())}), Gold);
+	{
+		Cues.HideBanner = FString::Format(TBText::Literal(TEXT("Canvas.HideSeconds")), {FMath::CeilToInt(MatchState.HideRemaining())});
+		BannerY += 42 * S;
+	}
 	const bool Child = Player && Player->Team == ETBTeam::Human;
 	const auto* LocalCharacter = Controller.GetPawn<ATBCharacter>();
 	// Keep destination labels in the constrained camera Canvas, including letterboxed views.
@@ -662,19 +657,16 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	{
 		const auto& Event = Mom->State;
 		const FLinearColor Warning = Alert;
-		Banner(FString::Format(TBText::Literal(TEXT("Canvas.MomSeconds")), {FMath::CeilToInt(Event.Remaining)}), Warning);
+		Cues.MomBanner = FString::Format(TBText::Literal(TEXT("Canvas.MomSeconds")), {FMath::CeilToInt(Event.Remaining)});
+		BannerY += 42 * S;
 		if (Child)
 		{
 			if (Event.bOccupied)
 			{
 				GuidePanels.Emplace(FVector2D(W * .5f - 235 * S, H * .60f),
 				    FVector2D(W * .5f + 235 * S, H * .60f + 100 * S));
-				const float Left = W * .5f - 150 * S, Top = H * .60f;
-				DrawSubtitleShade(Left, Top, 300 * S, 70 * S);
-				DrawFittedText(FString::Format(TBText::Literal(TEXT("Canvas.Persuading")), {FString::Printf(TEXT("%.1f"), Event.Held), FString::Printf(TEXT("%.1f"), Event.RequiredHold)}),
-				    Ink, Left + 14 * S, Top + 12 * S, 272 * S, .85f * S, true);
-				DrawProgress(Event.Held / FMath::Max(.1f, Event.RequiredHold), Left + 14 * S, Top + 33 * S, 272 * S, 4 * S, Gold);
-				DrawFittedText(TBText::Literal(TEXT("Canvas.PersuadePause")), Ink, Left + 14 * S, Top + 52 * S, 272 * S, .72f * S);
+				Cues.Persuade = FString::Format(TBText::Literal(TEXT("Canvas.Persuading")), {FString::Printf(TEXT("%.1f"), Event.Held), FString::Printf(TEXT("%.1f"), Event.RequiredHold)});
+				Cues.PersuadeProgress = Event.Held / FMath::Max(.1f, Event.RequiredHold);
 			}
 			if (LocalCharacter)
 				DirectionCue(Mom->GetActorLocation() + FVector(0, 0, 60), TEXT("Canvas.MomDestination"),
@@ -704,18 +696,15 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	}
 	auto InteractionProgress = [&](const TCHAR* LabelKey, float Progress)
 	{
-		DrawSubtitleShade(ActionX - 23 * U, ActionY - 6 * U, ActionW + 46 * U, ActionH + 12 * U);
-		DrawFittedText(TBText::String(LabelKey), Ink, ActionX + 12 * U, ActionY + 12 * U, ActionW - 24 * U, .83f * U, true);
-		DrawProgress(Progress, ActionX + 12 * U, ActionY + 29 * U, ActionW - 24 * U, 4 * U, Gold);
+		Cues.Action = TBText::String(LabelKey);
+		Cues.ActionProgress = Progress;
 	};
 	if (LocalCharacter && LocalCharacter->ContactItem && !LocalCharacter->IsGazeFrozen())
 		InteractionProgress(TEXT("Canvas.Collecting"), LocalCharacter->ItemProgress);
 	if (Player && Player->Team == ETBTeam::Toy && MatchState.Box && MatchState.Box->Rescuers > 0)
 	{
-		DrawSubtitleShade(W * .5f - 150 * S, BannerY, 300 * S, 54 * S);
-		DrawFittedText(FString::Format(TBText::Literal(TEXT("Canvas.Rescuing")), {FMath::RoundToInt(MatchState.Box->RescueProgress * 100)}), Ink,
-		    W * .5f - 134 * S, BannerY + 14 * S, 268 * S, 1.05f * S, false, true);
-		DrawProgress(MatchState.Box->RescueProgress, W * .5f - 130 * S, BannerY + 38 * S, 260 * S, 4 * S, Mint);
+		Cues.Rescue = FString::Format(TBText::Literal(TEXT("Canvas.Rescuing")), {FMath::RoundToInt(MatchState.Box->RescueProgress * 100)});
+		Cues.RescueProgress = MatchState.Box->RescueProgress;
 	}
 	if (auto* Character = Cast<ATBCharacter>(Controller.GetPawn());
 	    Child && Character && !MatchState.IsPreparing() && Character->HasCarriedToy() &&
@@ -748,22 +737,13 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 		if (EscapeGuideExit.IsValid() && IsValid(EscapeGuideExit->ExitArea))
 			DirectionCue(EscapeGuideExit->ExitArea->GetComponentLocation(), TEXT("Canvas.ExitDestination"), Gold, .52f, false);
 	}
-	if (Controller.bStuckHint)
+	Cues.bStuckHint = Controller.bStuckHint;
+	if (!Controller.Notice.IsEmpty()) Cues.Notice = TBText::TranslateNotice(Controller.Notice);
+	if (UTBHudMatchCues* MatchCues = EnsureCuesWidget())
 	{
-		DrawFittedText(TBText::Literal(TEXT("Canvas.StuckHelp")), Gold, 330 * S, H * .65f, W - 360 * S, S);
+		MatchCues->Show(Cues);
+		bCuesWanted = true;
 	}
-	if (!Controller.Notice.IsEmpty())
-	{
-		const FString Label = TBText::TranslateNotice(Controller.Notice);
-		float TW = 0, TH = 0;
-		GetTextSize(Label, TW, TH, PaperFont, .84f * S);
-		const float Width = FMath::Min(424 * S, TW + 30 * S);
-		const float X = W - Width - 20 * S, Y = H - 72 * S;
-		DrawSubtitleShade(X, Y, Width, 38 * S, ESubtitleShade::Uniform);
-		DrawFittedText(Label, Ink, X + 12 * S, Y + 14 * S, Width - 24 * S, .84f * S);
-	}
-	DrawRect(TBPaper::PrintInk, W * .5f - 3 * S, H * .5f - 1 * S, 6 * S, 2 * S);
-	DrawRect(TBPaper::PrintInk, W * .5f - 1 * S, H * .5f - 3 * S, 2 * S, 6 * S);
 	if (CVarTBDebugHUD.GetValueOnGameThread() != 0)
 	{
 		DrawDebugHUD();
@@ -783,6 +763,21 @@ UTBHudTopBar* ATBHUD::EnsureTopBarWidget()
 	// Canvas と同じく、カメラの縦横比を固定したときは黒帯の内側に置く。確認やポーズの画面より下に出る。
 	TopBarWidget->AddToPlayerScreen();
 	return TopBarWidget;
+}
+
+UTBHudMatchCues* ATBHUD::EnsureCuesWidget()
+{
+	if (CuesWidget) return CuesWidget;
+	if (bCuesWidgetFailed) return nullptr;
+	CuesWidget = UTBHudMatchCues::Create(GetOwningPlayerController());
+	if (!CuesWidget)
+	{
+		bCuesWidgetFailed = true;
+		return nullptr;
+	}
+	// 上の 3 つと同じく、黒帯の内側で、確認やポーズの画面より下に出す。
+	CuesWidget->AddToPlayerScreen();
+	return CuesWidget;
 }
 
 void ATBHUD::BeginPlay()
@@ -873,13 +868,6 @@ void ATBHUD::DrawFittedText(const FString& Text, FLinearColor Color, float X, fl
 	GetTextSize(Text, TW, TH, Font, Scale);
 	const float Fit = FMath::Min(1.f, Width / FMath::Max(1.f, TW));
 	DrawText(Text, Color, X + (Center ? (Width - TW * Fit) * .5f : 0.f), Y, Font, Scale * Fit, false, Outlined);
-}
-
-void ATBHUD::DrawProgress(float Value, float X, float Y, float W, float H, FLinearColor Color)
-{
-	DrawRect(FLinearColor::FromSRGBColor(FColor(227, 230, 204, 122)), X, Y, W, H);
-	const float Fill = FMath::Clamp(Value, 0.f, 1.f) * W;
-	if (Fill > 0.f) DrawRect(Color, X, Y, Fill, H);
 }
 
 void ATBHUD::PaperPanel(FLinearColor Tint, float X, float Y, float W, float H)

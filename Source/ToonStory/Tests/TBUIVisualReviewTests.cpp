@@ -52,6 +52,7 @@
 #include "UI/TBPaperStyle.h"
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPause.h"
+#include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
 #include "UI/TBTitleChoice.h"
 #include "UI/TBTitleMenu.h"
@@ -368,10 +369,12 @@ namespace
 					return true;
 				if (!bTitle && (Step == 10 || Step == 11 || Step == 19))
 				{
-					// 目標の札・時計・集計は WBP。試合中の撮影では出ている。
-					TArray<UUserWidget*> Bars;
+					// 目標の札・時計・集計と、下と真ん中の札は WBP。試合中の撮影では出ている。
+					TArray<UUserWidget*> Bars, Cues;
 					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Bars, UTBHudTopBar::StaticClass(), false);
-					if (!Test->TestTrue(TEXT("Match top bar is shown"), !Bars.IsEmpty() && Bars[0]->IsVisible())) return true;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Cues, UTBHudMatchCues::StaticClass(), false);
+					if (!Test->TestTrue(TEXT("Match top bar is shown"), !Bars.IsEmpty() && Bars[0]->IsVisible()) ||
+					    !Test->TestTrue(TEXT("Match cues are shown"), !Cues.IsEmpty() && Cues[0]->IsVisible())) return true;
 				}
 				if (!bTitle && (Step == 21 || Step == 22))
 				{
