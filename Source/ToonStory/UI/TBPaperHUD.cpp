@@ -20,7 +20,6 @@
 #include "Core/TBGameHelpers.h"
 #include "Character/TBCharacter.h"
 #include "Data/TBRuleData.h"
-#include "Data/TBPresentationData.h"
 #include "GamePlay/TBBox.h"
 #include "GamePlay/Events/TBMomArrivalZone.h"
 #include "GamePlay/Items/TBEscapeExit.h"
@@ -30,13 +29,10 @@
 #include "Components/SceneComponent.h"
 #include "Engine/Canvas.h"
 #include "CanvasItem.h"
-#include "GlobalRenderResources.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
-#include "InputCoreTypes.h"
-#include "Misc/PackageName.h"
 
 static TAutoConsoleVariable<int32> CVarTBDebugHUD(TEXT("tb.DebugHUD"), 0, TEXT("Show detailed match diagnostics."));
 
@@ -194,7 +190,6 @@ bool ATBHUD::HandleLobbyPanelClick(FName Name)
 
 void ATBHUD::DrawLobby()
 {
-	using namespace TBPaper;
 	auto* PC = Cast<ATBController>(GetOwningPlayerController());
 	const auto* State = TB::GS(GetWorld());
 	if (!PC || !State) return;
@@ -670,18 +665,14 @@ void ATBHUD::BeginPlay()
 	Super::BeginPlay();
 	PaperFont = TBPaper::Font(this);
 	HeadingFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
-	PaperTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/PaperClub/Panel.Panel"));
 }
 
-void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font, float Scale,
-                      bool ScalePosition, bool Outlined)
+void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font, float Scale)
 {
 	if (!Canvas || Scale <= 0.f) return;
 	UFont* Face = Font ? Font : PaperFont.Get();
 	if (!Face) return;
-	if (ScalePosition) { X *= Scale; Y *= Scale; }
 	// Rasterize at the displayed size, instead of enlarging a cached 14pt glyph.
-	// Keep the authored baseline and dimensions used by the fitted-text layout.
 	const float Points = Face->LegacyFontSize * Scale;
 	// Small Japanese glyphs lose strokes if hinted into a tiny atlas cell. Sample a
 	// larger glyph at the same layout size and align the baseline to an output pixel.
@@ -689,166 +680,5 @@ void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y,
 	FCanvasTextItem Item(FVector2D(FMath::RoundToFloat(X), FMath::RoundToFloat(Y - 10.f * Scale)), FText::FromString(Text),
 	    FSlateFontInfo(Face, RasterPoints), Color);
 	Item.Scale = FVector2D(Points / RasterPoints);
-	Item.bOutlined = Outlined;
-	Item.OutlineColor = TBPaper::Ink.CopyWithNewOpacity(Color.A);
 	Canvas->DrawItem(Item);
 }
-
-void ATBHUD::PaperPanel(FLinearColor Tint, float X, float Y, float W, float H)
-{
-	if (W <= 0 || H <= 0) return;
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	auto Layer = [&](FLinearColor Color, float LX, float LY, float LW, float LH)
-	{
-		if (!PaperTexture)
-		{
-			DrawRect(Color, LX, LY, LW, LH);
-			return;
-		}
-		const float Edge = FMath::Min(16.f * S, FMath::Min(LW, LH) * .3f);
-		const float PX[] = {LX, LX + Edge, LX + LW - Edge, LX + LW};
-		const float PY[] = {LY, LY + Edge, LY + LH - Edge, LY + LH};
-		const float UV[] = {.04f, .25f, .70f, .93f};
-		for (int32 Row = 0; Row < 3; ++Row)
-			for (int32 Col = 0; Col < 3; ++Col)
-				DrawTexture(PaperTexture, PX[Col], PY[Row], PX[Col + 1] - PX[Col], PY[Row + 1] - PY[Row], UV[Col], UV[Row],
-				    UV[Col + 1] - UV[Col], UV[Row + 1] - UV[Row], Color);
-	};
-	FLinearColor Shadow = TBPaper::Shadow, Outline = TBPaper::Outline;
-	Shadow.A *= Tint.A;
-	Outline.A *= Tint.A;
-	Layer(Shadow, X + 2 * S, Y + 5 * S, W, H);
-	Layer(Outline, X, Y, W, H);
-	const float Border = FMath::Min(3.f * S, FMath::Min(W, H) * .08f);
-	Layer(Tint, X + Border, Y + Border, W - 2 * Border, H - 2 * Border);
-}
-
-void ATBHUD::PaperSign(FLinearColor Fill, float X, float Y, float W, float H)
-{
-	if (!Canvas || W <= 0.f || H <= 0.f) return;
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	// The title's illustrated buttons are gently bowed paper labels. Keep all text live.
-	static const TArray<FVector2D> Edge = []
-	{
-		TArray<FVector2D> Points;
-		// Match the shallow, continuous outline used by the menu sign.
-		FVector2D Start(.013, .063);
-		Points.Add(Start);
-		auto Curve = [&](FVector2D Control, FVector2D End, int32 Steps)
-		{
-			for (int32 Step = 1; Step <= Steps; ++Step)
-			{
-				const float T = float(Step) / Steps, U = 1.f - T;
-				Points.Add(U * U * Start + 2 * U * T * Control + T * T * End);
-			}
-			Start = End;
-		};
-		Curve({.483, .125}, {.979, 0}, 12);
-		Curve({.988, 0}, {.988, .047}, 4);
-		Curve({.992, .46}, {.996, .859}, 2);
-		Curve({.996, .891}, {.988, .891}, 4);
-		Curve({.492, .984}, {.009, .906}, 12);
-		Curve({0, .906}, {0, .875}, 4);
-		Curve({.002, .49}, {.004, .110}, 2);
-		Curve({.004, .063}, Points[0], 4);
-		return Points;
-	}();
-	auto Layer = [&](FLinearColor Color, float LX, float LY, float LW, float LH, bool Shade = false)
-	{
-		TArray<FVector2D> Points;
-		Points.Reserve(Edge.Num());
-		for (const FVector2D& Point : Edge) Points.Emplace(LX + Point.X * LW, LY + Point.Y * LH);
-		DrawSmoothPolygon(Points, Color, Shade);
-	};
-	const float Border = FMath::Min(2.f * S, FMath::Min(W, H) * .09f);
-	Layer(TBPaper::Outline.CopyWithNewOpacity(.82f * Fill.A), X + S, Y + 2.5f * S, W, H);
-	Layer(TBPaper::Outline.CopyWithNewOpacity(Fill.A), X, Y, W, H);
-	const FLinearColor Stock = Fill == TBPaper::Teal ? FLinearColor::FromSRGBColor(FColor(128, 203, 188)) :
-	    Fill == TBPaper::Cream ? FLinearColor::FromSRGBColor(FColor(250, 232, 194)) : Fill;
-	Layer(Stock, X + Border, Y + Border, W - 2 * Border, H - 2 * Border, true);
-}
-
-// Canvas triangles do not inherit the scene's AA. A one-pixel coverage fringe keeps
-// the authored curved edge sharp without stair steps or overlapping translucent corners.
-// Callers supply an ordered outline whose centre sees every edge (rounded cards / bowed labels).
-void ATBHUD::DrawSmoothPolygon(const TArray<FVector2D>& Points, FLinearColor Color, bool ShadePaper)
-{
-	if (!Canvas || Color.A <= 0.f || Points.Num() < 3) return;
-	TArray<FVector2D, TInlineAllocator<64>> Boundary;
-	for (const FVector2D& Point : Points)
-	{
-		if (Boundary.IsEmpty() || !Point.Equals(Boundary.Last(), .001f)) Boundary.Add(Point);
-	}
-	if (Boundary.Num() > 1 && Boundary[0].Equals(Boundary.Last(), .001f)) Boundary.Pop(EAllowShrinking::No);
-	const int32 Count = Boundary.Num();
-	if (Count < 3) return;
-	FVector2D Center = FVector2D::ZeroVector;
-	double Area = 0;
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const FVector2D& A = Boundary[Index];
-		const FVector2D& B = Boundary[(Index + 1) % Count];
-		Center += A;
-		Area += A.X * B.Y - B.X * A.Y;
-	}
-	if (FMath::IsNearlyZero(Area)) return;
-	Center /= Count;
-	const float Direction = Area > 0 ? 1.f : -1.f;
-	TArray<FVector2D, TInlineAllocator<64>> Normals, Inner, Outer;
-	Normals.SetNumUninitialized(Count);
-	Inner.SetNumUninitialized(Count);
-	Outer.SetNumUninitialized(Count);
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const FVector2D Edge = (Boundary[(Index + 1) % Count] - Boundary[Index]).GetSafeNormal();
-		Normals[Index] = FVector2D(Edge.Y, -Edge.X) * Direction;
-	}
-	// Positions are already in viewport pixels: keep coverage independent of UI scale.
-	constexpr float HalfFringe = .65f;
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const FVector2D Miter = (Normals[(Index + Count - 1) % Count] + Normals[Index]).GetSafeNormal();
-		const double Projection = FMath::Max(.5, FVector2D::DotProduct(Miter, Normals[Index]));
-		const FVector2D Offset = Miter * (HalfFringe / Projection);
-		Inner[Index] = Boundary[Index] - Offset;
-		Outer[Index] = Boundary[Index] + Offset;
-	}
-	TArray<FCanvasUVTri> Triangles;
-	Triangles.Reserve(Count * 3);
-	auto Add = [&](FVector2D A, FVector2D B, FVector2D C, FLinearColor CA, FLinearColor CB, FLinearColor CC)
-	{
-		FCanvasUVTri& Triangle = Triangles.AddDefaulted_GetRef();
-		Triangle.V0_Pos = A; Triangle.V1_Pos = B; Triangle.V2_Pos = C;
-		Triangle.V0_UV = Triangle.V1_UV = Triangle.V2_UV = FVector2D::ZeroVector;
-		Triangle.V0_Color = CA; Triangle.V1_Color = CB; Triangle.V2_Color = CC;
-	};
-	// A small variation across the face follows the painted paper without adding a texture seam.
-	double Top = 0, Height = 1;
-	if (ShadePaper)
-	{
-		const FBox2D Bounds(Boundary.GetData(), Count);
-		Top = Bounds.Min.Y;
-		Height = FMath::Max(1.0, Bounds.GetSize().Y);
-	}
-	auto FaceColor = [&](double Y)
-	{
-		if (!ShadePaper) return Color;
-		const float T = FMath::Clamp(float((Y - Top) / Height), 0.f, 1.f);
-		return FMath::Lerp(FMath::Lerp(Color, TBPaper::Paper, .11f), FMath::Lerp(Color, TBPaper::Ink, .09f), T)
-		    .CopyWithNewOpacity(Color.A);
-	};
-	const FLinearColor Middle = FaceColor(Center.Y);
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const int32 Next = (Index + 1) % Count;
-		const FLinearColor A = FaceColor(Inner[Index].Y), B = FaceColor(Inner[Next].Y);
-		Add(Center, Inner[Index], Inner[Next], Middle, A, B);
-		Add(Inner[Index], Outer[Index], Outer[Next], A, A.CopyWithNewOpacity(0), B.CopyWithNewOpacity(0));
-		Add(Inner[Index], Outer[Next], Inner[Next], A, B.CopyWithNewOpacity(0), B);
-	}
-	FCanvasTriangleItem Item(FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D::ZeroVector, GWhiteTexture);
-	Item.TriangleList = MoveTemp(Triangles);
-	Item.BlendMode = SE_BLEND_Translucent;
-	Canvas->DrawItem(Item);
-}
-

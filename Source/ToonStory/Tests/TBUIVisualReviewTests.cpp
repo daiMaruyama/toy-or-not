@@ -64,7 +64,6 @@
 #include "UI/TBUIText.h"
 #include "UI/Loading/TBLoadingScreenSettings.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
-#include "GameFramework/HUDHitBox.h"
 #include "UnrealClient.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/Input/SButton.h"
@@ -338,8 +337,7 @@ namespace
 					const auto* Dialog = Dialogs.IsEmpty() ? nullptr : Cast<UTBHudConfirm>(Dialogs[0]);
 					if (!Test->TestTrue(TEXT("Exit confirmation is shown"), Dialog && Dialog->IsVisible()) ||
 					    !Test->TestTrue(TEXT("Exit confirmation offers cancel"), Dialog->GetCancelButton() && Dialog->GetCancelButton()->GetIsEnabled()) ||
-					    !Test->TestTrue(TEXT("Exit confirmation offers confirm"), Dialog->GetConfirmButton() && Dialog->GetConfirmButton()->GetIsEnabled()) ||
-					    !Test->TestNull(TEXT("Lobby controls are hidden behind the prompt"), HUD->GetHitBoxWithName(TEXT("Ready")))) return true;
+					    !Test->TestTrue(TEXT("Exit confirmation offers confirm"), Dialog->GetConfirmButton() && Dialog->GetConfirmButton()->GetIsEnabled())) return true;
 					// ロビーは WBP。確認の後ろでは、カーソルに反応しない。
 					TArray<UUserWidget*> Lobbies;
 					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Lobbies, UTBHudLobby::StaticClass(), true);

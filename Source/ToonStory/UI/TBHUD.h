@@ -64,15 +64,11 @@ private:
 	bool HandleLobbyPanelClick(FName Name);
 	UPROPERTY(Transient)
 	TObjectPtr<class UFont> PaperFont;
+	// 案内札の幅を、札の文字と同じ書体で測る。
 	UPROPERTY(Transient)
 	TObjectPtr<class UFont> HeadingFont;
-	UPROPERTY(Transient)
-	TObjectPtr<class UTexture2D> PaperTexture;
-	void PaperPanel(FLinearColor Tint, float X, float Y, float W, float H);
-	void PaperSign(FLinearColor Fill, float X, float Y, float W, float H);
-	void DrawSmoothPolygon(const TArray<FVector2D>& Points, FLinearColor Color, bool ShadePaper = false);
-	void DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font = nullptr, float Scale = 1.f,
-	              bool ScalePosition = false, bool Outlined = false);
+	// デバッグ表示（tb.DebugHUD）の文字だけ、Canvas に描く。
+	void DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font = nullptr, float Scale = 1.f);
 	// 結果画面（WBP_HudResults）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawResults(const class ATBGameState& MatchState);
 	class UTBHudResults* EnsureResultsWidget();
