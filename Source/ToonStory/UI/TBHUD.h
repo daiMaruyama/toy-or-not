@@ -13,6 +13,7 @@ class TOONSTORY_API ATBHUD : public AHUD
 	GENERATED_BODY()
 public:
 	virtual void BeginPlay() override;
+	virtual void PostRender() override;
 	virtual void DrawHUD() override;
 	virtual void NotifyHitBoxClick(FName BoxName) override;
 	bool IsLobbySettingsOpen() const { return bLobbySettingsOpen; }

@@ -13,7 +13,6 @@
 #include "UI/TBHudStagePicker.h"
 #include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
-#include "Misc/ScopeExit.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "Core/TBLobbySettings.h"
 #include "TBPaperStyle.h"
@@ -148,10 +147,10 @@ bool ATBHUD::IsChatBlocked() const
 	       (Options.IsValid() && Options->IsInViewport());
 }
 
-// HUDは状態の表示だけを行う。勝敗や取得の判定はサーバー側で行う。
-void ATBHUD::DrawHUD()
+// HUD の部品は WBP。DrawHUD で出す必要があったものだけ残し、ほかは隠す。
+// ShowHUD で消したときや ShowDebug の間は DrawHUD 自体が呼ばれないので、毎フレーム呼ばれる PostRender で隠す。
+void ATBHUD::PostRender()
 {
-	// 確認ダイアログと参加者一覧は WBP。このフレームで出す必要がなければ（途中の return も含めて）隠す。
 	bConfirmWanted = false;
 	bPlayersWanted = false;
 	bResultsWanted = false;
@@ -163,20 +162,23 @@ void ATBHUD::DrawHUD()
 	bStagePickerWanted = false;
 	bGuidesWanted = false;
 	bGazeShadeWanted = false;
-	ON_SCOPE_EXIT
-	{
-		if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
-		if (PlayersWidget && !bPlayersWanted) PlayersWidget->Hide();
-		if (ResultsWidget && !bResultsWanted) ResultsWidget->Hide();
-		if (PauseWidget && !bPauseWanted) PauseWidget->Hide();
-		if (TopBarWidget && !bTopBarWanted) TopBarWidget->Hide();
-		if (CuesWidget && !bCuesWanted) CuesWidget->Hide();
-		if (BlackoutWidget && !bBlackoutWanted) BlackoutWidget->Hide();
-		if (LobbyWidget && !bLobbyWanted) LobbyWidget->Hide();
-		if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
-		if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
-		if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
-	};
+	Super::PostRender();
+	if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
+	if (PlayersWidget && !bPlayersWanted) PlayersWidget->Hide();
+	if (ResultsWidget && !bResultsWanted) ResultsWidget->Hide();
+	if (PauseWidget && !bPauseWanted) PauseWidget->Hide();
+	if (TopBarWidget && !bTopBarWanted) TopBarWidget->Hide();
+	if (CuesWidget && !bCuesWanted) CuesWidget->Hide();
+	if (BlackoutWidget && !bBlackoutWanted) BlackoutWidget->Hide();
+	if (LobbyWidget && !bLobbyWanted) LobbyWidget->Hide();
+	if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
+	if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
+	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
+}
+
+// HUDは状態の表示だけを行う。勝敗や取得の判定はサーバー側で行う。
+void ATBHUD::DrawHUD()
+{
 	Super::DrawHUD();
 	if (!Canvas || UTBGameViewportClient::IsUIHidden(GetWorld()))
 	{
@@ -272,7 +274,8 @@ UTBHudPause* ATBHUD::EnsurePauseWidget()
 		bPauseWidgetFailed = true;
 		return nullptr;
 	}
-	PauseWidget->AddToViewport(53);
+	// ポーズから開くオプション（50）より奥、参加者一覧（54）と確認（55）より奥。Canvas で描いていたころと同じ重なり方。
+	PauseWidget->AddToViewport(49);
 	return PauseWidget;
 }
 
