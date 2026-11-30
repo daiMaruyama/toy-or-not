@@ -7,6 +7,7 @@
 #include "UI/TBHudResults.h"
 #include "UI/TBHudBlackout.h"
 #include "UI/TBHudLobby.h"
+#include "UI/TBHudStagePicker.h"
 #include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
 #include "Core/TBLobbySettings.h"
@@ -189,35 +190,6 @@ bool ATBHUD::HandleLobbyPanelClick(FName Name)
 	return bStagePickerOpen || Stage != INDEX_NONE || Name == TEXT("StageDemo");
 }
 
-void ATBHUD::DrawRoomPanel(float X, float Y, float W, float H, float Unit, FLinearColor Fill)
-{
-	using namespace TBPaper;
-	DrawRect(PrintInk, X + 3 * Unit, Y + 4 * Unit, W, H);
-	DrawRect(PrintInk, X, Y, W, H);
-	DrawRect(Fill, X + 2 * Unit, Y + 2 * Unit, W - 4 * Unit, H - 4 * Unit);
-}
-
-void ATBHUD::DrawRoomButton(FName Id, const FString& Caption, float X, float Y, float W, float H, float Unit,
-                           FLinearColor Fill, bool Enabled, bool Interactive, float TextScale)
-{
-	using namespace TBPaper;
-	const auto* PC = GetOwningPlayerController();
-	float MX = 0, MY = 0;
-	const bool Over = Enabled && Interactive && PC && PC->GetMousePosition(MX, MY) &&
-	    MX >= X && MX < X + W && MY >= Y && MY < Y + H;
-	const float Press = Over && PC->IsInputKeyDown(EKeys::LeftMouseButton) ? Unit * 2 : 0.f;
-	const FLinearColor Face = !Enabled ? FLinearColor::FromSRGBColor(FColor(226, 215, 189)) : Over ? PrintAqua : Fill;
-	const bool Dark = Fill == PrintSea && !Over && Enabled;
-	DrawRoomPanel(X + Press, Y + Press, W - Press, H - Press, Unit * .82f, Face);
-	float TW = 0, TH = 0;
-	GetTextSize(Caption, TW, TH, HeadingFont, TextScale * Unit);
-	const float Fit = FMath::Min3(1.f, (W - 12 * Unit) / FMath::Max(1.f, TW), (H - 4 * Unit) / FMath::Max(1.f, TH));
-	const float FS = TextScale * Unit * Fit;
-	DrawText(Caption, !Enabled ? PrintQuiet : Dark ? PrintCream : PrintInk, X + (W - TW * Fit + Press) * .5f,
-	    Y + (H - TH * Fit + Press) * .5f + 10 * FS, HeadingFont, FS);
-	if (Enabled && Interactive) AddHitBox({X, Y}, {W, H}, Id, true);
-}
-
 void ATBHUD::DrawLobby()
 {
 	using namespace TBPaper;
@@ -225,38 +197,11 @@ void ATBHUD::DrawLobby()
 	const auto* State = TB::GS(GetWorld());
 	if (!PC || !State) return;
 
-	const float S = FMath::Min(Canvas->ClipX / 1440.f, Canvas->ClipY / 810.f);
-	const float X = (Canvas->ClipX - 1440 * S) * .5f, Y = (Canvas->ClipY - 810 * S) * .5f;
 	const bool Interactive = !bPlayersOpen && !bConfirmingLeave && !(Options.IsValid() && Options->IsInViewport());
 	const bool Available = !State->bTravelPending;
 	const bool StageOpen = bLobbySettingsOpen && bStagePickerOpen;
 	const bool Host = PC->HasAuthority() && PC->IsLocalController() && Available;
 	const auto* Local = PC->GetPlayerState<ATBPlayerState>();
-	auto Rect = [&](float PX, float PY, float W, float H, FLinearColor Fill)
-	{ DrawRect(Fill, X + PX * S, Y + PY * S, W * S, H * S); };
-	auto Frame = [&](float PX, float PY, float W, float H, FLinearColor Fill)
-	{ DrawRoomPanel(X + PX * S, Y + PY * S, W * S, H * S, S, Fill); };
-	auto Dots = [&](float PX, float PY, float W, float H, FLinearColor Dot)
-	{
-		if (const auto* Tile = ArtTextures.Find(TEXT("RoomHalftone")); Tile && *Tile)
-		{
-			// Keep print dots far enough apart to resolve on small output viewports.
-			const float Pitch = FMath::Max(4.f, 6.f * S);
-			DrawTexture(Tile->Get(), X + PX * S, Y + PY * S, W * S, H * S, 0, 0, W * S / Pitch, H * S / Pitch, Dot);
-		}
-	};
-	auto Label = [&](const FString& Copy, float PX, float CY, float W, float FontSize,
-	                 FLinearColor Color = PrintInk, bool Center = false)
-	{
-		float TW = 0, TH = 0;
-		GetTextSize(Copy, TW, TH, HeadingFont, FontSize * S);
-		const float Fit = FMath::Min(1.f, W * S / FMath::Max(1.f, TW));
-		DrawText(Copy, Color, X + PX * S + (Center ? (W * S - TW * Fit) * .5f : 0.f),
-		    Y + CY * S + (10 * FontSize * S - TH * .5f) * Fit, HeadingFont, FontSize * S * Fit);
-	};
-	auto Button = [&](FName Id, const FString& Copy, float PX, float PY, float W, float H,
-	                  FLinearColor Fill = PrintCream, bool Enabled = true, float FontSize = .92f)
-	{ DrawRoomButton(Id, Copy, X + PX * S, Y + PY * S, W * S, H * S, S, Fill, Enabled, Interactive, FontSize); };
 	auto Number = [](const TCHAR* Key, int32 Count)
 	{ return FText::Format(TBText::Get(Key), FText::AsNumber(Count)).ToString(); };
 	auto Duration = [&](float Seconds)
@@ -264,34 +209,6 @@ void ATBHUD::DrawLobby()
 		const int32 Value = FMath::RoundToInt(Seconds);
 		return Value % 60 == 0 ? Number(TEXT("Stage.Minutes"), Value / 60) : Number(TEXT("Stage.Seconds"), Value);
 	};
-	auto Preview = [&](int32 Stage, float PX, float PY, float W, float H, float FS)
-	{
-		const bool Random = Stage == TBLobbySettings::RandomStageId;
-		const bool House = Stage == TBLobbySettings::HouseStageId;
-		Rect(PX, PY, W, H, PrintCream);
-		const float PW = W - 4, PH = H - 4;
-		if (Random)
-		{
-			Rect(PX + 2, PY + 2, PW, PH, PrintSea);
-			Label(TEXT("?"), PX, PY + H * .40f, W, FS * 4.f, PrintCream, true);
-			Label(TBText::String(TEXT("Stage.RandomHint")), PX + 12, PY + H * .7f, W - 24, FS, PrintCream, true);
-		}
-		else if (const auto* Entry = ArtTextures.Find(House ? TEXT("StagePreview_House") : TEXT("StagePreview_Demo"));
-		         Entry && *Entry && (*Entry)->GetSizeY() > 0)
-		{
-			const float Aspect = float((*Entry)->GetSizeX()) / (*Entry)->GetSizeY();
-			const float U = FMath::Min(1.f, PW / PH / Aspect), V = FMath::Min(1.f, Aspect * PH / PW);
-			DrawTexture(Entry->Get(), X + (PX + 2) * S, Y + (PY + 2) * S, PW * S, PH * S,
-			    (1 - U) * .5f, (1 - V) * .5f, U, V);
-		}
-		const FString Name = TBLobbySettings::StageDisplayName(Stage);
-		float TW = 0, TH = 0;
-		GetTextSize(Name, TW, TH, HeadingFont, FS);
-		const float NameW = FMath::Min(W - 4.f, TW + 24.f), NameH = TH + 9.f;
-		Rect(PX + 2, PY + H - NameH - 2, NameW, NameH, PrintInk.CopyWithNewOpacity(.94f));
-		Label(Name, PX + 12, PY + H - NameH * .5f - 2, NameW - 18, FS, PrintCream);
-	};
-
 	// 見出し・上のボタン・ロビー本体は WBP_HudLobby。ここは中身を集めて渡すだけ。
 	FTBHudLobbyView View;
 	View.bStageOpen = StageOpen;
@@ -329,63 +246,37 @@ void ATBHUD::DrawLobby()
 	}
 	if (!StageOpen) return;
 
-	DrawRect(FLinearColor::FromSRGBColor(FColor(30, 62, 58, 217)), 0, 0, Canvas->ClipX, Canvas->ClipY);
-
+	// ステージ設定の中身は WBP_HudStagePicker。ここは下書きから中身を集めて渡すだけ。
 	if (DraftStage == INDEX_NONE || !PC->HasAuthority()) BeginStageDraft();
 	NormalizeStageDraft();
-	const bool House = DraftStage == TBLobbySettings::HouseStageId;
 	const int32 NPCCount = StageDraft.NPCHumans + StageDraft.NPCToys;
-	const bool CanAddNPC = DraftPlayerCount + NPCCount < State->PlayerLimit;
-	Frame(30, 96, 534, 634, PrintStock);
-	const FLinearColor Rule = FLinearColor::FromSRGBColor(FColor(184, 165, 132, 168));
-	Rect(48, 99, 1, 627, FLinearColor::FromSRGBColor(FColor(202, 130, 107)));
-	constexpr float FirstRule = 111, Pitch = 58.2f;
-	for (float LineY = FirstRule; LineY < 729; LineY += Pitch) Rect(33, LineY, 528, 1.1f, Rule);
-	auto RowY = [](int32 Row) { return FirstRule + (Row + .5f) * Pitch; };
-	auto Stepper = [&](const TCHAR* NameKey, int32 Row, const FString& Value, FName Less, FName More, bool LessOK, bool MoreOK, float LabelInset = 0.f)
-	{
-		const float CY = RowY(Row);
-		Label(TBText::String(NameKey), 62 + LabelInset, CY, 296 - LabelInset, .98f);
-		Button(Less, TEXT("−"), 389, CY - 16, 34, 32, PrintCream, Host && LessOK, 1.08f);
-		Label(Value, 428, CY, 68, 1.24f, PrintInk, true);
-		Button(More, TEXT("+"), 502, CY - 16, 36, 32, PrintCream, Host && MoreOK, 1.08f);
-	};
-	Label(TBText::String(TEXT("Lobby.Rules")), 62, RowY(0), 430, 1.18f);
-	Stepper(TEXT("Stage.Time"), 1, Duration(StageDraft.Duration), TEXT("DraftLessTime"), TEXT("DraftMoreTime"),
-	    StageDraft.Duration > TB::Rules().Match.MinDuration, StageDraft.Duration < TB::Rules().Match.MaxDuration);
-	Stepper(TEXT("Stage.Batteries"), 2, Number(TEXT("Stage.Items"), StageDraft.RequiredItems), TEXT("DraftFewerItems"), TEXT("DraftMoreItems"),
-	    StageDraft.RequiredItems > 1, StageDraft.RequiredItems < TBLobbySettings::StageItemCount(DraftStage));
-	Label(TBText::String(TEXT("Canvas.ChooseTeam")), 62, RowY(3), 430, 1.18f);
 	const ETBTeam Preferred = Local ? Local->Preference : ETBTeam::None;
-	auto TeamButton = [&](FName Id, const TCHAR* Key, float PX, ETBTeam Team)
-	{ Button(Id, TBText::String(Key), PX, RowY(4) - 19, 151, 38, Team == Preferred ? PrintAqua : PrintCream, Available && Local); };
-	TeamButton(TEXT("Child"), TEXT("Stage.Human"), 62, ETBTeam::Human);
-	TeamButton(TEXT("Toy"), TEXT("Stage.Toy"), 225, ETBTeam::Toy);
-	TeamButton(TEXT("Either"), TEXT("Canvas.Either"), 387, ETBTeam::None);
-	Label(TBText::String(TEXT("Stage.NPCs")), 62, RowY(5), 240, 1.03f);
-	Button(TEXT("ToggleDraftNPCs"), TBText::String(NPCCount ? TEXT("Lobby.NPCOn") : TEXT("Lobby.NPCOff")),
-	    457, RowY(5) - 19, 81, 38, NPCCount ? PrintAqua : PrintCream, Host && (NPCCount || CanAddNPC), 1.f);
-	if (NPCCount)
+	FTBHudStageView Draft;
+	Draft.bInteractive = Interactive;
+	Draft.bHost = Host;
+	Draft.Time = Duration(StageDraft.Duration);
+	Draft.bLessTime = StageDraft.Duration > TB::Rules().Match.MinDuration;
+	Draft.bMoreTime = StageDraft.Duration < TB::Rules().Match.MaxDuration;
+	Draft.Batteries = Number(TEXT("Stage.Items"), StageDraft.RequiredItems);
+	Draft.bFewerItems = StageDraft.RequiredItems > 1;
+	Draft.bMoreItems = StageDraft.RequiredItems < TBLobbySettings::StageItemCount(DraftStage);
+	Draft.Preferred = Preferred == ETBTeam::Human ? 1 : Preferred == ETBTeam::Toy ? 2 : 0;
+	Draft.bTeamEnabled = Available && Local;
+	Draft.bCanAddNPC = DraftPlayerCount + NPCCount < State->PlayerLimit;
+	Draft.bNPCOn = NPCCount > 0;
+	Draft.bNPCToggleEnabled = Draft.bNPCOn || Draft.bCanAddNPC;
+	Draft.NPCHumans = StageDraft.NPCHumans;
+	Draft.NPCToys = StageDraft.NPCToys;
+	Draft.Stage = DraftStage;
+	Draft.StageName = TBLobbySettings::StageDisplayName(DraftStage);
+	Draft.Page = DraftStage == TBLobbySettings::RandomStageId ? TEXT("03 / 03")
+	    : DraftStage == TBLobbySettings::HouseStageId ? TEXT("02 / 03") : TEXT("01 / 03");
+	if (!StageDraftNotice.IsNone()) Draft.Notice = TBText::String(*StageDraftNotice.ToString());
+	if (UTBHudStagePicker* Picker = EnsureStagePickerWidget())
 	{
-		Stepper(TEXT("Stage.Human"), 6, FString::FromInt(StageDraft.NPCHumans), TEXT("DraftFewerNPCHumans"), TEXT("DraftMoreNPCHumans"), StageDraft.NPCHumans > 0, CanAddNPC, 16.f);
-		Stepper(TEXT("Stage.Toy"), 7, FString::FromInt(StageDraft.NPCToys), TEXT("DraftFewerNPCToys"), TEXT("DraftMoreNPCToys"), StageDraft.NPCToys > 0, CanAddNPC, 16.f);
+		Picker->Show(this, Draft);
+		bStagePickerWanted = true;
 	}
-	else if (!CanAddNPC) Label(TBText::String(TEXT("Stage.NPCFullHint")), 62, RowY(6), 470, .85f, PrintQuiet);
-
-	Frame(586, 96, 824, 634, PrintSea);
-	Dots(589, 99, 818, 628, PrintAqua.CopyWithNewOpacity(.13f));
-	Frame(900, 120, 196, 37, PrintHoney);
-	Label(TBText::String(TEXT("Stage.ChooseStage")), 907, 139, 182, 1.12f, PrintInk, true);
-	Preview(DraftStage, 613, 169, 770, 494, 1.4f);
-	Button(TEXT("DraftPreviousStage"), TEXT("‹"), 614, 676, 33, 32, PrintCream, Host, 1.16f);
-	Button(TEXT("DraftNextStage"), TEXT("›"), 1350, 676, 33, 32, PrintCream, Host, 1.16f);
-	Label(DraftStage == TBLobbySettings::RandomStageId ? TEXT("03 / 03") : House ? TEXT("02 / 03") : TEXT("01 / 03"),
-	      909, 692, 178, 1.f, PrintCream, true);
-
-	if (!StageDraftNotice.IsNone()) Label(TBText::String(*StageDraftNotice.ToString()), 40, 765, 930, .84f, PrintCream);
-	if (Host) Button(TEXT("CancelStage"), TBText::String(TEXT("Stage.Cancel")), 1085, 747, 154, 39);
-	Button(Host ? TEXT("SaveStage") : TEXT("CancelStage"), TBText::String(Host ? TEXT("Stage.SaveAction") : TEXT("Keys.Close")),
-	    1254, 747, 156, 39, PrintHoney);
 }
 
 void ATBHUD::DrawResults(const ATBGameState& MatchState)
@@ -759,9 +650,24 @@ UTBHudLobby* ATBHUD::EnsureLobbyWidget()
 		bLobbyWidgetFailed = true;
 		return nullptr;
 	}
-	// Canvas と同じ範囲に置く。参加者一覧・確認・オプションの画面より下に出る。
-	LobbyWidget->AddToPlayerScreen();
+	// Canvas と同じ範囲に置く。ステージ設定の暗幕より上、参加者一覧・確認・オプションの画面より下に出る。
+	LobbyWidget->AddToPlayerScreen(1);
 	return LobbyWidget;
+}
+
+UTBHudStagePicker* ATBHUD::EnsureStagePickerWidget()
+{
+	if (StagePickerWidget) return StagePickerWidget;
+	if (bStagePickerWidgetFailed) return nullptr;
+	StagePickerWidget = UTBHudStagePicker::Create(GetOwningPlayerController());
+	if (!StagePickerWidget)
+	{
+		bStagePickerWidgetFailed = true;
+		return nullptr;
+	}
+	// 暗幕がロビーの見出しと上のボタンの下に入るよう、ロビー（1）より下に置く。-1 は「いちばん上に足す」の意味になるので使わない。
+	StagePickerWidget->AddToPlayerScreen(0);
+	return StagePickerWidget;
 }
 
 UTBHudBlackout* ATBHUD::EnsureBlackoutWidget()
@@ -806,31 +712,7 @@ void ATBHUD::BeginPlay()
 		MatchSubtitleMask->AddressX = MatchSubtitleMask->AddressY = TA_Clamp;
 		MatchSubtitleMask->UpdateResource();
 	}
-	// A single filtered tile draws the print grain at any screen size without per-dot draw calls.
-	TArray64<uint8> Dot;
-	constexpr int32 Side = 16;
-	Dot.SetNumUninitialized(Side * Side * 4);
-	for (int32 V = 0; V < Side; ++V)
-		for (int32 U = 0; U < Side; ++U)
-		{
-			const int32 Offset = (V * Side + U) * 4;
-			Dot[Offset] = Dot[Offset + 1] = Dot[Offset + 2] = 255;
-			const float Radius = FVector2D(U - 7.5f, V - 7.5f).Size();
-			Dot[Offset + 3] = FMath::RoundToInt(255.f * FMath::Clamp(2.5f - Radius, 0.f, 1.f));
-		}
-	if (UTexture2D* Tile = UTexture2D::CreateTransient(Side, Side, PF_B8G8R8A8, NAME_None, Dot))
-	{
-		Tile->Filter = TF_Bilinear;
-		Tile->UpdateResource();
-		ArtTextures.Add(TEXT("RoomHalftone"), Tile);
-	}
 	PaperTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/PaperClub/Panel.Panel"));
-	const TCHAR* Names[] = {TEXT("StagePreview_Demo"), TEXT("StagePreview_House")};
-	for (const TCHAR* Name : Names)
-	{
-		if (auto* Texture = TBPaper::Art(Name))
-			ArtTextures.Add(FName(Name), Texture);
-	}
 }
 
 void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font, float Scale,

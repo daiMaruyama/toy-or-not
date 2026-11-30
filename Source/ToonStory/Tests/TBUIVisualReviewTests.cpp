@@ -54,6 +54,7 @@
 #include "UI/TBHudPause.h"
 #include "UI/TBHudBlackout.h"
 #include "UI/TBHudLobby.h"
+#include "UI/TBHudStagePicker.h"
 #include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
 #include "UI/TBTitleChoice.h"
@@ -372,10 +373,21 @@ namespace
 				if (!bTitle && (Step == 1 || Step == 2 || Step == 23))
 				{
 					const bool bNPCEnabled = Step != 1;
+					// ステージ設定は WBP。NPC の増減ボタンは、見えていて押せるかで見る（親が隠れていれば見えていない）。
+					TArray<UUserWidget*> Pickers;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Pickers, UTBHudStagePicker::StaticClass(), true);
+					const auto* Picker = Pickers.IsEmpty() ? nullptr : Cast<UTBHudStagePicker>(Pickers[0]);
+					if (!Test->TestTrue(TEXT("Stage settings are shown"), Picker && Picker->IsVisible())) return true;
+					auto Usable = [](const UTBTitleChoice* Part)
+					{
+						for (const UWidget* Widget = Part; Widget; Widget = Widget->GetParent())
+							if (!Widget->IsVisible()) return false;
+						return Part && Part->GetButton()->GetIsEnabled();
+					};
 					if (!Test->TestEqual(TEXT("NPC human controls appear only while enabled"),
-					    HUD->GetHitBoxWithName(TEXT("DraftMoreNPCHumans")) != nullptr, bNPCEnabled) ||
+					    Usable(Picker->GetMoreNPCHumansButton()), bNPCEnabled) ||
 					    !Test->TestEqual(TEXT("NPC toy controls appear only while enabled"),
-					    HUD->GetHitBoxWithName(TEXT("DraftMoreNPCToys")) != nullptr, bNPCEnabled)) return true;
+					    Usable(Picker->GetMoreNPCToysButton()), bNPCEnabled)) return true;
 				}
 				if (!bTitle && ((Step >= 10 && Step <= 15 && Step != 12) || Step == 19 || Step == 21 || Step == 22 || Step >= 24) &&
 				    !Test->TestFalse(TEXT("HUD capture is not obscured by preparation masking"), PC->ShouldHidePreparationView()))

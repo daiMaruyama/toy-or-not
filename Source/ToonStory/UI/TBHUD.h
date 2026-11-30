@@ -68,9 +68,6 @@ private:
 	TObjectPtr<class UFont> HeadingFont;
 	UPROPERTY(Transient)
 	TObjectPtr<class UTexture2D> PaperTexture;
-	// Designer artwork is loaded once and kept alive across garbage collection.
-	UPROPERTY(Transient)
-	TMap<FName, TObjectPtr<class UTexture2D>> ArtTextures;
 	void DrawFittedText(const FString& Text, FLinearColor Color, float X, float Y, float Width, float Scale,
 	                    bool Heading = false, bool Center = false, bool Outlined = false);
 	void PaperPanel(FLinearColor Tint, float X, float Y, float W, float H);
@@ -115,11 +112,14 @@ private:
 	TObjectPtr<class UTBHudLobby> LobbyWidget;
 	bool bLobbyWanted = false;
 	bool bLobbyWidgetFailed = false;
+	// ステージ設定の中身（WBP_HudStagePicker）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
+	class UTBHudStagePicker* EnsureStagePickerWidget();
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudStagePicker> StagePickerWidget;
+	bool bStagePickerWanted = false;
+	bool bStagePickerWidgetFailed = false;
 	TWeakObjectPtr<class ATBEscapeExit> EscapeGuideExit;
 	void DrawLobby();
-	void DrawRoomPanel(float X, float Y, float W, float H, float Unit, FLinearColor Fill);
-	void DrawRoomButton(FName Id, const FString& Caption, float X, float Y, float W, float H, float Unit,
-	                    FLinearColor Fill, bool Enabled = true, bool Interactive = true, float TextScale = .92f);
 	void DrawDebugHUD();
 	// 凝視の演出。おもちゃには脈打つ周辺の影、人間にはズームに連動する影。本人の画面にだけ出す。
 	void DrawGazeEffects(class ATBController& Controller);
