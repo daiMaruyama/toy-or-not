@@ -122,7 +122,13 @@ private:
 	void DrawDebugHUD();
 	// 凝視の演出。おもちゃには脈打つ周辺の影、人間にはズームに連動する影。本人の画面にだけ出す。
 	void DrawGazeEffects(class ATBController& Controller);
-	void DrawEdgeShade(FLinearColor Color, float Thickness, float Alpha);
+	// 縁の影（WBP_HudGazeShade）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
+	void ShowEdgeShade(FLinearColor Color, float Thickness, float Alpha);
+	class UTBHudGazeShade* EnsureGazeShadeWidget();
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudGazeShade> GazeShadeWidget;
+	bool bGazeShadeWanted = false;
+	bool bGazeShadeWidgetFailed = false;
 	float GazeShadow = 0;
 	float GazePulsePhase = 0;
 	TWeakObjectPtr<class ATBCharacter> GazeEffectPawn;

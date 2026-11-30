@@ -8,8 +8,8 @@
 #include "Data/TBRuleData.h"
 #include "GamePlay/TBRuleMath.h"
 #include "Engine/Canvas.h"
-#include "CanvasItem.h"
-#include "GlobalRenderResources.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "UI/TBHudGazeShade.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 
@@ -79,7 +79,7 @@ void ATBHUD::DrawGazeEffects(ATBController& Controller)
 		const float Pulse = HeartbeatPulse(GazePulsePhase);
 		// 見られているとき（濃さ0.5）の色から、凝視されて寄りきったとき（1）の色へ移す。
 		const FLinearColor Color = FMath::Lerp(Rules.SeenShadowColor, Rules.GazedShadowColor, Tension);
-		DrawEdgeShade(Color, Short * .4f * GazeShadow * (.92f + .08f * Pulse),
+		ShowEdgeShade(Color, Short * .4f * GazeShadow * (.92f + .08f * Pulse),
 		              FMath::Min(1.f, GazeShadow * 1.4f) * .85f * (.78f + .22f * Pulse) * Rules.ToyShadowStrength);
 	}
 	else
@@ -92,44 +92,34 @@ void ATBHUD::DrawGazeEffects(ATBController& Controller)
 		const float Zoom = FMath::SmoothStep(0.f, 1.f, Pawn->GetGazeZoom());
 		if (Zoom > 0.f)
 		{
-			DrawEdgeShade(Rules.HumanEdgeColor, Short * .38f * Zoom, .86f * Zoom * Rules.HumanEdgeStrength);
+			ShowEdgeShade(Rules.HumanEdgeColor, Short * .38f * Zoom, .86f * Zoom * Rules.HumanEdgeStrength);
 		}
 	}
 }
 
-// Interpolate opacity within each strip so the shade has no hard band boundaries.
-void ATBHUD::DrawEdgeShade(FLinearColor Color, float Thickness, float Alpha)
+// 4 辺の影は WBP_HudGazeShade。幅は Canvas のピクセルで決めたので、ウィジェットの単位（DPI で割った大きさ）に直して渡す。
+void ATBHUD::ShowEdgeShade(FLinearColor Color, float Thickness, float Alpha)
 {
-	if (!Canvas || Thickness <= 0.f || Alpha <= 0.f) return;
-	constexpr int32 Bands = 14;
-	const float W = Canvas->ClipX, H = Canvas->ClipY, Band = Thickness / Bands;
-	TArray<FCanvasUVTri> Triangles;
-	Triangles.Reserve(Bands * 8);
-	auto Quad = [&](FVector2D A, FVector2D B, FVector2D C, FVector2D D, float OuterAlpha, float InnerAlpha)
+	if (Thickness <= 0.f || Alpha <= 0.f) return;
+	if (UTBHudGazeShade* Shade = EnsureGazeShadeWidget())
 	{
-		FCanvasUVTri& First = Triangles.AddDefaulted_GetRef();
-		First.V0_Pos = A; First.V1_Pos = B; First.V2_Pos = C;
-		First.V0_UV = First.V1_UV = First.V2_UV = FVector2D::ZeroVector;
-		First.V0_Color = First.V1_Color = Color.CopyWithNewOpacity(OuterAlpha);
-		First.V2_Color = Color.CopyWithNewOpacity(InnerAlpha);
-		FCanvasUVTri& Second = Triangles.AddDefaulted_GetRef();
-		Second.V0_Pos = A; Second.V1_Pos = C; Second.V2_Pos = D;
-		Second.V0_UV = Second.V1_UV = Second.V2_UV = FVector2D::ZeroVector;
-		Second.V0_Color = Color.CopyWithNewOpacity(OuterAlpha);
-		Second.V1_Color = Second.V2_Color = Color.CopyWithNewOpacity(InnerAlpha);
-	};
-	for (int32 I = 0; I < Bands; ++I)
-	{
-		const float Outer = Band * I, Inner = Band * (I + 1);
-		const float OuterAlpha = FMath::Min(1.f, Alpha * FMath::Pow(1.f - float(I) / Bands, 1.5f));
-		const float InnerAlpha = FMath::Min(1.f, Alpha * FMath::Pow(1.f - float(I + 1) / Bands, 1.5f));
-		Quad({0, Outer}, {W, Outer}, {W, Inner}, {0, Inner}, OuterAlpha, InnerAlpha);
-		Quad({0, H - Outer}, {W, H - Outer}, {W, H - Inner}, {0, H - Inner}, OuterAlpha, InnerAlpha);
-		Quad({Outer, 0}, {Outer, H}, {Inner, H}, {Inner, 0}, OuterAlpha, InnerAlpha);
-		Quad({W - Outer, 0}, {W - Outer, H}, {W - Inner, H}, {W - Inner, 0}, OuterAlpha, InnerAlpha);
+		const float ToLocal = 1.f / FMath::Max(UWidgetLayoutLibrary::GetViewportScale(this), .01f);
+		Shade->Show(Color, Thickness * ToLocal, Alpha);
+		bGazeShadeWanted = true;
 	}
-	FCanvasTriangleItem Item(FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D::ZeroVector, GWhiteTexture);
-	Item.TriangleList = MoveTemp(Triangles);
-	Item.BlendMode = SE_BLEND_Translucent;
-	Canvas->DrawItem(Item);
+}
+
+UTBHudGazeShade* ATBHUD::EnsureGazeShadeWidget()
+{
+	if (GazeShadeWidget) return GazeShadeWidget;
+	if (bGazeShadeWidgetFailed) return nullptr;
+	GazeShadeWidget = UTBHudGazeShade::Create(GetOwningPlayerController());
+	if (!GazeShadeWidget)
+	{
+		bGazeShadeWidgetFailed = true;
+		return nullptr;
+	}
+	// Canvas と同じく黒帯の内側に置く。HUD の札より下、全画面の黒（-10）より上。-1 は「いちばん上」の意味になるので使わない。
+	GazeShadeWidget->AddToPlayerScreen(-5);
+	return GazeShadeWidget;
 }

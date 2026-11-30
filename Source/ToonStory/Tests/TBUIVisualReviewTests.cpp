@@ -53,6 +53,7 @@
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPause.h"
 #include "UI/TBHudBlackout.h"
+#include "UI/TBHudGazeShade.h"
 #include "UI/TBHudGuides.h"
 #include "UI/TBHudLobby.h"
 #include "UI/TBHudStagePicker.h"
@@ -437,6 +438,13 @@ namespace
 					    !Test->TestEqual(TEXT("Seen feedback is driven by the local gaze state"), Body->IsSeen(), Step == 24) ||
 					    !Test->TestEqual(TEXT("Gazed feedback is driven by the local gaze state"), Body->IsGazed(), Step == 25) ||
 					    !Test->TestEqual(TEXT("Frozen feedback is driven by the local frozen state"), Body->IsGazeFrozen(), Step == 26)) return true;
+				}
+				if (!bTitle && (Step == 24 || Step == 25))
+				{
+					// 縁の影は WBP。見られている・凝視されている撮影では出ている。
+					TArray<UUserWidget*> Shades;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Shades, UTBHudGazeShade::StaticClass(), true);
+					if (!Test->TestTrue(TEXT("Gaze edge shade is shown"), !Shades.IsEmpty() && Shades[0]->IsVisible())) return true;
 				}
 				if (!bTitle && Step >= 29 && Step <= 36 && !CheckNavigation()) return true;
 				if (!bTitle && Step >= 29 && Step <= 36)
