@@ -51,6 +51,7 @@
 #include "UI/TBPaperButtonWidget.h"
 #include "UI/TBPaperStyle.h"
 #include "UI/TBHudConfirm.h"
+#include "UI/TBHudPause.h"
 #include "UI/TBTitleChoice.h"
 #include "UI/TBTitleMenu.h"
 #include "UI/TBUIText.h"
@@ -333,16 +334,23 @@ namespace
 					const FIntPoint Size = GEngine->GameViewport->Viewport->GetSizeXY();
 					const double Scale = FMath::Min(Size.X / 1600., Size.Y / 900.);
 					const FVector2D Origin = FVector2D(Size) * .5 - FVector2D(384, 246.5) * Scale;
-					const auto Covers = [&](FName Id, FVector2D Center)
+					// ポーズは WBP。ボタンの位置は、ウィジェットが実際に占める画面上の位置で見る。
+					TArray<UUserWidget*> Pauses;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Pauses, UTBHudPause::StaticClass(), true);
+					const auto* Pause = Pauses.IsEmpty() ? nullptr : Cast<UTBHudPause>(Pauses[0]);
+					if (!Test->TestTrue(TEXT("Pause menu is shown"), Pause && Pause->IsVisible())) return true;
+					const FGeometry Root = Pause->GetCachedGeometry();
+					const FVector2D ToLocal = FVector2D(Root.GetLocalSize()) / FVector2D(Size);
+					const auto Covers = [&](const UTBTitleChoice* Part, FVector2D Center)
 					{
-						const FHUDHitBox* Hit = HUD->GetHitBoxWithName(Id);
-						return Hit && Hit->Contains(Origin + Center * Scale);
+						const FVector2D Absolute = Root.LocalToAbsolute((Origin + Center * Scale) * ToLocal);
+						return Part && Part->GetButton()->GetCachedGeometry().IsUnderLocation(Absolute);
 					};
 					if (!Test->TestTrue(TEXT("Reset, resume and players respond on their three hanging cards"),
-					        Covers(TEXT("Unstuck"), {150, 280}) && Covers(TEXT("Resume"), {384, 280}) &&
-					        Covers(TEXT("Players"), {618, 280})) ||
+					        Covers(Pause->GetResetCard(), {150, 280}) && Covers(Pause->GetResumeCard(), {384, 280}) &&
+					        Covers(Pause->GetPlayersCard(), {618, 280})) ||
 					    !Test->TestTrue(TEXT("Settings and leave respond in the pause footer"),
-					        Covers(TEXT("OpenOptions"), {548, 447}) && Covers(TEXT("Leave"), {675, 447}))) return true;
+					        Covers(Pause->GetOptionsButton(), {548, 447}) && Covers(Pause->GetLeaveButton(), {675, 447}))) return true;
 				}
 				if (!bTitle && (Step == 1 || Step == 2 || Step == 23))
 				{

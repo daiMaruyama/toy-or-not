@@ -24,7 +24,13 @@ public:
 
 private:
 	bool bConfirmingLeave = false;
+	// ポーズ（WBP_HudPause）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawPause();
+	class UTBHudPause* EnsurePauseWidget();
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudPause> PauseWidget;
+	bool bPauseWanted = false;
+	bool bPauseWidgetFailed = false;
 	// 確認ダイアログ（WBP_HudConfirm）。毎フレームの DrawHUD で、出す必要があるときだけ Show する。出さないフレームは隠す。
 	void DrawConfirmation(const FString& Question, const FString& Detail, FName Cancel, FName Confirm, const FString& Action);
 	class UTBHudConfirm* EnsureConfirmWidget();
