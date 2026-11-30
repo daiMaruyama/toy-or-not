@@ -37,7 +37,9 @@ UTBTitleMenu* UTBTitleMenu::Create(APlayerController* Owner)
 	{
 		UE_LOG(LogToonStory, Error, TEXT("%s が読めないので、タイトルのメニューを出さない"), Path);
 	}
-	return MenuClass ? CreateWidget<UTBTitleMenu>(Owner, MenuClass) : nullptr;
+	auto* Menu = MenuClass ? CreateWidget<UTBTitleMenu>(Owner, MenuClass) : nullptr;
+	// 部品が足りずに組めなかったメニューは返さない（隠れたまま入力の的になってしまうため）。理由は BuildPaperLayout がログに出す。
+	return Menu && Menu->bLayoutReady ? Menu : nullptr;
 }
 
 void UTBTitleMenu::NativeOnInitialized()
@@ -366,7 +368,8 @@ void UTBTitleMenu::Refresh()
 	}
 	else if (bRefreshHadFocus)
 	{
-		ActiveRefreshButton()->SetKeyboardFocus();
+		// 探している間は更新ボタンが押せないので、押せるもどるへ移す。
+		(Ready ? ActiveRefreshButton() : ActiveBackButton())->SetKeyboardFocus();
 	}
 	FinderJoin->GetButton()->SetIsEnabled(Ready && SelectedRoom != INDEX_NONE);
 	const FText Hint = FText::FromString(TBPaper::Status(Session->Status));

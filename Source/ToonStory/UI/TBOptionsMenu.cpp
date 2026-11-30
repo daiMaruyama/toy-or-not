@@ -35,7 +35,9 @@ UTBOptionsMenu* UTBOptionsMenu::Create(APlayerController* Player)
 		UE_LOG(LogToonStory, Error, TEXT("%s が見つからないので、設定画面を開けない"), Path);
 		return nullptr;
 	}
-	return Player ? CreateWidget<UTBOptionsMenu>(Player, MenuClass) : nullptr;
+	auto* Menu = Player ? CreateWidget<UTBOptionsMenu>(Player, MenuClass) : nullptr;
+	// 部品が足りずに作れなかった設定画面は返さない（閉じるボタンもないまま入力を取ってしまうため）。理由は Build がログに出す。
+	return Menu && Menu->bBuilt ? Menu : nullptr;
 }
 
 UTBOptionsMenu* UTBOptionsMenu::Open(APlayerController* Player, TFunction<void()> OnClosed)
@@ -61,6 +63,7 @@ void UTBOptionsMenu::NativeOnInitialized()
 		{
 			return;
 		}
+		bBuilt = true;
 		ShowPage(0);
 		LanguageChangedHandle = TBText::OnLanguageChanged().AddUObject(this, &ThisClass::RefreshLocalizedText);
 	}

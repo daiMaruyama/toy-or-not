@@ -108,6 +108,8 @@ private:
 	};
 	// WBP の部品をつかみ、文字と操作を結び、ページに行を足す。行の WBP が 1 つでも無いと、エラーを記録して false を返す。
 	bool Build(UTBGameUserSettings& Settings);
+	// Build が最後まで通ったか。通らなかった設定画面は Create が返さない。
+	bool bBuilt = false;
 	void RefreshLocalizedText();
 	void RefreshRows();
 	void ApplyKeyPrompt(const TB::FKeyPrompt& Prompt, const FKey& Key);

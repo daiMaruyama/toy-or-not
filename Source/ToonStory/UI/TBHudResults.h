@@ -34,9 +34,11 @@ struct FTBHudResultView
 	FString SpectateHint;
 	bool operator==(const FTBHudResultView& Other) const
 	{
-		return Look == Other.Look && bCrown == Other.bCrown && Title == Other.Title && Status == Other.Status &&
-		    bError == Other.bError && ErrorText == Other.ErrorText && bRetry == Other.bRetry && bSpectate == Other.bSpectate &&
-		    bSpectateMany == Other.bSpectateMany && SpectateLine == Other.SpectateLine && SpectateHint == Other.SpectateHint;
+		// FString の == は大文字と小文字を区別しない。名前が大文字と小文字だけ変わったときも入れ直す。
+		auto Same = [](const FString& A, const FString& B) { return A.Equals(B, ESearchCase::CaseSensitive); };
+		return Look == Other.Look && bCrown == Other.bCrown && Same(Title, Other.Title) && Same(Status, Other.Status) &&
+		    bError == Other.bError && Same(ErrorText, Other.ErrorText) && bRetry == Other.bRetry && bSpectate == Other.bSpectate &&
+		    bSpectateMany == Other.bSpectateMany && Same(SpectateLine, Other.SpectateLine) && Same(SpectateHint, Other.SpectateHint);
 	}
 };
 
