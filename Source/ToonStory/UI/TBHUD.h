@@ -68,7 +68,6 @@ private:
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<class UTexture2D>> ArtTextures;
 	void DrawArt(FName Name, float X, float Y, float W, float H, FLinearColor Tint = FLinearColor::White);
-	void DrawLobbyRetryButton(float X, float Y, float Scale);
 	void DrawProgress(float Value, float X, float Y, float W, float H, FLinearColor Color);
 	void DrawFittedText(const FString& Text, FLinearColor Color, float X, float Y, float Width, float Scale,
 	                    bool Heading = false, bool Center = false, bool Outlined = false);
@@ -84,7 +83,13 @@ private:
 	                  float Border = 4.f, FLinearColor Outline = FLinearColor::Transparent);
 	void DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font = nullptr, float Scale = 1.f,
 	              bool ScalePosition = false, bool Outlined = false);
+	// 結果画面（WBP_HudResults）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawResults(const class ATBGameState& MatchState);
+	class UTBHudResults* EnsureResultsWidget();
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudResults> ResultsWidget;
+	bool bResultsWanted = false;
+	bool bResultsWidgetFailed = false;
 	void DrawMatch(const class ATBGameState& MatchState, class ATBController& Controller);
 	TWeakObjectPtr<class ATBEscapeExit> EscapeGuideExit;
 	void DrawLobby();

@@ -4,6 +4,7 @@
 #include "TBPaperStyle.h"
 #include "TBOptionsMenu.h"
 #include "TBUIText.h"
+#include "UI/TBHudResults.h"
 #include "Core/TBLobbySettings.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
@@ -419,64 +420,85 @@ void ATBHUD::DrawLobby()
 
 void ATBHUD::DrawResults(const ATBGameState& MatchState)
 {
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	const float X = Canvas->ClipX * .5f - 340 * S;
 	const auto* Viewer = Cast<ATBController>(GetOwningPlayerController());
 	if (MatchState.Phase == ETBPhase::Results && (MatchState.Winner == ETBWinner::None ||
 	    !(Viewer ? Viewer->IsResultShown() : MatchState.IsResultRevealed()))) return;
+	// 見た目と配置は WBP_HudResults が持つ。ここは、何を出すかを決めて、文字を集めて渡すだけ。
+	FTBHudResultView View;
 	const bool ShowError = !MatchState.bTravelPending && !MatchState.LobbyReturnError.IsEmpty();
 	const auto* ResultPlayer = GetOwningPlayerController()->GetPlayerState<ATBPlayerState>();
 	const bool MissedRide = MatchState.bVehicleEscapeResult && ResultPlayer && ResultPlayer->Team == ETBTeam::Toy &&
 	    !MatchState.EscapedInVehicle(ResultPlayer);
 	const bool Celebrate = !ShowError && MatchState.Phase != ETBPhase::Aborted && !MissedRide;
-	const auto Fill = Celebrate ? (MatchState.Winner == ETBWinner::Humans ? TBPaper::Teal : TBPaper::Gold) : TBPaper::Paper;
-	PaperSign(Fill, X, 24 * S, 680 * S, (ShowError ? 196 : 112) * S);
-	if (Celebrate) DrawArt(TEXT("Icon_Crown"), X + 33 * S, 52 * S, 48 * S, 48 * S);
-	const FString Title = MatchState.Phase == ETBPhase::Aborted ? TBText::Literal(TEXT("Canvas.GameOver")) :
+	View.Look = Celebrate ? (MatchState.Winner == ETBWinner::Humans ? FTBHudResultView::ELook::Teal : FTBHudResultView::ELook::Gold)
+	                      : FTBHudResultView::ELook::Paper;
+	View.bCrown = Celebrate;
+	View.Title = MatchState.Phase == ETBPhase::Aborted ? TBText::Literal(TEXT("Canvas.GameOver")) :
 	    MatchState.bVehicleEscapeResult && ResultPlayer && ResultPlayer->Team == ETBTeam::Toy ?
 	        (MatchState.EscapedInVehicle(ResultPlayer) ? TBText::Literal(TEXT("Canvas.Escaped")) : TBText::Literal(TEXT("Canvas.NotEscaped"))) :
 	    MatchState.Winner == ETBWinner::Toys ? TBText::Literal(TEXT("Canvas.ToysWin")) : TBText::Literal(TEXT("Canvas.HumansWin"));
-	DrawFittedText(Title, TBPaper::Ink, X + 91 * S, 49 * S, 498 * S, 1.75f * S, true, true);
 	const int32 Seconds = FMath::CeilToInt(FMath::Max(0., MatchState.EndTime - MatchState.GetServerWorldTimeSeconds()));
-	if (ShowError)
+	if (UTBHudResults* Widget = EnsureResultsWidget())
 	{
-		DrawFittedText(TBText::TranslateNotice(MatchState.LobbyReturnError), TBPaper::Danger, X + 24 * S, 112 * S, 632 * S, .9f * S);
-		if (MatchState.IsLobbyReturnStopped() && GetOwningPlayerController()->HasAuthority())
+		auto Show = [&]
 		{
-			DrawLobbyRetryButton(X + 24 * S, 155 * S, S);
-		}
-		else
+			Widget->Show(this, View);
+			bResultsWanted = true;
+		};
+		if (ShowError)
 		{
-			const FString Status = MatchState.IsLobbyReturnStopped() ? TBText::Literal(TEXT("Canvas.WaitHostRetry")) :
-			    FString::Format(TBText::Literal(TEXT("Canvas.RetrySeconds")), {Seconds});
-			DrawFittedText(Status, TBPaper::Muted, X + 24 * S, 163 * S, 632 * S, S);
+			View.bError = true;
+			View.ErrorText = TBText::TranslateNotice(MatchState.LobbyReturnError);
+			if (MatchState.IsLobbyReturnStopped() && GetOwningPlayerController()->HasAuthority())
+			{
+				View.bRetry = true;
+			}
+			else
+			{
+				View.Status = MatchState.IsLobbyReturnStopped() ? TBText::Literal(TEXT("Canvas.WaitHostRetry")) :
+				    FString::Format(TBText::Literal(TEXT("Canvas.RetrySeconds")), {Seconds});
+			}
+			Show();
+			return;
 		}
-		return;
+		View.Status = MatchState.bTravelPending ? TBText::Literal(TEXT("Canvas.TravelLobby")) :
+		    FString::Format(TBText::Literal(TEXT("Canvas.LobbySeconds")), {Seconds});
+		auto* PC = Cast<ATBController>(GetOwningPlayerController());
+		if (MatchState.Phase == ETBPhase::Results && PC)
+		{
+			const auto* Mine = PC->GetPawn<ATBCharacter>();
+			// 勝者は、自分のキャラクターを映したままにして、案内の札は出さない。
+			// 観戦中は、映している勝者の名前と、切り替えられるときだけ切り替えのキーを出す。
+			const auto* Watched = Mine && Mine->IsCelebrating() ? nullptr : PC->GetResultViewCharacter();
+			if (Watched)
+			{
+				const bool bTeamWon = ResultPlayer && ((ResultPlayer->Team == ETBTeam::Toy && MatchState.Winner == ETBWinner::Toys) ||
+				                                       (ResultPlayer->Team == ETBTeam::Human && MatchState.Winner == ETBWinner::Humans));
+				const int32 Count = PC->ResultViewCandidates().Num();
+				View.bSpectate = true;
+				View.bSpectateMany = Count > 1;
+				View.SpectateLine = FString::Format(TBText::Literal(TEXT("Canvas.Spectating")),
+				    {bTeamWon ? TEXT("") : TBText::Literal(TEXT("Canvas.NextTime")), *Watched->TBPS()->GetPlayerName()});
+				if (Count > 1)
+					View.SpectateHint = FString::Format(TBText::Literal(TEXT("Canvas.NextPlayer")), {*TB::KeyLabel(PC, TB::Keys::ResultsNext)});
+			}
+		}
+		Show();
 	}
-	const FString Status = MatchState.bTravelPending ? TBText::Literal(TEXT("Canvas.TravelLobby")) :
-	    FString::Format(TBText::Literal(TEXT("Canvas.LobbySeconds")), {Seconds});
-	DrawFittedText(Status, TBPaper::Muted, X + 40 * S, 95 * S, 600 * S, .87f * S, false, true);
-	auto* PC = Cast<ATBController>(GetOwningPlayerController());
-	if (MatchState.Phase != ETBPhase::Results || !PC) return;
-	const float Y = 168 * S;
-	const auto* Mine = PC->GetPawn<ATBCharacter>();
-	if (Mine && Mine->IsCelebrating())
+}
+
+UTBHudResults* ATBHUD::EnsureResultsWidget()
+{
+	if (ResultsWidget) return ResultsWidget;
+	if (bResultsWidgetFailed) return nullptr;
+	ResultsWidget = UTBHudResults::Create(GetOwningPlayerController());
+	if (!ResultsWidget)
 	{
-		// Winners keep their own character in view without an extra instruction panel.
-		return;
+		bResultsWidgetFailed = true;
+		return nullptr;
 	}
-	// 観戦中は、映している勝者の名前と、切り替えられるときだけ切り替えのキーを出す。
-	const auto* Watched = PC->GetResultViewCharacter();
-	if (!Watched) return;
-	const bool bTeamWon = ResultPlayer && ((ResultPlayer->Team == ETBTeam::Toy && MatchState.Winner == ETBWinner::Toys) ||
-	                                       (ResultPlayer->Team == ETBTeam::Human && MatchState.Winner == ETBWinner::Humans));
-	const int32 Count = PC->ResultViewCandidates().Num();
-	PaperPanel(TBPaper::Cream, X, Y, 680 * S, (Count > 1 ? 78 : 48) * S);
-	DrawFittedText(FString::Format(TBText::Literal(TEXT("Canvas.Spectating")), {bTeamWon ? TEXT("") : TBText::Literal(TEXT("Canvas.NextTime")), *Watched->TBPS()->GetPlayerName()}),
-	         TBPaper::Ink, X + 24 * S, Y + 13 * S, 632 * S, S);
-	if (Count > 1)
-		DrawText(FString::Format(TBText::Literal(TEXT("Canvas.NextPlayer")), {*TB::KeyLabel(PC, TB::Keys::ResultsNext)}), TBPaper::Muted, X + 24 * S, Y + 42 * S,
-		         PaperFont, .8f * S);
+	ResultsWidget->AddToViewport(52);
+	return ResultsWidget;
 }
 
 void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller)
@@ -898,31 +920,6 @@ void ATBHUD::DrawFittedText(const FString& Text, FLinearColor Color, float X, fl
 	GetTextSize(Text, TW, TH, Font, Scale);
 	const float Fit = FMath::Min(1.f, Width / FMath::Max(1.f, TW));
 	DrawText(Text, Color, X + (Center ? (Width - TW * Fit) * .5f : 0.f), Y, Font, Scale * Fit, false, Outlined);
-}
-
-void ATBHUD::DrawLobbyRetryButton(float X, float Y, float Scale)
-{
-	const FName Id(TEXT("RetryLobbyReturn"));
-	const float Width = 632 * Scale, Height = 44 * Scale;
-	float MouseX = 0, MouseY = 0;
-	const auto* PC = GetOwningPlayerController();
-	const bool Hovered = PC && PC->GetMousePosition(MouseX, MouseY) &&
-	    MouseX >= X && MouseX < X + Width && MouseY >= Y && MouseY < Y + Height;
-	const bool Pressed = Hovered && PC->IsInputKeyDown(EKeys::LeftMouseButton);
-	const double Age = GetWorld()->GetTimeSeconds() - LastButtonClickTime;
-	const bool JustClicked = LastClickedButton == Id && Age >= 0 && Age < .14;
-	const float Lift = (Pressed || JustClicked ? -1.5f : Hovered ? 1.25f : 0.f) * Scale;
-	const FLinearColor Fill = Hovered && !Pressed ? FMath::Lerp(TBPaper::Gold, TBPaper::Paper, .16f) : TBPaper::Gold;
-	PaperSign(Fill, X, Y - Lift, Width, Height);
-
-	const FString Label = TBText::Literal(TEXT("Canvas.RetryLobby"));
-	const float TextScale = 1.05f * Scale;
-	float TextWidth = 0, TextHeight = 0;
-	GetTextSize(Label, TextWidth, TextHeight, HeadingFont, TextScale);
-	const float Fit = FMath::Min(1.f, (Width - 24 * Scale) / FMath::Max(1.f, TextWidth));
-	DrawText(Label, TBPaper::Ink, X + (Width - TextWidth * Fit) * .5f,
-	    Y + (Height - TextHeight * Fit) * .5f + 10 * TextScale * Fit - Lift, HeadingFont, TextScale * Fit);
-	AddHitBox(FVector2D(X, Y), FVector2D(Width, Height), Id, true);
 }
 
 void ATBHUD::DrawProgress(float Value, float X, float Y, float W, float H, FLinearColor Color)

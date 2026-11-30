@@ -4,6 +4,7 @@
 #include "UI/TBGameViewportClient.h"
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPlayers.h"
+#include "UI/TBHudResults.h"
 #include "Misc/ScopeExit.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "Core/TBLobbySettings.h"
@@ -145,10 +146,12 @@ void ATBHUD::DrawHUD()
 	// 確認ダイアログと参加者一覧は WBP。このフレームで出す必要がなければ（途中の return も含めて）隠す。
 	bConfirmWanted = false;
 	bPlayersWanted = false;
+	bResultsWanted = false;
 	ON_SCOPE_EXIT
 	{
 		if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
 		if (PlayersWidget && !bPlayersWanted) PlayersWidget->Hide();
+		if (ResultsWidget && !bResultsWanted) ResultsWidget->Hide();
 	};
 	Super::DrawHUD();
 	if (!Canvas || UTBGameViewportClient::IsUIHidden(GetWorld()))
