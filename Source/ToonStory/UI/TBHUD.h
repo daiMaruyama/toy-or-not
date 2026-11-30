@@ -32,9 +32,15 @@ private:
 	TObjectPtr<class UTBHudConfirm> ConfirmWidget;
 	bool bConfirmWanted = false;
 	bool bConfirmWidgetFailed = false;
- bool bPlayersOpen = false;
- TWeakObjectPtr<class APlayerState> KickSelection;
- void DrawPlayers();
+	bool bPlayersOpen = false;
+	TWeakObjectPtr<class APlayerState> KickSelection;
+	// 参加者一覧（WBP_HudPlayers）。確認ダイアログと同じで、出す必要があるときだけ Show し、出さないフレームは隠す。
+	void DrawPlayers();
+	class UTBHudPlayers* EnsurePlayersWidget();
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudPlayers> PlayersWidget;
+	bool bPlayersWanted = false;
+	bool bPlayersWidgetFailed = false;
  bool HandleSafetyClick(FName Name);
 	// ロビーと試合中のメニューから開いたオプション画面。試合の切り替わりで閉じる。
 	TWeakObjectPtr<class UTBOptionsMenu> Options;

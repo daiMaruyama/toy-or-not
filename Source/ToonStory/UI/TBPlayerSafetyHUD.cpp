@@ -2,6 +2,7 @@
 #include "UI/TBUIText.h"
 #include "TBHUD.h"
 #include "UI/TBHudConfirm.h"
+#include "UI/TBHudPlayers.h"
 #include "TBPaperStyle.h"
 #include "Core/TBController.h"
 #include "Core/TBGameState.h"
@@ -89,8 +90,6 @@ void ATBHUD::DrawPlayers()
 	{
 		return;
 	}
-	using namespace TBPaper;
-	const float S = FMath::Min(Canvas->ClipX / 1440.f, Canvas->ClipY / 810.f);
 	if (KickSelection.IsValid() && !State->PlayerArray.Contains(KickSelection.Get())) KickSelection.Reset();
 	if (KickSelection.IsValid())
 	{
@@ -98,31 +97,38 @@ void ATBHUD::DrawPlayers()
 		    TBText::String(TEXT("Root.Players.Rejoin")), TEXT("CancelKick"), TEXT("ConfirmKick"), TBText::String(TEXT("Root.Players.Kick")));
 		return;
 	}
-	const float Width = 520, Height = 130 + 45 * FMath::Min(State->PlayerArray.Num(), 8);
-	const float X = (Canvas->ClipX - Width * S) * .5f, Y = (Canvas->ClipY - Height * S) * .5f;
-	DrawRect(PrintInk.CopyWithNewOpacity(.65f), 0, 0, Canvas->ClipX, Canvas->ClipY);
-	DrawRoomPanel(X, Y, Width * S, Height * S, S, PrintStock);
-	DrawRect(PrintSea, X + 26 * S, Y + 23 * S, 5 * S, 30 * S);
-	DrawFittedText(TBText::String(TEXT("Canvas.PausePlayers")), PrintInk, X + 39 * S, Y + 34 * S, 421 * S, 1.34f * S, true);
-	int32 Row = 0;
+	// 見た目と配置は WBP_HudPlayers が持つ。ここは、行に入れる名前と種類を集めて渡すだけ。最大 8 行。
+	const bool bCanRemove = PC->HasAuthority() && !State->bTravelPending;
+	TArray<FTBHudPlayerEntry> Entries;
 	for (APlayerState* Player : State->PlayerArray)
 	{
-		if (!Player || Row >= 8) continue;
-		const float PY = 64 + Row++ * 45;
-		DrawRect(PrintQuiet.CopyWithNewOpacity(.35f), X + 25 * S, Y + PY * S, 470 * S, S);
-		DrawFittedText(Player->GetPlayerName(), PrintInk, X + 30 * S, Y + (PY + 20) * S, 338 * S, .96f * S, true);
-		if (Player == PC->PlayerState || Player->IsABot())
-		{
-			DrawRect(PrintAqua, X + 413 * S, Y + (PY + 7) * S, 77 * S, 28 * S);
-			DrawFittedText(TBText::String(Player->IsABot() ? TEXT("Lobby.NPC") : TEXT("Root.Common.You")), PrintInk,
-			    X + 418 * S, Y + (PY + 19) * S, 67 * S, .77f * S, false, true);
-		}
-		else if (PC->HasAuthority() && !State->bTravelPending)
-			DrawRoomButton(FName(*FString::Printf(TEXT("Kick_%d"), Player->GetPlayerId())), TBText::String(TEXT("Root.Players.Remove")),
-			    X + 409 * S, Y + (PY + 7) * S, 80 * S, 30 * S, S, PrintCream);
+		if (!Player || Entries.Num() >= 8) continue;
+		FTBHudPlayerEntry& Entry = Entries.AddDefaulted_GetRef();
+		Entry.Name = Player->GetPlayerName();
+		Entry.PlayerId = Player->GetPlayerId();
+		Entry.Kind = Player == PC->PlayerState || Player->IsABot()
+		    ? (Player->IsABot() ? UTBHudPlayerRow::EKind::NPC : UTBHudPlayerRow::EKind::You)
+		    : (bCanRemove ? UTBHudPlayerRow::EKind::Removable : UTBHudPlayerRow::EKind::Plain);
 	}
-	DrawRoomButton(TEXT("ClosePlayers"), TBText::String(TEXT("Root.Common.Back")), X + 372 * S,
-	    Y + (Height - 55) * S, 121 * S, 37 * S, S, PrintHoney);
+	if (UTBHudPlayers* Widget = EnsurePlayersWidget())
+	{
+		Widget->Show(this, Entries);
+		bPlayersWanted = true;
+	}
+}
+
+UTBHudPlayers* ATBHUD::EnsurePlayersWidget()
+{
+	if (PlayersWidget) return PlayersWidget;
+	if (bPlayersWidgetFailed) return nullptr;
+	PlayersWidget = UTBHudPlayers::Create(GetOwningPlayerController());
+	if (!PlayersWidget)
+	{
+		bPlayersWidgetFailed = true;
+		return nullptr;
+	}
+	PlayersWidget->AddToViewport(54);
+	return PlayersWidget;
 }
 
 void ATBHUD::DrawConfirmation(const FString& Question, const FString& Detail, FName Cancel, FName Confirm, const FString& Action)
