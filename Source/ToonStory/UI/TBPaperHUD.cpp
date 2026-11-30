@@ -5,6 +5,7 @@
 #include "TBOptionsMenu.h"
 #include "TBUIText.h"
 #include "UI/TBHudResults.h"
+#include "UI/TBHudTopBar.h"
 #include "Core/TBLobbySettings.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
@@ -694,58 +695,13 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 		else
 			Objective = TEXT("Canvas.ToyObjective");
 	}
-	const FString Goal = TBText::String(Objective);
-	float GoalTextW = 0, GoalTextH = 0;
-	GetTextSize(Goal, GoalTextW, GoalTextH, HeadingFont, 1.04f * U);
-	const float GoalX = 28 * U, GoalY = H * .032f;
-	const float GoalW = FMath::Clamp(GoalTextW + 32 * U, 200 * U, 384 * U);
-	const FLinearColor TeamColor = Child ? Mint : FLinearColor::FromSRGBColor(FColor(255, 209, 136));
-	DrawSubtitleShade(GoalX - 8 * U, GoalY - 3 * U, GoalW + 16 * U, 53 * U, ESubtitleShade::Uniform);
-	DrawFittedText(TBText::String(Child ? TEXT("Canvas.Human") : TEXT("Canvas.Toy")), TeamColor,
-	    GoalX + 12 * U, GoalY + 9 * U, GoalW - 28 * U, .73f * U, true);
-	DrawFittedText(Goal, Ink, GoalX + 12 * U, GoalY + 30 * U, GoalW - 26 * U, 1.04f * U, true);
-
-	const int32 Seconds = FMath::Max(0, FMath::CeilToInt(MatchState.Remaining()));
-	const bool Urgent = Seconds <= 10;
-	const FString Clock = FString::Printf(TEXT("%02d:%02d"), Seconds / 60, Seconds % 60);
-	const float ClockX = W * .5f - 55 * U, ClockY = H * .027f;
-	DrawSubtitleShade(ClockX - 17 * U, ClockY - 5 * U, 144 * U, 44 * U);
-	DrawArt(TEXT("Icon_Hourglass"), ClockX + 5 * U, ClockY + 6 * U, 18 * U, 21 * U);
-	float ClockW = 0, ClockH = 0;
-	GetTextSize(Clock, ClockW, ClockH, NumericFont, 1.62f * U);
-	const float Fit = FMath::Min(1.f, 86 * U / FMath::Max(1.f, ClockW));
-	DrawText(Clock, Urgent ? Alert : Ink, ClockX + 30 * U, ClockY + 16 * U + (16.2f * U - ClockH * .5f) * Fit,
-	    NumericFont, 1.62f * U * Fit);
-
-	// Size the narrow counter to its widest live row (including custom NPC counts).
-	const int32 ToyTotal = MatchState.Settings.Toys + MatchState.Settings.NPCToys;
-	const float CountScale = 1.18f * U, TotalScale = .68f * U;
-	auto TallyWidth = [&](int32 Current, int32 Total)
+	// 目標の札・時計・集計は WBP_HudTopBar。ここは陣営・目標・数を渡すだけ。
+	if (UTBHudTopBar* TopBar = EnsureTopBarWidget())
 	{
-		float CurrentW = 0, TotalW = 0, TextH = 0;
-		GetTextSize(FString::FromInt(Current), CurrentW, TextH, NumericFont, CountScale);
-		GetTextSize(FString::Printf(TEXT("/ %d"), Total), TotalW, TextH, PaperFont, TotalScale);
-		return 43 * U + CurrentW + TotalW;
-	};
-	const float CountW = FMath::Max(TallyWidth(MatchState.Collected, MatchState.Settings.RequiredItems),
-	    TallyWidth(MatchState.BoxedCount, ToyTotal));
-	const float CountX = W - 27 * U - CountW, CountY = H * .032f;
-	auto Tally = [&](FName Icon, int32 Current, int32 Total, float RowY)
-	{
-		DrawArt(Icon, CountX + 3 * U, RowY, 23 * U, 23 * U);
-		const FString Value = FString::FromInt(Current);
-		float ValueWidth = 0, ValueHeight = 0;
-		GetTextSize(Value, ValueWidth, ValueHeight, NumericFont, CountScale);
-		const float ValueX = CountX + 32 * U;
-		DrawText(Value, Ink, ValueX, RowY + 12 * U, NumericFont, CountScale);
-		const float TotalX = ValueX + ValueWidth + 5 * U;
-		DrawFittedText(FString::Printf(TEXT("/ %d"), Total), FLinearColor::FromSRGBColor(FColor(227, 224, 200)), TotalX, RowY + 18 * U,
-		    CountX + CountW - TotalX, TotalScale);
-	};
-	DrawSubtitleShade(CountX - 12 * U, CountY - 4 * U, CountW + 22 * U, 65 * U, ESubtitleShade::Uniform);
-	Tally(TEXT("Icon_BatteryPickup"), MatchState.Collected, MatchState.Settings.RequiredItems, CountY + 2 * U);
-	Tally(MatchState.BoxedCount > 0 ? TEXT("Icon_ToyBoxFull") : TEXT("Icon_ToyBoxEmpty"), MatchState.BoxedCount,
-	    ToyTotal, CountY + 33 * U);
+		TopBar->Show(Child, Objective, FMath::Max(0, FMath::CeilToInt(MatchState.Remaining())), MatchState.Collected,
+		    MatchState.Settings.RequiredItems, MatchState.BoxedCount, MatchState.Settings.Toys + MatchState.Settings.NPCToys);
+		bTopBarWanted = true;
+	}
 	auto InteractionProgress = [&](const TCHAR* LabelKey, float Progress)
 	{
 		DrawSubtitleShade(ActionX - 23 * U, ActionY - 6 * U, ActionW + 46 * U, ActionH + 12 * U);
@@ -814,13 +770,27 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	}
 }
 
+UTBHudTopBar* ATBHUD::EnsureTopBarWidget()
+{
+	if (TopBarWidget) return TopBarWidget;
+	if (bTopBarWidgetFailed) return nullptr;
+	TopBarWidget = UTBHudTopBar::Create(GetOwningPlayerController());
+	if (!TopBarWidget)
+	{
+		bTopBarWidgetFailed = true;
+		return nullptr;
+	}
+	// Canvas と同じく、カメラの縦横比を固定したときは黒帯の内側に置く。確認やポーズの画面より下に出る。
+	TopBarWidget->AddToPlayerScreen();
+	return TopBarWidget;
+}
+
 void ATBHUD::BeginPlay()
 {
 	Super::BeginPlay();
 	PaperFont = TBPaper::Font(this);
 	HeadingFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
-	NumericFont = TBPaper::Font(this, TBPaper::EFontRole::Numeric);
-	// Feather the background behind centered subtitles such as the clock and action progress.
+	// Feather the background behind centered subtitles such as banners and action progress.
 	constexpr int32 MaskSize = 64;
 	TArray64<uint8> MaskPixels;
 	MaskPixels.SetNumUninitialized(MaskSize * MaskSize * 4);
@@ -861,10 +831,7 @@ void ATBHUD::BeginPlay()
 		ArtTextures.Add(TEXT("RoomHalftone"), Tile);
 	}
 	PaperTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/PaperClub/Panel.Panel"));
-	const TCHAR* Names[] = {TEXT("Icon_Hourglass"), TEXT("Icon_Crown"), TEXT("Icon_BatteryPickup"),
-	    TEXT("Icon_ToyBoxEmpty"), TEXT("Icon_ToyBoxFull"), TEXT("Tape_Cream"),
-	    TEXT("PauseReset"), TEXT("PauseResume"), TEXT("PausePlayers"),
-	    TEXT("StagePreview_Demo"), TEXT("StagePreview_House")};
+	const TCHAR* Names[] = {TEXT("StagePreview_Demo"), TEXT("StagePreview_House")};
 	for (const TCHAR* Name : Names)
 	{
 		if (auto* Texture = TBPaper::Art(Name))
@@ -896,20 +863,6 @@ void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y,
 	Item.bOutlined = Outlined;
 	Item.OutlineColor = TBPaper::Ink.CopyWithNewOpacity(Color.A);
 	Canvas->DrawItem(Item);
-}
-
-void ATBHUD::DrawArt(FName Name, float X, float Y, float W, float H, FLinearColor Tint)
-{
-	const auto* Found = ArtTextures.Find(Name);
-	if (!Found || !*Found || W <= 0 || H <= 0) return;
-	UTexture2D* Texture = Found->Get();
-	const float Scale = FMath::Min(W / FMath::Max(1, Texture->GetSizeX()), H / FMath::Max(1, Texture->GetSizeY()));
-	const float AW = Texture->GetSizeX() * Scale, AH = Texture->GetSizeY() * Scale;
-	// Some illustrations touch the source border. Sample inside the displayed mip to prevent wrap bleed.
-	const float InsetU = .5f / FMath::Max(2.f, FMath::Min(AW, float(Texture->GetSizeX())));
-	const float InsetV = .5f / FMath::Max(2.f, FMath::Min(AH, float(Texture->GetSizeY())));
-	DrawTexture(Texture, X + (W - AW) * .5f, Y + (H - AH) * .5f, AW, AH,
-	    InsetU, InsetV, 1.f - 2.f * InsetU, 1.f - 2.f * InsetV, Tint);
 }
 
 void ATBHUD::DrawFittedText(const FString& Text, FLinearColor Color, float X, float Y, float Width,

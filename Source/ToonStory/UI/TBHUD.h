@@ -67,13 +67,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UFont> HeadingFont;
 	UPROPERTY(Transient)
-	TObjectPtr<class UFont> NumericFont;
-	UPROPERTY(Transient)
 	TObjectPtr<class UTexture2D> PaperTexture;
 	// Designer artwork is loaded once and kept alive across garbage collection.
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<class UTexture2D>> ArtTextures;
-	void DrawArt(FName Name, float X, float Y, float W, float H, FLinearColor Tint = FLinearColor::White);
 	void DrawProgress(float Value, float X, float Y, float W, float H, FLinearColor Color);
 	void DrawFittedText(const FString& Text, FLinearColor Color, float X, float Y, float Width, float Scale,
 	                    bool Heading = false, bool Center = false, bool Outlined = false);
@@ -97,6 +94,12 @@ private:
 	bool bResultsWanted = false;
 	bool bResultsWidgetFailed = false;
 	void DrawMatch(const class ATBGameState& MatchState, class ATBController& Controller);
+	// 試合中の上の 3 つ（WBP_HudTopBar）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
+	class UTBHudTopBar* EnsureTopBarWidget();
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudTopBar> TopBarWidget;
+	bool bTopBarWanted = false;
+	bool bTopBarWidgetFailed = false;
 	TWeakObjectPtr<class ATBEscapeExit> EscapeGuideExit;
 	void DrawLobby();
 	void DrawRoomPanel(float X, float Y, float W, float H, float Unit, FLinearColor Fill);

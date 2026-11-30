@@ -52,6 +52,7 @@
 #include "UI/TBPaperStyle.h"
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPause.h"
+#include "UI/TBHudTopBar.h"
 #include "UI/TBTitleChoice.h"
 #include "UI/TBTitleMenu.h"
 #include "UI/TBUIText.h"
@@ -365,6 +366,13 @@ namespace
 				if (!bTitle && ((Step >= 10 && Step <= 15 && Step != 12) || Step == 19 || Step == 21 || Step == 22 || Step >= 24) &&
 				    !Test->TestFalse(TEXT("HUD capture is not obscured by preparation masking"), PC->ShouldHidePreparationView()))
 					return true;
+				if (!bTitle && (Step == 10 || Step == 11 || Step == 19))
+				{
+					// 目標の札・時計・集計は WBP。試合中の撮影では出ている。
+					TArray<UUserWidget*> Bars;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Bars, UTBHudTopBar::StaticClass(), false);
+					if (!Test->TestTrue(TEXT("Match top bar is shown"), !Bars.IsEmpty() && Bars[0]->IsVisible())) return true;
+				}
 				if (!bTitle && (Step == 21 || Step == 22))
 				{
 					if (!Test->TestTrue(TEXT("Gaze capture uses the possessed pawn view"), Body.IsValid() &&
