@@ -105,6 +105,12 @@ private:
 	TObjectPtr<class UTBHudMatchCues> CuesWidget;
 	bool bCuesWanted = false;
 	bool bCuesWidgetFailed = false;
+	// 全画面の黒（WBP_HudBlackout）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
+	class UTBHudBlackout* EnsureBlackoutWidget();
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudBlackout> BlackoutWidget;
+	bool bBlackoutWanted = false;
+	bool bBlackoutWidgetFailed = false;
 	TWeakObjectPtr<class ATBEscapeExit> EscapeGuideExit;
 	void DrawLobby();
 	void DrawRoomPanel(float X, float Y, float W, float H, float Unit, FLinearColor Fill);

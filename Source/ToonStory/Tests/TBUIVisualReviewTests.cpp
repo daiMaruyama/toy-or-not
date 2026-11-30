@@ -52,6 +52,7 @@
 #include "UI/TBPaperStyle.h"
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPause.h"
+#include "UI/TBHudBlackout.h"
 #include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
 #include "UI/TBTitleChoice.h"
@@ -375,6 +376,14 @@ namespace
 					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Cues, UTBHudMatchCues::StaticClass(), false);
 					if (!Test->TestTrue(TEXT("Match top bar is shown"), !Bars.IsEmpty() && Bars[0]->IsVisible()) ||
 					    !Test->TestTrue(TEXT("Match cues are shown"), !Cues.IsEmpty() && Cues[0]->IsVisible())) return true;
+				}
+				if (!bTitle && (Step == 10 || Step == 11 || Step == 12 || Step == 19))
+				{
+					// 全画面の黒は WBP。準備中の撮影でだけ出ている。
+					TArray<UUserWidget*> Blackouts;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Blackouts, UTBHudBlackout::StaticClass(), false);
+					const bool bShown = !Blackouts.IsEmpty() && Blackouts[0]->IsVisible();
+					if (!Test->TestEqual(TEXT("Preparation blackout is shown only while preparing"), bShown, Step == 12)) return true;
 				}
 				if (!bTitle && (Step == 21 || Step == 22))
 				{

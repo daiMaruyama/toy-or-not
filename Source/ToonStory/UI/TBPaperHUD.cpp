@@ -5,6 +5,7 @@
 #include "TBOptionsMenu.h"
 #include "TBUIText.h"
 #include "UI/TBHudResults.h"
+#include "UI/TBHudBlackout.h"
 #include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
 #include "Core/TBLobbySettings.h"
@@ -520,17 +521,18 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
 	if (Controller.ShouldHidePreparationView())
 	{
-		if (!Controller.IsShowingEntranceApproach()) DrawRect(FLinearColor::Black, 0, 0, W, H);
-		const FString Wait = Player && Player->Team == ETBTeam::Human && MatchState.HidePreparation.bValid && MatchState.HidePreparation.bHiding
+		// 準備中の黒と文字は WBP_HudBlackout。入場の道を見せている間は黒くせず、残り秒の帯だけ出す。
+		const bool bEntrance = Controller.IsShowingEntranceApproach();
+		const FString Text = bEntrance
+		    ? FString::Format(TBText::Literal(TEXT("Canvas.EntranceSeconds")), {FMath::CeilToInt(MatchState.HideRemaining())})
+		    : Player && Player->Team == ETBTeam::Human && MatchState.HidePreparation.bValid && MatchState.HidePreparation.bHiding
 		    ? FString::Format(TBText::Literal(TEXT("Canvas.WaitHide")), {FMath::CeilToInt(MatchState.HideRemaining())})
-		    : TBText::Literal(TEXT("Canvas.Preparing"));
-		if (Controller.IsShowingEntranceApproach())
+		    : TBText::String(TEXT("Canvas.Preparing"));
+		if (UTBHudBlackout* Blackout = EnsureBlackoutWidget())
 		{
-			DrawSubtitleShade(W * .5f - 230 * S, H - 92 * S, 460 * S, 44 * S);
-			DrawFittedText(FString::Format(TBText::Literal(TEXT("Canvas.EntranceSeconds")), {FMath::CeilToInt(MatchState.HideRemaining())}),
-			    Ink, W * .5f - 218 * S, H - 76 * S, 436 * S, S, true, true);
+			Blackout->ShowPreparation(bEntrance, Text);
+			bBlackoutWanted = true;
 		}
-		else DrawText(Wait, TBPaper::Cream, W * .5f - 220 * S, H * .5f, PaperFont, 1.3f * S);
 		return;
 	}
 	DrawGazeEffects(Controller);
@@ -778,6 +780,21 @@ UTBHudMatchCues* ATBHUD::EnsureCuesWidget()
 	// 上の 3 つと同じく、黒帯の内側で、確認やポーズの画面より下に出す。
 	CuesWidget->AddToPlayerScreen();
 	return CuesWidget;
+}
+
+UTBHudBlackout* ATBHUD::EnsureBlackoutWidget()
+{
+	if (BlackoutWidget) return BlackoutWidget;
+	if (bBlackoutWidgetFailed) return nullptr;
+	BlackoutWidget = UTBHudBlackout::Create(GetOwningPlayerController());
+	if (!BlackoutWidget)
+	{
+		bBlackoutWidgetFailed = true;
+		return nullptr;
+	}
+	// Canvas と同じく黒帯の内側に置き、黒の上に出ていた他の UMG を隠さないよう一番下にする。
+	BlackoutWidget->AddToPlayerScreen(-10);
+	return BlackoutWidget;
 }
 
 void ATBHUD::BeginPlay()

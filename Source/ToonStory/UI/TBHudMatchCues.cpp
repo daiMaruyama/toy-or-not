@@ -9,22 +9,22 @@
 
 namespace
 {
-	void SetShown(UWidget* Widget, bool bShown)
+	void SetCueShown(UWidget* Widget, bool bShown)
 	{
 		const ESlateVisibility Wanted = bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
 		if (Widget->GetVisibility() != Wanted) Widget->SetVisibility(Wanted);
 	}
 
 	// 文字が空なら札ごと隠す。
-	void SetLabel(UWidget* Panel, UTextBlock* Text, FString& Shown, const FString& Value)
+	void SetCueLabel(UWidget* Panel, UTextBlock* Text, FString& Shown, const FString& Value)
 	{
-		SetShown(Panel, !Value.IsEmpty());
+		SetCueShown(Panel, !Value.IsEmpty());
 		if (Shown == Value) return;
 		Shown = Value;
 		if (!Value.IsEmpty()) Text->SetText(FText::FromString(Value));
 	}
 
-	void SetProgress(UProgressBar* Bar, float& Shown, float Value)
+	void SetCueProgress(UProgressBar* Bar, float& Shown, float Value)
 	{
 		Value = FMath::Clamp(Value, 0.f, 1.f);
 		if (Shown == Value) return;
@@ -66,20 +66,20 @@ void UTBHudMatchCues::NativeOnInitialized()
 void UTBHudMatchCues::Show(const FTBHudCues& Cues)
 {
 	if (!bLayoutReady) return;
-	SetShown(this, true);
-	SetLabel(HideBanner, HideBannerText, Shown.HideBanner, Cues.HideBanner);
-	SetLabel(MomBanner, MomBannerText, Shown.MomBanner, Cues.MomBanner);
-	SetLabel(RescuePanel, RescueText, Shown.Rescue, Cues.Rescue);
-	SetProgress(RescueBar, Shown.RescueProgress, Cues.RescueProgress);
-	SetLabel(PersuadePanel, PersuadeText, Shown.Persuade, Cues.Persuade);
-	SetProgress(PersuadeBar, Shown.PersuadeProgress, Cues.PersuadeProgress);
-	SetLabel(ActionPanel, ActionText, Shown.Action, Cues.Action);
-	SetProgress(ActionBar, Shown.ActionProgress, Cues.ActionProgress);
-	SetShown(StuckText, Cues.bStuckHint);
-	SetLabel(NoticePanel, NoticeText, Shown.Notice, Cues.Notice);
+	SetCueShown(this, true);
+	SetCueLabel(HideBanner, HideBannerText, Shown.HideBanner, Cues.HideBanner);
+	SetCueLabel(MomBanner, MomBannerText, Shown.MomBanner, Cues.MomBanner);
+	SetCueLabel(RescuePanel, RescueText, Shown.Rescue, Cues.Rescue);
+	SetCueProgress(RescueBar, Shown.RescueProgress, Cues.RescueProgress);
+	SetCueLabel(PersuadePanel, PersuadeText, Shown.Persuade, Cues.Persuade);
+	SetCueProgress(PersuadeBar, Shown.PersuadeProgress, Cues.PersuadeProgress);
+	SetCueLabel(ActionPanel, ActionText, Shown.Action, Cues.Action);
+	SetCueProgress(ActionBar, Shown.ActionProgress, Cues.ActionProgress);
+	SetCueShown(StuckText, Cues.bStuckHint);
+	SetCueLabel(NoticePanel, NoticeText, Shown.Notice, Cues.Notice);
 }
 
 void UTBHudMatchCues::Hide()
 {
-	SetShown(this, false);
+	SetCueShown(this, false);
 }

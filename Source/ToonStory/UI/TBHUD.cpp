@@ -6,6 +6,7 @@
 #include "UI/TBHudPlayers.h"
 #include "UI/TBHudResults.h"
 #include "UI/TBHudPause.h"
+#include "UI/TBHudBlackout.h"
 #include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
 #include "Misc/ScopeExit.h"
@@ -153,6 +154,7 @@ void ATBHUD::DrawHUD()
 	bPauseWanted = false;
 	bTopBarWanted = false;
 	bCuesWanted = false;
+	bBlackoutWanted = false;
 	ON_SCOPE_EXIT
 	{
 		if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
@@ -161,6 +163,7 @@ void ATBHUD::DrawHUD()
 		if (PauseWidget && !bPauseWanted) PauseWidget->Hide();
 		if (TopBarWidget && !bTopBarWanted) TopBarWidget->Hide();
 		if (CuesWidget && !bCuesWanted) CuesWidget->Hide();
+		if (BlackoutWidget && !bBlackoutWanted) BlackoutWidget->Hide();
 	};
 	Super::DrawHUD();
 	if (!Canvas || UTBGameViewportClient::IsUIHidden(GetWorld()))
@@ -193,12 +196,14 @@ void ATBHUD::DrawHUD()
 	}
 	if (State->IsIgniting())
 	{
-		const float Bar = Canvas->ClipY * (41.f / 720.f);
-		DrawRect(FLinearColor::Black, 0, 0, Canvas->ClipX, Bar);
-		DrawRect(FLinearColor::Black, 0, Canvas->ClipY - Bar, Canvas->ClipX, Bar);
+		// 上下の黒帯と暗転は WBP_HudBlackout。ここは暗転の濃さを渡すだけ。
 		const double Elapsed = State->IgnitionElapsed();
 		const float Fade = 1.f - FMath::Clamp(6. * FMath::Min(Elapsed, FTBEscapeIgnition::Duration - Elapsed), 0., 1.);
-		if (Fade > 0.f) DrawRect(FLinearColor(0, 0, 0, Fade), 0, 0, Canvas->ClipX, Canvas->ClipY);
+		if (UTBHudBlackout* Blackout = EnsureBlackoutWidget())
+		{
+			Blackout->ShowIgnition(Fade);
+			bBlackoutWanted = true;
+		}
 		return;
 	}
 	if (State->bTravelPending) bConfirmingLeave = false;
