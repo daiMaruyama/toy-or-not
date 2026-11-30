@@ -53,6 +53,7 @@
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPause.h"
 #include "UI/TBHudBlackout.h"
+#include "UI/TBHudLobby.h"
 #include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
 #include "UI/TBTitleChoice.h"
@@ -309,14 +310,22 @@ namespace
 					const FIntPoint Size = GEngine->GameViewport->Viewport->GetSizeXY();
 					const double Scale = FMath::Min(Size.X / 1440., Size.Y / 810.);
 					const FVector2D Origin = (FVector2D(Size) - FVector2D(1440, 810) * Scale) * .5;
-					auto AtHeaderPosition = [&](FName Id, double CenterX)
+					// ロビーの見出しと上のボタンは WBP。ボタンの位置は、ウィジェットが実際に占める画面上の位置で見る。
+					TArray<UUserWidget*> Lobbies;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Lobbies, UTBHudLobby::StaticClass(), true);
+					const auto* Lobby = Lobbies.IsEmpty() ? nullptr : Cast<UTBHudLobby>(Lobbies[0]);
+					if (!Test->TestTrue(TEXT("Lobby header is shown"), Lobby && Lobby->IsVisible())) return true;
+					const FGeometry Root = Lobby->GetCachedGeometry();
+					const FVector2D ToLocal = FVector2D(Root.GetLocalSize()) / FVector2D(Size);
+					auto AtHeaderPosition = [&](const UTBTitleChoice* Part, double CenterX)
 					{
-						const auto* Hit = HUD->GetHitBoxWithName(Id);
-						return Hit && Hit->Contains(Origin + FVector2D(CenterX, 45) * Scale);
+						const FVector2D Absolute = Root.LocalToAbsolute((Origin + FVector2D(CenterX, 45) * Scale) * ToLocal);
+						return Part && Part->IsVisible() && Part->GetButton()->GetIsEnabled() &&
+						    Part->GetButton()->GetCachedGeometry().IsUnderLocation(Absolute);
 					};
 					if (!Test->TestTrue(TEXT("Lobby and stage keep Settings, Players and Leave in the same positions"),
-					        AtHeaderPosition(TEXT("OpenOptions"), 1135) && AtHeaderPosition(TEXT("Players"), 1230) &&
-					        AtHeaderPosition(TEXT("Leave"), 1349))) return true;
+					        AtHeaderPosition(Lobby->GetOptionsButton(), 1135) && AtHeaderPosition(Lobby->GetPlayersButton(), 1230) &&
+					        AtHeaderPosition(Lobby->GetLeaveButton(), 1349))) return true;
 				}
 				if (!bTitle && Step == 47)
 				{
@@ -328,6 +337,11 @@ namespace
 					    !Test->TestTrue(TEXT("Exit confirmation offers cancel"), Dialog->GetCancelButton() && Dialog->GetCancelButton()->GetIsEnabled()) ||
 					    !Test->TestTrue(TEXT("Exit confirmation offers confirm"), Dialog->GetConfirmButton() && Dialog->GetConfirmButton()->GetIsEnabled()) ||
 					    !Test->TestNull(TEXT("Lobby controls are hidden behind the prompt"), HUD->GetHitBoxWithName(TEXT("Ready")))) return true;
+					// ロビーは WBP。確認の後ろでは、カーソルに反応しない。
+					TArray<UUserWidget*> Lobbies;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Lobbies, UTBHudLobby::StaticClass(), true);
+					if (!Test->TestTrue(TEXT("Lobby buttons ignore the cursor behind the prompt"),
+					        !Lobbies.IsEmpty() && Lobbies[0]->GetVisibility() == ESlateVisibility::HitTestInvisible)) return true;
 				}
 				if (!bTitle && Step == 9 &&
 				    !Test->TestTrue(TEXT("The loading capture contains the game's transition overlay"),
@@ -362,8 +376,6 @@ namespace
 					    HUD->GetHitBoxWithName(TEXT("DraftMoreNPCHumans")) != nullptr, bNPCEnabled) ||
 					    !Test->TestEqual(TEXT("NPC toy controls appear only while enabled"),
 					    HUD->GetHitBoxWithName(TEXT("DraftMoreNPCToys")) != nullptr, bNPCEnabled)) return true;
-					if (!Test->TestNotNull(TEXT("Stage has the shared settings entry"), HUD->GetHitBoxWithName(TEXT("OpenOptions"))) ||
-					    !Test->TestNotNull(TEXT("Room can be left from the stage menu"), HUD->GetHitBoxWithName(TEXT("Leave")))) return true;
 				}
 				if (!bTitle && ((Step >= 10 && Step <= 15 && Step != 12) || Step == 19 || Step == 21 || Step == 22 || Step >= 24) &&
 				    !Test->TestFalse(TEXT("HUD capture is not obscured by preparation masking"), PC->ShouldHidePreparationView()))

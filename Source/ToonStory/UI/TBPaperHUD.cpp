@@ -6,6 +6,7 @@
 #include "TBUIText.h"
 #include "UI/TBHudResults.h"
 #include "UI/TBHudBlackout.h"
+#include "UI/TBHudLobby.h"
 #include "UI/TBHudMatchCues.h"
 #include "UI/TBHudTopBar.h"
 #include "Core/TBLobbySettings.h"
@@ -291,78 +292,44 @@ void ATBHUD::DrawLobby()
 		Label(Name, PX + 12, PY + H - NameH * .5f - 2, NameW - 18, FS, PrintCream);
 	};
 
-	if (StageOpen)
-		DrawRect(FLinearColor::FromSRGBColor(FColor(30, 62, 58, 217)), 0, 0, Canvas->ClipX, Canvas->ClipY);
-	const float HeadingW = StageOpen ? 296.f : 174.f;
-	DrawSmoothPolygon({{X + 29 * S, Y + 18 * S}, {X + (29 + HeadingW) * S, Y + 18 * S},
-	                   {X + (19 + HeadingW) * S, Y + 72 * S}, {X + 29 * S, Y + 72 * S}}, PrintSea);
-	Dots(31, 19, HeadingW - 13, 51, PrintInk.CopyWithNewOpacity(.65f));
-	Label(TBText::String(StageOpen ? TEXT("Stage.Title") : TEXT("Keys.Lobby")), 45, 44, HeadingW - 32, 1.9f, PrintCream);
-	Button(TEXT("OpenOptions"), TBText::String(TEXT("Stage.Options")), 1099, 26, 72, 39, PrintCream, Available);
-	Button(TEXT("Players"), TBText::String(TEXT("Lobby.Players")), 1185, 26, 89, 39, PrintCream, Available);
-	Button(TEXT("Leave"), TBText::String(TEXT("Stage.Leave")), 1288, 26, 122, 39, PrintCream, Available);
-
+	// 見出し・上のボタン・ロビー本体は WBP_HudLobby。ここは中身を集めて渡すだけ。
+	FTBHudLobbyView View;
+	View.bStageOpen = StageOpen;
+	View.bInteractive = Interactive;
+	View.bAvailable = Available;
 	if (!StageOpen)
 	{
-		int32 Ready = 0, Players = 0;
 		for (APlayerState* Player : State->PlayerArray)
 		{
 			const auto* Member = Cast<ATBPlayerState>(Player);
 			if (!Member || Member->IsABot()) continue;
-			Ready += Member->bReady ? 1 : 0;
-			++Players;
+			View.Ready += Member->bReady ? 1 : 0;
+			++View.Players;
 		}
-		if (Local)
-		{
-			const FString Name = Local->GetPlayerName();
-			float TW = 0, TH = 0;
-			GetTextSize(Name, TW, TH, HeadingFont, .85f);
-			const float NameW = FMath::Clamp(TW + 14, 44.f, 215.f);
-			Frame(29, 90, 68 + NameW, 32, PrintCream);
-			Rect(36, 95, 54, 22, PrintAqua);
-			Label(TBText::String(TEXT("Root.Common.You")), 38, 106, 50, .72f, PrintInk, true);
-			Label(Name, 96, 106, NameW - 4, .85f);
-		}
-
-		Frame(1058, 106, 352, 464, PrintSea);
-		Dots(1061, 109, 346, 458, PrintInk.CopyWithNewOpacity(.6f));
-		Rect(1077, 121, 4, 26, PrintHoney);
-		Label(TBText::String(TEXT("Stage.Stage")), 1091, 134, 286, 1.22f, PrintCream);
-		Preview(State->SelectedStage, 1077, 156, 315, 268, .98f);
-		auto Fact = [&](const TCHAR* Key, const FString& Value, float CY)
-		{
-			Label(TBText::String(Key), 1078, CY, 225, .84f, PrintCream);
-			float TW = 0, TH = 0;
-			GetTextSize(Value, TW, TH, HeadingFont, .95f);
-			const float Width = FMath::Min(103.f, TW + 1);
-			Label(Value, 1392 - Width, CY, Width, .95f, PrintCream);
-		};
-		Fact(TEXT("Stage.Time"), Duration(State->Settings.Duration), 445);
-		Fact(TEXT("Stage.Batteries"), Number(TEXT("Stage.Items"), State->Settings.RequiredItems), 467);
+		if (Local) View.PlayerName = Local->GetPlayerName();
+		View.Stage = State->SelectedStage;
+		View.StageName = TBLobbySettings::StageDisplayName(State->SelectedStage);
+		View.Time = Duration(State->Settings.Duration);
+		View.Batteries = Number(TEXT("Stage.Items"), State->Settings.RequiredItems);
 		const int32 NPCs = State->Settings.NPCHumans + State->Settings.NPCToys;
-		Fact(TEXT("Lobby.NPC"), NPCs ? FString::FromInt(NPCs) : TBText::String(TEXT("Lobby.None")), 489);
-		Button(TEXT("OpenSettings"), TBText::String(TEXT("Lobby.StageRules")), 1077, 516, 315, 39, PrintHoney, Available);
-
-		Frame(1058, 584, 352, 197, PrintStock);
-		Rect(1061, 587, 95, 191, FLinearColor::FromSRGBColor(FColor(224, 200, 145)));
-		Label(TBText::String(TEXT("Keys.Action.Lobby_Ready")), 1068, 668, 58, .95f, PrintInk, true);
-		RoundedPanel(Local && Local->bReady ? PrintAqua : PrintStock, X + 1126 * S, Y + 662 * S, 11 * S, 11 * S, 6, 1.4f, PrintQuiet);
-		Label(FText::Format(TBText::Get(TEXT("Stage.RoomPlayers")), Ready, Players).ToString(), 1064, 699, 88, 1.18f, PrintInk, true);
-		Button(TEXT("Ready"), TBText::String(Local && Local->bReady ? TEXT("Canvas.Unready") : TEXT("Canvas.Ready")),
-		    1168, 596, 228, 81, Local && Local->bReady ? PrintCream : PrintSea, Available && Local);
+		View.NPCs = NPCs ? FString::FromInt(NPCs) : TBText::String(TEXT("Lobby.None"));
+		View.bHasLocal = Local != nullptr;
+		View.bLocalReady = Local && Local->bReady;
+		View.bHost = PC->HasAuthority();
 		const bool Teams = State->Settings.Humans + State->Settings.NPCHumans >= 1 && State->Settings.Toys + State->Settings.NPCToys >= 1;
-		const bool AllReady = Players > 0 && Ready == Players && State->Settings.Humans + State->Settings.Toys == Players;
-		Button(TEXT("Start"), TBText::String(PC->HasAuthority() ? TEXT("Canvas.Start") : TEXT("Canvas.WaitHost")),
-		    1168, 687, 228, 80, PrintHoney, Host && Teams && AllReady);
-		// Preserve feedback from failed starts or session operations without obscuring the play area.
-		if (!PC->Notice.IsEmpty())
-		{
-			const FString Notice = TBText::TranslateNotice(PC->Notice);
-			Rect(29, 137, 412, 34, PrintInk.CopyWithNewOpacity(.87f));
-			Label(Notice, 38, 154, 392, .77f, PrintCream);
-		}
-		return;
+		const bool AllReady = View.Players > 0 && View.Ready == View.Players && State->Settings.Humans + State->Settings.Toys == View.Players;
+		View.bCanStart = Host && Teams && AllReady;
+		// 開始の失敗や部屋の操作の結果は、遊ぶ場所を隠さない位置に残す。
+		if (!PC->Notice.IsEmpty()) View.Notice = TBText::TranslateNotice(PC->Notice);
 	}
+	if (UTBHudLobby* Lobby = EnsureLobbyWidget())
+	{
+		Lobby->Show(this, View);
+		bLobbyWanted = true;
+	}
+	if (!StageOpen) return;
+
+	DrawRect(FLinearColor::FromSRGBColor(FColor(30, 62, 58, 217)), 0, 0, Canvas->ClipX, Canvas->ClipY);
 
 	if (DraftStage == INDEX_NONE || !PC->HasAuthority()) BeginStageDraft();
 	NormalizeStageDraft();
@@ -782,6 +749,21 @@ UTBHudMatchCues* ATBHUD::EnsureCuesWidget()
 	return CuesWidget;
 }
 
+UTBHudLobby* ATBHUD::EnsureLobbyWidget()
+{
+	if (LobbyWidget) return LobbyWidget;
+	if (bLobbyWidgetFailed) return nullptr;
+	LobbyWidget = UTBHudLobby::Create(GetOwningPlayerController());
+	if (!LobbyWidget)
+	{
+		bLobbyWidgetFailed = true;
+		return nullptr;
+	}
+	// Canvas と同じ範囲に置く。参加者一覧・確認・オプションの画面より下に出る。
+	LobbyWidget->AddToPlayerScreen();
+	return LobbyWidget;
+}
+
 UTBHudBlackout* ATBHUD::EnsureBlackoutWidget()
 {
 	if (BlackoutWidget) return BlackoutWidget;
@@ -1054,38 +1036,3 @@ void ATBHUD::DrawSmoothPolygon(const TArray<FVector2D>& Points, FLinearColor Col
 	Canvas->DrawItem(Item);
 }
 
-// Reference UI uses a simple cream fill and a continuous brown rounded outline.
-void ATBHUD::RoundedPanel(FLinearColor Fill, float X, float Y, float W, float H, float Radius,
-                         float Border, FLinearColor Outline)
-{
-	if (!Canvas || W <= 0.f || H <= 0.f) return;
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	if (Outline.A <= 0.f) Outline = TBPaper::Outline;
-	auto Layer = [&](FLinearColor Color, float LX, float LY, float LW, float LH, float R)
-	{
-		R = FMath::Clamp(R, 0.f, FMath::Min(LW, LH) * .5f);
-		static const TArray<FVector2D> UnitArc = []
-		{
-			TArray<FVector2D> Result;
-			Result.Reserve(44);
-			for (int32 Corner = 0; Corner < 4; ++Corner)
-				for (int32 Segment = 0; Segment <= 10; ++Segment)
-				{
-					const float Angle = (-90.f + Corner * 90.f + Segment * 9.f) * PI / 180.f;
-					Result.Emplace(FMath::Cos(Angle), FMath::Sin(Angle));
-				}
-			return Result;
-		}();
-		TArray<FVector2D> Points;
-		Points.Reserve(44);
-		const FVector2D Centers[] = {{LX + LW - R, LY + R}, {LX + LW - R, LY + LH - R},
-		    {LX + R, LY + LH - R}, {LX + R, LY + R}};
-		for (int32 Corner = 0; Corner < 4; ++Corner)
-			for (int32 Segment = 0; Segment <= 10; ++Segment)
-				Points.Add(Centers[Corner] + UnitArc[Corner * 11 + Segment] * R);
-		DrawSmoothPolygon(Points, Color);
-	};
-	const float B = FMath::Min(Border * S, FMath::Min(W, H) * .25f);
-	if (B > 0.f) Layer(Outline, X, Y, W, H, Radius * S);
-	Layer(Fill, X + B, Y + B, W - 2 * B, H - 2 * B, FMath::Max(0.f, Radius * S - B));
-}

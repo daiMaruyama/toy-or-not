@@ -81,8 +81,6 @@ private:
 	void DrawSubtitleShade(float X, float Y, float W, float H, ESubtitleShade Shade = ESubtitleShade::Center);
 	void PaperSign(FLinearColor Fill, float X, float Y, float W, float H);
 	void DrawSmoothPolygon(const TArray<FVector2D>& Points, FLinearColor Color, bool ShadePaper = false);
-	void RoundedPanel(FLinearColor Fill, float X, float Y, float W, float H, float Radius = 24.f,
-	                  float Border = 4.f, FLinearColor Outline = FLinearColor::Transparent);
 	void DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font = nullptr, float Scale = 1.f,
 	              bool ScalePosition = false, bool Outlined = false);
 	// 結果画面（WBP_HudResults）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
@@ -111,6 +109,12 @@ private:
 	TObjectPtr<class UTBHudBlackout> BlackoutWidget;
 	bool bBlackoutWanted = false;
 	bool bBlackoutWidgetFailed = false;
+	// ロビー本体（WBP_HudLobby）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
+	class UTBHudLobby* EnsureLobbyWidget();
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudLobby> LobbyWidget;
+	bool bLobbyWanted = false;
+	bool bLobbyWidgetFailed = false;
 	TWeakObjectPtr<class ATBEscapeExit> EscapeGuideExit;
 	void DrawLobby();
 	void DrawRoomPanel(float X, float Y, float W, float H, float Unit, FLinearColor Fill);
