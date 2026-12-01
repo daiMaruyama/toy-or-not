@@ -11,6 +11,8 @@
 #include "Core/TBPlayerState.h"
 #include "Core/TBController.h"
 #include "UI/TBTitleMenu.h"
+#include "UI/TBPaperButtonWidget.h"
+#include "UI/TBTitleChoice.h"
 #include "UI/TBPaperStyle.h"
 #include "UI/TBHUD.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
@@ -91,8 +93,9 @@ namespace
 					}
 					{
 						auto* Menu = GetTitle();
-						auto* Rooms = Cast<UScrollBox>(Menu->WidgetTree->FindWidget(TEXT("Rooms")));
-						auto* Join = Cast<UButton>(Menu->WidgetTree->FindWidget(TEXT("Join")));
+						auto* Rooms = Cast<UScrollBox>(Menu->WidgetTree->FindWidget(TEXT("RoomList")));
+						auto* JoinPart = Cast<UTBPaperButton>(Menu->WidgetTree->FindWidget(TEXT("FinderJoin")));
+							auto* Join = JoinPart ? JoinPart->GetButton() : nullptr;
 						if (!Rooms || !Join)
 						{
 							Test->AddError(TEXT("Room selection UI missing"));
@@ -103,7 +106,10 @@ namespace
 						Test->TestEqual(TEXT("Join requires a selected result"), Join->GetIsEnabled(),
 						                !Session->Rooms.IsEmpty());
 					}
-					if (!ClickTitle(TEXT("BackFromFinder")) || !ClickTitle(TEXT("HostButton")))
+					// 部屋の有無で配置を出し分けるので、見えている方のもどるを押して、一覧が閉じたのを確かめてから部屋を作る。
+					if (!ClickTitle(VisibleFinderBack()) ||
+					    !Test->TestFalse(TEXT("The visible finder Back closes the room list"), GetTitle()->AreRoomCardsShown()) ||
+					    !ClickTitle(TEXT("HostButton")))
 					{
 						return true;
 					}
@@ -332,10 +338,21 @@ namespace
 			}
 			return nullptr;
 		}
+		// 部屋の一覧と「部屋がない」のうち、見えている配置のもどる。
+		FName VisibleFinderBack()
+		{
+			auto* Menu = GetTitle();
+			const UWidget* Empty = Menu ? Menu->WidgetTree->FindWidget(TEXT("FinderEmptyLayout")) : nullptr;
+			return Empty && Empty->IsVisible() ? FName(TEXT("FinderBackEmpty")) : FName(TEXT("FinderBack"));
+		}
+
 		bool ClickTitle(FName Name)
 		{
 			auto* Menu = GetTitle();
-			auto* Button = Menu ? Cast<UButton>(Menu->WidgetTree->FindWidget(Name)) : nullptr;
+			UWidget* Found = Menu ? Menu->WidgetTree->FindWidget(Name) : nullptr;
+			auto* Button = Cast<UButton>(Found);
+			if (auto* Part = Cast<UTBPaperButton>(Found)) Button = Part->GetButton();
+			if (auto* Choice = Cast<UTBTitleChoice>(Found)) Button = Choice->GetButton();
 			if (!Button || !Button->GetIsEnabled())
 			{
 				Test->AddError(FString::Printf(TEXT("Title button missing/disabled: %s"), *Name.ToString()));

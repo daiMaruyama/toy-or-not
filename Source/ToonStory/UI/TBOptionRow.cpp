@@ -1,135 +1,50 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "UI/TBOptionRow.h"
-#include "Blueprint/WidgetTree.h"
-#include "Brushes/SlateRoundedBoxBrush.h"
-#include "Components/Border.h"
 #include "Components/Button.h"
-#include "Components/ButtonSlot.h"
-#include "Components/CanvasPanel.h"
-#include "Components/CanvasPanelSlot.h"
 #include "Components/ComboBoxString.h"
 #include "Components/ProgressBar.h"
-#include "Components/SizeBox.h"
 #include "Components/Slider.h"
 #include "Components/TextBlock.h"
-#include "TBPaperStyle.h"
+#include "ToonStory.h"
+#include "UI/TBChoiceItem.h"
 
-void UTBOptionRow::Build(const FText& Label, UFont* HeadingFont, UFont* NumericFont, bool bBar)
+void UTBOptionRow::NativeOnInitialized()
 {
-	auto* Size = WidgetTree->ConstructWidget<USizeBox>();
-	Size->SetHeightOverride(53);
-	WidgetTree->RootWidget = Size;
-	auto* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
-	Size->SetContent(Canvas);
-	auto Place = [&](UWidget* Widget, float X, float Y, float W, float H, FAnchors Anchors = FAnchors(0, 0))
+	Super::NativeOnInitialized();
+	if (MinusButton) MinusButton->OnClicked.AddDynamic(this, &ThisClass::Decrease);
+	if (PlusButton) PlusButton->OnClicked.AddDynamic(this, &ThisClass::Increase);
+	if (Slider)
 	{
-		auto* Slot = Canvas->AddChildToCanvas(Widget);
-		Slot->SetAnchors(Anchors);
-		Slot->SetOffsets(FMargin(X, Y, W, H));
-	};
-	auto* Divider = WidgetTree->ConstructWidget<UBorder>();
-	Divider->SetBrush(FSlateRoundedBoxBrush(FLinearColor::FromSRGBColor(FColor(190, 182, 156)), 0.f));
-	Divider->SetVisibility(ESlateVisibility::HitTestInvisible);
-	const FAnchors Stretch(0, 0, 1, 0);
-	const FAnchors Right(1, 0);
-	Place(Divider, 0, 52, 6, 1, Stretch);
-	auto* Name = WidgetTree->ConstructWidget<UTextBlock>();
-	Name->SetText(Label);
-	Name->SetFont(FSlateFontInfo(HeadingFont, 11));
-	Name->SetColorAndOpacity(TBPaper::Ink);
-	Place(Name, 6, 15, bBar ? 180 : 264, 29);
-	if (bBar)
-	{
-		const FLinearColor Edge = FLinearColor::FromSRGBColor(FColor(72, 43, 26));
-		auto StepButton = [&](const TCHAR* Glyph, float X, FAnchors Anchors)
-		{
-			auto* Button = WidgetTree->ConstructWidget<UButton>();
-			Button->SetStyle(TBPaper::PrintButtonStyle(TBPaper::PrintCream));
-			auto* Text = WidgetTree->ConstructWidget<UTextBlock>();
-			Text->SetFont(FSlateFontInfo(NumericFont, 14));
-			Text->SetText(FText::AsCultureInvariant(Glyph));
-			Text->SetColorAndOpacity(TBPaper::PrintInk);
-			auto* Slot = CastChecked<UButtonSlot>(Button->SetContent(Text));
-			Slot->SetHorizontalAlignment(HAlign_Center);
-			Slot->SetVerticalAlignment(VAlign_Center);
-			Slot->SetPadding(FMargin(0));
-			Place(Button, X, 11, 30, 30, Anchors);
-			return Button;
-		};
-		MinusButton = StepButton(TEXT("−"), 193, FAnchors(0, 0));
-		PlusButton = StepButton(TEXT("+"), -36, Right);
-		MinusButton->OnClicked.AddDynamic(this, &ThisClass::Decrease);
-		PlusButton->OnClicked.AddDynamic(this, &ThisClass::Increase);
-		TrackFill = WidgetTree->ConstructWidget<UProgressBar>();
-		FProgressBarStyle TrackStyle;
-		TrackStyle.SetBackgroundImage(FSlateRoundedBoxBrush(FLinearColor::FromSRGBColor(FColor(226, 199, 155)), 4.f, Edge, 1.f));
-		TrackStyle.SetFillImage(FSlateRoundedBoxBrush(TBPaper::PrintSea, 3.f));
-		TrackFill->SetWidgetStyle(TrackStyle);
-		TrackFill->SetBarFillStyle(EProgressBarFillStyle::Scale);
-		TrackFill->SetBorderPadding(FVector2D(1, 1));
-		TrackFill->SetFillColorAndOpacity(FLinearColor::White);
-		TrackFill->SetVisibility(ESlateVisibility::HitTestInvisible);
-		Place(TrackFill, 235, 23, 111, 6, Stretch);
-
-		Slider = WidgetTree->ConstructWidget<USlider>();
-		Slider->MouseUsesStep = true;
-		Slider->SetIndentHandle(false);
-		FSliderStyle Style = Slider->GetWidgetStyle();
-		Style.SetNormalBarImage(FSlateNoResource()).SetHoveredBarImage(FSlateNoResource());
-		Style.SetNormalThumbImage(FSlateRoundedBoxBrush(TBPaper::PrintSea, 8.f, TBPaper::PrintInk, 1.f, FVector2D(14, 14)));
-		Style.SetHoveredThumbImage(FSlateRoundedBoxBrush(TBPaper::Cream, 9.f, Edge, 2.f, FVector2D(20, 20)));
-		Slider->SetWidgetStyle(Style);
-		Slider->SetSliderHandleColor(FLinearColor::White);
 		Slider->OnValueChanged.AddDynamic(this, &ThisClass::SliderMoved);
 		Slider->OnMouseCaptureBegin.AddDynamic(this, &ThisClass::SliderGrabbed);
 		Slider->OnMouseCaptureEnd.AddDynamic(this, &ThisClass::SliderReleased);
-		Place(Slider, 225, 7, 101, 38, Stretch);
-
-		ValueText = WidgetTree->ConstructWidget<UTextBlock>();
-		ValueText->SetFont(FSlateFontInfo(HeadingFont, 10));
-		ValueText->SetColorAndOpacity(TBPaper::Ink);
-		ValueText->SetJustification(ETextJustify::Right);
-		Place(ValueText, -104, 15, 59, 30, Right);
-		return;
 	}
+	if (Picker)
+	{
+		Picker->OnGenerateWidgetEvent.BindDynamic(this, &ThisClass::ChoiceText);
+		Picker->OnSelectionChanged.AddDynamic(this, &ThisClass::SelectChoice);
+	}
+}
 
-	ChoiceFont = HeadingFont;
-	Picker = WidgetTree->ConstructWidget<UComboBoxString>();
-	const FLinearColor ChoiceEdge = FLinearColor::FromSRGBColor(FColor(86, 108, 96));
-	const FSlateRoundedBoxBrush Face(FLinearColor::FromSRGBColor(FColor(255, 249, 233)), 5.f, ChoiceEdge, 1.5f);
-	FButtonStyle Button = TBPaper::CompactButtonStyle();
-	Button.SetNormal(Face).SetHovered(FSlateRoundedBoxBrush(TBPaper::Cream, 5.f, ChoiceEdge, 1.5f));
-	Button.SetPressed(FSlateRoundedBoxBrush(TBPaper::Cream, 5.f, ChoiceEdge, 1.5f));
-	Button.SetNormalPadding(FMargin(7, 2)).SetPressedPadding(FMargin(7, 3, 7, 1));
-	FComboBoxStyle Style = Picker->GetWidgetStyle();
-	FSlateBrush Arrow = Style.ComboButtonStyle.DownArrowImage;
-	Arrow.TintColor = TBPaper::Ink;
-	Style.ComboButtonStyle.SetButtonStyle(Button).SetDownArrowImage(Arrow);
-	Style.ComboButtonStyle.SetMenuBorderBrush(Face).SetMenuBorderPadding(FMargin(3));
-	Picker->SetWidgetStyle(Style);
-	FTableRowStyle Rows = Picker->GetItemStyle();
-	const FSlateRoundedBoxBrush Active(TBPaper::Cream, 3.f);
-	Rows.SetEvenRowBackgroundBrush(FSlateNoResource()).SetOddRowBackgroundBrush(FSlateNoResource());
-	Rows.SetEvenRowBackgroundHoveredBrush(Active).SetOddRowBackgroundHoveredBrush(Active);
-	Rows.SetActiveHoveredBrush(Active).SetInactiveHoveredBrush(Active).SetActiveBrush(Active).SetInactiveBrush(Active);
-	Picker->SetItemStyle(Rows);
-	Picker->SetContentPadding(FMargin(9, 3));
-	Picker->SetMaxListHeight(280);
-	Picker->OnGenerateWidgetEvent.BindDynamic(this, &ThisClass::ChoiceText);
-	Picker->OnSelectionChanged.AddDynamic(this, &ThisClass::SelectChoice);
-	Place(Picker, 280, 8, 6, 36, Stretch);
+void UTBOptionRow::SetLabel(const FText& Label)
+{
+	OptionLabel->SetText(Label);
 }
 
 UWidget* UTBOptionRow::ChoiceText(FString Choice)
 {
-	auto* Text = WidgetTree->ConstructWidget<UTextBlock>();
-	Text->SetText(FText::FromString(Choice));
-	Text->SetColorAndOpacity(TBPaper::Ink);
-	Text->SetFont(FSlateFontInfo(ChoiceFont, 11));
-	Text->SetMargin(FMargin(5, 3));
-	Text->SetJustification(ETextJustify::Center);
-	return Text;
+	if (!ChoiceItemClass)
+	{
+		// 一覧の行の WBP が未指定。見た目は無いが、文字だけは出す。
+		UE_LOG(LogToonStory, Error, TEXT("%s の ChoiceItemClass が未設定"), *GetClass()->GetName());
+		auto* Plain = NewObject<UTextBlock>(this);
+		Plain->SetText(FText::FromString(Choice));
+		return Plain;
+	}
+	auto* Item = CreateWidget<UTBChoiceItem>(this, ChoiceItemClass);
+	Item->SetLabel(Choice);
+	return Item;
 }
 
 bool UTBOptionRow::IsChoiceOpen() const
@@ -182,8 +97,8 @@ void UTBOptionRow::RefreshText()
 	if (TrackFill && Fill)
 	{
 		const float Fraction = FMath::Clamp(Fill(), 0.f, 1.f);
-		MinusButton->SetIsEnabled(Fraction > KINDA_SMALL_NUMBER);
-		PlusButton->SetIsEnabled(Fraction < 1.f - KINDA_SMALL_NUMBER);
+		if (MinusButton) MinusButton->SetIsEnabled(Fraction > KINDA_SMALL_NUMBER);
+		if (PlusButton) PlusButton->SetIsEnabled(Fraction < 1.f - KINDA_SMALL_NUMBER);
 		TrackFill->SetPercent(Fraction);
 	}
 }

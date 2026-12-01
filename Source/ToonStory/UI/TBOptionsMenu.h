@@ -14,11 +14,12 @@ namespace TB
 
 class APlayerController;
 class UButton;
-class UFont;
 class UScrollBox;
 class UTBGameUserSettings;
 class UTBKeyRow;
+class UTBOptionLabel;
 class UTBOptionRow;
+class UTBPaperButton;
 class UTextBlock;
 class UVerticalBox;
 
@@ -29,6 +30,9 @@ class TOONSTORY_API UTBOptionsMenu : public UUserWidget
 {
 	GENERATED_BODY()
 public:
+	// 設定画面の WBP（WBP_OptionsMenu）から作る。WBP が無いときは、エラーを記録して nullptr を返す。
+	// 画面には出さない（テストが使う）。普段は Open を使う。
+	static UTBOptionsMenu* Create(APlayerController* Player);
 	// 画面の手前に開く。閉じたら OnClosed を呼ぶ（開いた側がフォーカスを戻す）。
 	static UTBOptionsMenu* Open(APlayerController* Player, TFunction<void()> OnClosed = nullptr);
 	// 閉じるボタンと Esc。
@@ -102,8 +106,10 @@ private:
 		AskSwap,  // かぶった相手と入れ替えるかを聞いている
 		Notice,   // 事情をお知らせしている
 	};
-	void Build(UTBGameUserSettings& Settings);
-	UTextBlock* MakeLabel(const FText& Text, int32 FontSize, FLinearColor Color);
+	// WBP の部品をつかみ、文字と操作を結び、ページに行を足す。行の WBP が 1 つでも無いと、エラーを記録して false を返す。
+	bool Build(UTBGameUserSettings& Settings);
+	// Build が最後まで通ったか。通らなかった設定画面は Create が返さない。
+	bool bBuilt = false;
 	void RefreshLocalizedText();
 	void RefreshRows();
 	void ApplyKeyPrompt(const TB::FKeyPrompt& Prompt, const FKey& Key);
@@ -154,13 +160,48 @@ private:
 	// ウィンドウの大きさが変わると、エンジンはそれを「確認済み」にしてしまう。戻す先は自分で覚えておく。
 	FIntPoint PreviousResolution = FIntPoint::ZeroValue;
 	EWindowMode::Type PreviousWindowMode = EWindowMode::Windowed;
-	// 行を入れる箱。操作ページはキーの行が多いので、箱をスクロールで包む（PageRootsが表に出す側）。
+	// 以下の BindWidget は WBP_OptionsMenu に置く部品。名前を合わせる。見た目と配置は WBP が持つ。
+	// タブ・リセット・閉じる・言語・確認・キー付け替えのボタン（WBP_PaperButton 系）。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> SettingsTab0;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> SettingsTab1;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> SettingsTab2;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> SettingsTab3;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> SettingsReset;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> SettingsClose;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> LanguageJapanese;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> LanguageEnglish;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> ConfirmKeep;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> ConfirmRevert;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> KeySwap;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> KeyCancel;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTBPaperButton> KeyClose;
+	// 行を入れる箱と、それを包むスクロール（操作ページはキーの行が多い）。ページの順は TBOptionsPage。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UVerticalBox> PageAudio;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UVerticalBox> PageDisplay;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UVerticalBox> PageControls;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UVerticalBox> PageLanguage;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UScrollBox> ScrollAudio;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UScrollBox> ScrollDisplay;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UScrollBox> ScrollControls;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UScrollBox> ScrollLanguage;
+	// 文字を入れる見出しと本文。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> TitleLabel;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> PageHeading;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> LanguageHeading;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> ConfirmHeading;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> ConfirmText;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> KeyHeading;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> KeyPromptText;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> KeyErrorText;
+	// 確認の板、キー付け替えの板。
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UWidget> ConfirmOverlay;
+	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UWidget> KeyOverlay;
+
+	// 上の部品から取り出した、操作に使う配列とボタン。
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UVerticalBox>> Pages;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UWidget>> PageRoots;
-	UPROPERTY(Transient)
-	TArray<TObjectPtr<UTBKeyRow>> KeyRows;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UButton>> Tabs;
 	UPROPERTY(Transient)
@@ -168,18 +209,11 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> EnglishButton;
 	UPROPERTY(Transient)
-	TObjectPtr<UWidget> LanguageCheck;
+	TObjectPtr<UButton> KeepButton;
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UTBOptionRow>> Rows;
+	TObjectPtr<UButton> ResetButton;
 	UPROPERTY(Transient)
-	TObjectPtr<UScrollBox> ControlsScroll;
-	// キーの付け替えの板。待ち、入れ替えの確認、お知らせで文とボタンが変わる。
-	UPROPERTY(Transient)
-	TObjectPtr<UWidget> KeyOverlay;
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> KeyPromptText;
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> KeyErrorText;
+	TObjectPtr<UButton> CloseButton;
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> KeySwapButton;
 	UPROPERTY(Transient)
@@ -187,22 +221,20 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> KeyCloseButton;
 	UPROPERTY(Transient)
-	TObjectPtr<UWidget> ConfirmOverlay;
+	TObjectPtr<UScrollBox> ControlsScroll;
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> ConfirmText;
+	TArray<TObjectPtr<UTBKeyRow>> KeyRows;
 	UPROPERTY(Transient)
-	TObjectPtr<UButton> KeepButton;
+	TArray<TObjectPtr<UTBOptionRow>> Rows;
+	// 行・見出し・注記の WBP。Build の最初で読み込む。
 	UPROPERTY(Transient)
-	TObjectPtr<UButton> ResetButton;
+	TSubclassOf<UTBOptionRow> SliderRowClass;
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> PageHeading;
-	UPROPERTY(Transient) TObjectPtr<UWidget> SelectedTabMark;
+	TSubclassOf<UTBOptionRow> ChoiceRowClass;
 	UPROPERTY(Transient)
-	TObjectPtr<UButton> CloseButton;
+	TSubclassOf<UTBKeyRow> KeyRowClass;
 	UPROPERTY(Transient)
-	TObjectPtr<UFont> PaperFont;
+	TSubclassOf<UTBOptionLabel> HeadingClass;
 	UPROPERTY(Transient)
-	TObjectPtr<UFont> HeadingFont;
-	UPROPERTY(Transient)
-	TObjectPtr<UFont> NumericFont;
+	TSubclassOf<UTBOptionLabel> NoteClass;
 };

@@ -4,6 +4,14 @@
 #include "TBPaperStyle.h"
 #include "TBOptionsMenu.h"
 #include "TBUIText.h"
+#include "UI/TBHudResults.h"
+#include "UI/TBHudBlackout.h"
+#include "UI/TBHudGuides.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "UI/TBHudLobby.h"
+#include "UI/TBHudStagePicker.h"
+#include "UI/TBHudMatchCues.h"
+#include "UI/TBHudTopBar.h"
 #include "Core/TBLobbySettings.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
@@ -12,7 +20,6 @@
 #include "Core/TBGameHelpers.h"
 #include "Character/TBCharacter.h"
 #include "Data/TBRuleData.h"
-#include "Data/TBPresentationData.h"
 #include "GamePlay/TBBox.h"
 #include "GamePlay/Events/TBMomArrivalZone.h"
 #include "GamePlay/Items/TBEscapeExit.h"
@@ -22,13 +29,10 @@
 #include "Components/SceneComponent.h"
 #include "Engine/Canvas.h"
 #include "CanvasItem.h"
-#include "GlobalRenderResources.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
-#include "InputCoreTypes.h"
-#include "Misc/PackageName.h"
 
 static TAutoConsoleVariable<int32> CVarTBDebugHUD(TEXT("tb.DebugHUD"), 0, TEXT("Show detailed match diagnostics."));
 
@@ -184,74 +188,17 @@ bool ATBHUD::HandleLobbyPanelClick(FName Name)
 	return bStagePickerOpen || Stage != INDEX_NONE || Name == TEXT("StageDemo");
 }
 
-void ATBHUD::DrawRoomPanel(float X, float Y, float W, float H, float Unit, FLinearColor Fill)
-{
-	using namespace TBPaper;
-	DrawRect(PrintInk, X + 3 * Unit, Y + 4 * Unit, W, H);
-	DrawRect(PrintInk, X, Y, W, H);
-	DrawRect(Fill, X + 2 * Unit, Y + 2 * Unit, W - 4 * Unit, H - 4 * Unit);
-}
-
-void ATBHUD::DrawRoomButton(FName Id, const FString& Caption, float X, float Y, float W, float H, float Unit,
-                           FLinearColor Fill, bool Enabled, bool Interactive, float TextScale)
-{
-	using namespace TBPaper;
-	const auto* PC = GetOwningPlayerController();
-	float MX = 0, MY = 0;
-	const bool Over = Enabled && Interactive && PC && PC->GetMousePosition(MX, MY) &&
-	    MX >= X && MX < X + W && MY >= Y && MY < Y + H;
-	const float Press = Over && PC->IsInputKeyDown(EKeys::LeftMouseButton) ? Unit * 2 : 0.f;
-	const FLinearColor Face = !Enabled ? FLinearColor::FromSRGBColor(FColor(226, 215, 189)) : Over ? PrintAqua : Fill;
-	const bool Dark = Fill == PrintSea && !Over && Enabled;
-	DrawRoomPanel(X + Press, Y + Press, W - Press, H - Press, Unit * .82f, Face);
-	float TW = 0, TH = 0;
-	GetTextSize(Caption, TW, TH, HeadingFont, TextScale * Unit);
-	const float Fit = FMath::Min3(1.f, (W - 12 * Unit) / FMath::Max(1.f, TW), (H - 4 * Unit) / FMath::Max(1.f, TH));
-	const float FS = TextScale * Unit * Fit;
-	DrawText(Caption, !Enabled ? PrintQuiet : Dark ? PrintCream : PrintInk, X + (W - TW * Fit + Press) * .5f,
-	    Y + (H - TH * Fit + Press) * .5f + 10 * FS, HeadingFont, FS);
-	if (Enabled && Interactive) AddHitBox({X, Y}, {W, H}, Id, true);
-}
-
 void ATBHUD::DrawLobby()
 {
-	using namespace TBPaper;
 	auto* PC = Cast<ATBController>(GetOwningPlayerController());
 	const auto* State = TB::GS(GetWorld());
 	if (!PC || !State) return;
 
-	const float S = FMath::Min(Canvas->ClipX / 1440.f, Canvas->ClipY / 810.f);
-	const float X = (Canvas->ClipX - 1440 * S) * .5f, Y = (Canvas->ClipY - 810 * S) * .5f;
 	const bool Interactive = !bPlayersOpen && !bConfirmingLeave && !(Options.IsValid() && Options->IsInViewport());
 	const bool Available = !State->bTravelPending;
 	const bool StageOpen = bLobbySettingsOpen && bStagePickerOpen;
 	const bool Host = PC->HasAuthority() && PC->IsLocalController() && Available;
 	const auto* Local = PC->GetPlayerState<ATBPlayerState>();
-	auto Rect = [&](float PX, float PY, float W, float H, FLinearColor Fill)
-	{ DrawRect(Fill, X + PX * S, Y + PY * S, W * S, H * S); };
-	auto Frame = [&](float PX, float PY, float W, float H, FLinearColor Fill)
-	{ DrawRoomPanel(X + PX * S, Y + PY * S, W * S, H * S, S, Fill); };
-	auto Dots = [&](float PX, float PY, float W, float H, FLinearColor Dot)
-	{
-		if (const auto* Tile = ArtTextures.Find(TEXT("RoomHalftone")); Tile && *Tile)
-		{
-			// Keep print dots far enough apart to resolve on small output viewports.
-			const float Pitch = FMath::Max(4.f, 6.f * S);
-			DrawTexture(Tile->Get(), X + PX * S, Y + PY * S, W * S, H * S, 0, 0, W * S / Pitch, H * S / Pitch, Dot);
-		}
-	};
-	auto Label = [&](const FString& Copy, float PX, float CY, float W, float FontSize,
-	                 FLinearColor Color = PrintInk, bool Center = false)
-	{
-		float TW = 0, TH = 0;
-		GetTextSize(Copy, TW, TH, HeadingFont, FontSize * S);
-		const float Fit = FMath::Min(1.f, W * S / FMath::Max(1.f, TW));
-		DrawText(Copy, Color, X + PX * S + (Center ? (W * S - TW * Fit) * .5f : 0.f),
-		    Y + CY * S + (10 * FontSize * S - TH * .5f) * Fit, HeadingFont, FontSize * S * Fit);
-	};
-	auto Button = [&](FName Id, const FString& Copy, float PX, float PY, float W, float H,
-	                  FLinearColor Fill = PrintCream, bool Enabled = true, float FontSize = .92f)
-	{ DrawRoomButton(Id, Copy, X + PX * S, Y + PY * S, W * S, H * S, S, Fill, Enabled, Interactive, FontSize); };
 	auto Number = [](const TCHAR* Key, int32 Count)
 	{ return FText::Format(TBText::Get(Key), FText::AsNumber(Count)).ToString(); };
 	auto Duration = [&](float Seconds)
@@ -259,224 +206,157 @@ void ATBHUD::DrawLobby()
 		const int32 Value = FMath::RoundToInt(Seconds);
 		return Value % 60 == 0 ? Number(TEXT("Stage.Minutes"), Value / 60) : Number(TEXT("Stage.Seconds"), Value);
 	};
-	auto Preview = [&](int32 Stage, float PX, float PY, float W, float H, float FS)
-	{
-		const bool Random = Stage == TBLobbySettings::RandomStageId;
-		const bool House = Stage == TBLobbySettings::HouseStageId;
-		Rect(PX, PY, W, H, PrintCream);
-		const float PW = W - 4, PH = H - 4;
-		if (Random)
-		{
-			Rect(PX + 2, PY + 2, PW, PH, PrintSea);
-			Label(TEXT("?"), PX, PY + H * .40f, W, FS * 4.f, PrintCream, true);
-			Label(TBText::String(TEXT("Stage.RandomHint")), PX + 12, PY + H * .7f, W - 24, FS, PrintCream, true);
-		}
-		else if (const auto* Entry = ArtTextures.Find(House ? TEXT("StagePreview_House") : TEXT("StagePreview_Demo"));
-		         Entry && *Entry && (*Entry)->GetSizeY() > 0)
-		{
-			const float Aspect = float((*Entry)->GetSizeX()) / (*Entry)->GetSizeY();
-			const float U = FMath::Min(1.f, PW / PH / Aspect), V = FMath::Min(1.f, Aspect * PH / PW);
-			DrawTexture(Entry->Get(), X + (PX + 2) * S, Y + (PY + 2) * S, PW * S, PH * S,
-			    (1 - U) * .5f, (1 - V) * .5f, U, V);
-		}
-		const FString Name = TBLobbySettings::StageDisplayName(Stage);
-		float TW = 0, TH = 0;
-		GetTextSize(Name, TW, TH, HeadingFont, FS);
-		const float NameW = FMath::Min(W - 4.f, TW + 24.f), NameH = TH + 9.f;
-		Rect(PX + 2, PY + H - NameH - 2, NameW, NameH, PrintInk.CopyWithNewOpacity(.94f));
-		Label(Name, PX + 12, PY + H - NameH * .5f - 2, NameW - 18, FS, PrintCream);
-	};
-
-	if (StageOpen)
-		DrawRect(FLinearColor::FromSRGBColor(FColor(30, 62, 58, 217)), 0, 0, Canvas->ClipX, Canvas->ClipY);
-	const float HeadingW = StageOpen ? 296.f : 174.f;
-	DrawSmoothPolygon({{X + 29 * S, Y + 18 * S}, {X + (29 + HeadingW) * S, Y + 18 * S},
-	                   {X + (19 + HeadingW) * S, Y + 72 * S}, {X + 29 * S, Y + 72 * S}}, PrintSea);
-	Dots(31, 19, HeadingW - 13, 51, PrintInk.CopyWithNewOpacity(.65f));
-	Label(TBText::String(StageOpen ? TEXT("Stage.Title") : TEXT("Keys.Lobby")), 45, 44, HeadingW - 32, 1.9f, PrintCream);
-	Button(TEXT("OpenOptions"), TBText::String(TEXT("Stage.Options")), 1099, 26, 72, 39, PrintCream, Available);
-	Button(TEXT("Players"), TBText::String(TEXT("Lobby.Players")), 1185, 26, 89, 39, PrintCream, Available);
-	Button(TEXT("Leave"), TBText::String(TEXT("Stage.Leave")), 1288, 26, 122, 39, PrintCream, Available);
-
+	// 見出し・上のボタン・ロビー本体は WBP_HudLobby。ここは中身を集めて渡すだけ。
+	FTBHudLobbyView View;
+	View.bStageOpen = StageOpen;
+	View.bInteractive = Interactive;
+	View.bAvailable = Available;
 	if (!StageOpen)
 	{
-		int32 Ready = 0, Players = 0;
 		for (APlayerState* Player : State->PlayerArray)
 		{
 			const auto* Member = Cast<ATBPlayerState>(Player);
 			if (!Member || Member->IsABot()) continue;
-			Ready += Member->bReady ? 1 : 0;
-			++Players;
+			View.Ready += Member->bReady ? 1 : 0;
+			++View.Players;
 		}
-		if (Local)
-		{
-			const FString Name = Local->GetPlayerName();
-			float TW = 0, TH = 0;
-			GetTextSize(Name, TW, TH, HeadingFont, .85f);
-			const float NameW = FMath::Clamp(TW + 14, 44.f, 215.f);
-			Frame(29, 90, 68 + NameW, 32, PrintCream);
-			Rect(36, 95, 54, 22, PrintAqua);
-			Label(TBText::String(TEXT("Root.Common.You")), 38, 106, 50, .72f, PrintInk, true);
-			Label(Name, 96, 106, NameW - 4, .85f);
-		}
-
-		Frame(1058, 106, 352, 464, PrintSea);
-		Dots(1061, 109, 346, 458, PrintInk.CopyWithNewOpacity(.6f));
-		Rect(1077, 121, 4, 26, PrintHoney);
-		Label(TBText::String(TEXT("Stage.Stage")), 1091, 134, 286, 1.22f, PrintCream);
-		Preview(State->SelectedStage, 1077, 156, 315, 268, .98f);
-		auto Fact = [&](const TCHAR* Key, const FString& Value, float CY)
-		{
-			Label(TBText::String(Key), 1078, CY, 225, .84f, PrintCream);
-			float TW = 0, TH = 0;
-			GetTextSize(Value, TW, TH, HeadingFont, .95f);
-			const float Width = FMath::Min(103.f, TW + 1);
-			Label(Value, 1392 - Width, CY, Width, .95f, PrintCream);
-		};
-		Fact(TEXT("Stage.Time"), Duration(State->Settings.Duration), 445);
-		Fact(TEXT("Stage.Batteries"), Number(TEXT("Stage.Items"), State->Settings.RequiredItems), 467);
+		if (Local) View.PlayerName = Local->GetPlayerName();
+		View.Stage = State->SelectedStage;
+		View.StageName = TBLobbySettings::StageDisplayName(State->SelectedStage);
+		View.Time = Duration(State->Settings.Duration);
+		View.Batteries = Number(TEXT("Stage.Items"), State->Settings.RequiredItems);
 		const int32 NPCs = State->Settings.NPCHumans + State->Settings.NPCToys;
-		Fact(TEXT("Lobby.NPC"), NPCs ? FString::FromInt(NPCs) : TBText::String(TEXT("Lobby.None")), 489);
-		Button(TEXT("OpenSettings"), TBText::String(TEXT("Lobby.StageRules")), 1077, 516, 315, 39, PrintHoney, Available);
-
-		Frame(1058, 584, 352, 197, PrintStock);
-		Rect(1061, 587, 95, 191, FLinearColor::FromSRGBColor(FColor(224, 200, 145)));
-		Label(TBText::String(TEXT("Keys.Action.Lobby_Ready")), 1068, 668, 58, .95f, PrintInk, true);
-		RoundedPanel(Local && Local->bReady ? PrintAqua : PrintStock, X + 1126 * S, Y + 662 * S, 11 * S, 11 * S, 6, 1.4f, PrintQuiet);
-		Label(FText::Format(TBText::Get(TEXT("Stage.RoomPlayers")), Ready, Players).ToString(), 1064, 699, 88, 1.18f, PrintInk, true);
-		Button(TEXT("Ready"), TBText::String(Local && Local->bReady ? TEXT("Canvas.Unready") : TEXT("Canvas.Ready")),
-		    1168, 596, 228, 81, Local && Local->bReady ? PrintCream : PrintSea, Available && Local);
+		View.NPCs = NPCs ? FString::FromInt(NPCs) : TBText::String(TEXT("Lobby.None"));
+		View.bHasLocal = Local != nullptr;
+		View.bLocalReady = Local && Local->bReady;
+		View.bHost = PC->HasAuthority();
 		const bool Teams = State->Settings.Humans + State->Settings.NPCHumans >= 1 && State->Settings.Toys + State->Settings.NPCToys >= 1;
-		const bool AllReady = Players > 0 && Ready == Players && State->Settings.Humans + State->Settings.Toys == Players;
-		Button(TEXT("Start"), TBText::String(PC->HasAuthority() ? TEXT("Canvas.Start") : TEXT("Canvas.WaitHost")),
-		    1168, 687, 228, 80, PrintHoney, Host && Teams && AllReady);
-		// Preserve feedback from failed starts or session operations without obscuring the play area.
-		if (!PC->Notice.IsEmpty())
-		{
-			const FString Notice = TBText::TranslateNotice(PC->Notice);
-			Rect(29, 137, 412, 34, PrintInk.CopyWithNewOpacity(.87f));
-			Label(Notice, 38, 154, 392, .77f, PrintCream);
-		}
-		return;
+		const bool AllReady = View.Players > 0 && View.Ready == View.Players && State->Settings.Humans + State->Settings.Toys == View.Players;
+		View.bCanStart = Host && Teams && AllReady;
+		// 開始の失敗や部屋の操作の結果は、遊ぶ場所を隠さない位置に残す。
+		if (!PC->Notice.IsEmpty()) View.Notice = TBText::TranslateNotice(PC->Notice);
 	}
+	if (UTBHudLobby* Lobby = EnsureLobbyWidget())
+	{
+		Lobby->Show(this, View);
+		bLobbyWanted = true;
+	}
+	if (!StageOpen) return;
 
+	// ステージ設定の中身は WBP_HudStagePicker。ここは下書きから中身を集めて渡すだけ。
 	if (DraftStage == INDEX_NONE || !PC->HasAuthority()) BeginStageDraft();
 	NormalizeStageDraft();
-	const bool House = DraftStage == TBLobbySettings::HouseStageId;
 	const int32 NPCCount = StageDraft.NPCHumans + StageDraft.NPCToys;
-	const bool CanAddNPC = DraftPlayerCount + NPCCount < State->PlayerLimit;
-	Frame(30, 96, 534, 634, PrintStock);
-	const FLinearColor Rule = FLinearColor::FromSRGBColor(FColor(184, 165, 132, 168));
-	Rect(48, 99, 1, 627, FLinearColor::FromSRGBColor(FColor(202, 130, 107)));
-	constexpr float FirstRule = 111, Pitch = 58.2f;
-	for (float LineY = FirstRule; LineY < 729; LineY += Pitch) Rect(33, LineY, 528, 1.1f, Rule);
-	auto RowY = [](int32 Row) { return FirstRule + (Row + .5f) * Pitch; };
-	auto Stepper = [&](const TCHAR* NameKey, int32 Row, const FString& Value, FName Less, FName More, bool LessOK, bool MoreOK, float LabelInset = 0.f)
-	{
-		const float CY = RowY(Row);
-		Label(TBText::String(NameKey), 62 + LabelInset, CY, 296 - LabelInset, .98f);
-		Button(Less, TEXT("−"), 389, CY - 16, 34, 32, PrintCream, Host && LessOK, 1.08f);
-		Label(Value, 428, CY, 68, 1.24f, PrintInk, true);
-		Button(More, TEXT("+"), 502, CY - 16, 36, 32, PrintCream, Host && MoreOK, 1.08f);
-	};
-	Label(TBText::String(TEXT("Lobby.Rules")), 62, RowY(0), 430, 1.18f);
-	Stepper(TEXT("Stage.Time"), 1, Duration(StageDraft.Duration), TEXT("DraftLessTime"), TEXT("DraftMoreTime"),
-	    StageDraft.Duration > TB::Rules().Match.MinDuration, StageDraft.Duration < TB::Rules().Match.MaxDuration);
-	Stepper(TEXT("Stage.Batteries"), 2, Number(TEXT("Stage.Items"), StageDraft.RequiredItems), TEXT("DraftFewerItems"), TEXT("DraftMoreItems"),
-	    StageDraft.RequiredItems > 1, StageDraft.RequiredItems < TBLobbySettings::StageItemCount(DraftStage));
-	Label(TBText::String(TEXT("Canvas.ChooseTeam")), 62, RowY(3), 430, 1.18f);
 	const ETBTeam Preferred = Local ? Local->Preference : ETBTeam::None;
-	auto TeamButton = [&](FName Id, const TCHAR* Key, float PX, ETBTeam Team)
-	{ Button(Id, TBText::String(Key), PX, RowY(4) - 19, 151, 38, Team == Preferred ? PrintAqua : PrintCream, Available && Local); };
-	TeamButton(TEXT("Child"), TEXT("Stage.Human"), 62, ETBTeam::Human);
-	TeamButton(TEXT("Toy"), TEXT("Stage.Toy"), 225, ETBTeam::Toy);
-	TeamButton(TEXT("Either"), TEXT("Canvas.Either"), 387, ETBTeam::None);
-	Label(TBText::String(TEXT("Stage.NPCs")), 62, RowY(5), 240, 1.03f);
-	Button(TEXT("ToggleDraftNPCs"), TBText::String(NPCCount ? TEXT("Lobby.NPCOn") : TEXT("Lobby.NPCOff")),
-	    457, RowY(5) - 19, 81, 38, NPCCount ? PrintAqua : PrintCream, Host && (NPCCount || CanAddNPC), 1.f);
-	if (NPCCount)
+	FTBHudStageView Draft;
+	Draft.bInteractive = Interactive;
+	Draft.bHost = Host;
+	Draft.Time = Duration(StageDraft.Duration);
+	Draft.bLessTime = StageDraft.Duration > TB::Rules().Match.MinDuration;
+	Draft.bMoreTime = StageDraft.Duration < TB::Rules().Match.MaxDuration;
+	Draft.Batteries = Number(TEXT("Stage.Items"), StageDraft.RequiredItems);
+	Draft.bFewerItems = StageDraft.RequiredItems > 1;
+	Draft.bMoreItems = StageDraft.RequiredItems < TBLobbySettings::StageItemCount(DraftStage);
+	Draft.Preferred = Preferred == ETBTeam::Human ? 1 : Preferred == ETBTeam::Toy ? 2 : 0;
+	Draft.bTeamEnabled = Available && Local;
+	Draft.bCanAddNPC = DraftPlayerCount + NPCCount < State->PlayerLimit;
+	Draft.bNPCOn = NPCCount > 0;
+	Draft.bNPCToggleEnabled = Draft.bNPCOn || Draft.bCanAddNPC;
+	Draft.NPCHumans = StageDraft.NPCHumans;
+	Draft.NPCToys = StageDraft.NPCToys;
+	Draft.Stage = DraftStage;
+	Draft.StageName = TBLobbySettings::StageDisplayName(DraftStage);
+	Draft.Page = DraftStage == TBLobbySettings::RandomStageId ? TEXT("03 / 03")
+	    : DraftStage == TBLobbySettings::HouseStageId ? TEXT("02 / 03") : TEXT("01 / 03");
+	if (!StageDraftNotice.IsNone()) Draft.Notice = TBText::String(*StageDraftNotice.ToString());
+	if (UTBHudStagePicker* Picker = EnsureStagePickerWidget())
 	{
-		Stepper(TEXT("Stage.Human"), 6, FString::FromInt(StageDraft.NPCHumans), TEXT("DraftFewerNPCHumans"), TEXT("DraftMoreNPCHumans"), StageDraft.NPCHumans > 0, CanAddNPC, 16.f);
-		Stepper(TEXT("Stage.Toy"), 7, FString::FromInt(StageDraft.NPCToys), TEXT("DraftFewerNPCToys"), TEXT("DraftMoreNPCToys"), StageDraft.NPCToys > 0, CanAddNPC, 16.f);
+		Picker->Show(this, Draft);
+		bStagePickerWanted = true;
 	}
-	else if (!CanAddNPC) Label(TBText::String(TEXT("Stage.NPCFullHint")), 62, RowY(6), 470, .85f, PrintQuiet);
-
-	Frame(586, 96, 824, 634, PrintSea);
-	Dots(589, 99, 818, 628, PrintAqua.CopyWithNewOpacity(.13f));
-	Frame(900, 120, 196, 37, PrintHoney);
-	Label(TBText::String(TEXT("Stage.ChooseStage")), 907, 139, 182, 1.12f, PrintInk, true);
-	Preview(DraftStage, 613, 169, 770, 494, 1.4f);
-	Button(TEXT("DraftPreviousStage"), TEXT("‹"), 614, 676, 33, 32, PrintCream, Host, 1.16f);
-	Button(TEXT("DraftNextStage"), TEXT("›"), 1350, 676, 33, 32, PrintCream, Host, 1.16f);
-	Label(DraftStage == TBLobbySettings::RandomStageId ? TEXT("03 / 03") : House ? TEXT("02 / 03") : TEXT("01 / 03"),
-	      909, 692, 178, 1.f, PrintCream, true);
-
-	if (!StageDraftNotice.IsNone()) Label(TBText::String(*StageDraftNotice.ToString()), 40, 765, 930, .84f, PrintCream);
-	if (Host) Button(TEXT("CancelStage"), TBText::String(TEXT("Stage.Cancel")), 1085, 747, 154, 39);
-	Button(Host ? TEXT("SaveStage") : TEXT("CancelStage"), TBText::String(Host ? TEXT("Stage.SaveAction") : TEXT("Keys.Close")),
-	    1254, 747, 156, 39, PrintHoney);
 }
 
 void ATBHUD::DrawResults(const ATBGameState& MatchState)
 {
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	const float X = Canvas->ClipX * .5f - 340 * S;
 	const auto* Viewer = Cast<ATBController>(GetOwningPlayerController());
 	if (MatchState.Phase == ETBPhase::Results && (MatchState.Winner == ETBWinner::None ||
 	    !(Viewer ? Viewer->IsResultShown() : MatchState.IsResultRevealed()))) return;
+	// 見た目と配置は WBP_HudResults が持つ。ここは、何を出すかを決めて、文字を集めて渡すだけ。
+	FTBHudResultView View;
 	const bool ShowError = !MatchState.bTravelPending && !MatchState.LobbyReturnError.IsEmpty();
 	const auto* ResultPlayer = GetOwningPlayerController()->GetPlayerState<ATBPlayerState>();
 	const bool MissedRide = MatchState.bVehicleEscapeResult && ResultPlayer && ResultPlayer->Team == ETBTeam::Toy &&
 	    !MatchState.EscapedInVehicle(ResultPlayer);
 	const bool Celebrate = !ShowError && MatchState.Phase != ETBPhase::Aborted && !MissedRide;
-	const auto Fill = Celebrate ? (MatchState.Winner == ETBWinner::Humans ? TBPaper::Teal : TBPaper::Gold) : TBPaper::Paper;
-	PaperSign(Fill, X, 24 * S, 680 * S, (ShowError ? 196 : 112) * S);
-	if (Celebrate) DrawArt(TEXT("Icon_Crown"), X + 33 * S, 52 * S, 48 * S, 48 * S);
-	const FString Title = MatchState.Phase == ETBPhase::Aborted ? TBText::Literal(TEXT("Canvas.GameOver")) :
+	View.Look = Celebrate ? (MatchState.Winner == ETBWinner::Humans ? FTBHudResultView::ELook::Teal : FTBHudResultView::ELook::Gold)
+	                      : FTBHudResultView::ELook::Paper;
+	View.bCrown = Celebrate;
+	View.Title = MatchState.Phase == ETBPhase::Aborted ? TBText::Literal(TEXT("Canvas.GameOver")) :
 	    MatchState.bVehicleEscapeResult && ResultPlayer && ResultPlayer->Team == ETBTeam::Toy ?
 	        (MatchState.EscapedInVehicle(ResultPlayer) ? TBText::Literal(TEXT("Canvas.Escaped")) : TBText::Literal(TEXT("Canvas.NotEscaped"))) :
 	    MatchState.Winner == ETBWinner::Toys ? TBText::Literal(TEXT("Canvas.ToysWin")) : TBText::Literal(TEXT("Canvas.HumansWin"));
-	DrawFittedText(Title, TBPaper::Ink, X + 91 * S, 49 * S, 498 * S, 1.75f * S, true, true);
 	const int32 Seconds = FMath::CeilToInt(FMath::Max(0., MatchState.EndTime - MatchState.GetServerWorldTimeSeconds()));
-	if (ShowError)
+	if (UTBHudResults* Widget = EnsureResultsWidget())
 	{
-		DrawFittedText(TBText::TranslateNotice(MatchState.LobbyReturnError), TBPaper::Danger, X + 24 * S, 112 * S, 632 * S, .9f * S);
-		if (MatchState.IsLobbyReturnStopped() && GetOwningPlayerController()->HasAuthority())
+		auto Show = [&]
 		{
-			DrawLobbyRetryButton(X + 24 * S, 155 * S, S);
-		}
-		else
+			Widget->Show(this, View);
+			bResultsWanted = true;
+		};
+		if (ShowError)
 		{
-			const FString Status = MatchState.IsLobbyReturnStopped() ? TBText::Literal(TEXT("Canvas.WaitHostRetry")) :
-			    FString::Format(TBText::Literal(TEXT("Canvas.RetrySeconds")), {Seconds});
-			DrawFittedText(Status, TBPaper::Muted, X + 24 * S, 163 * S, 632 * S, S);
+			View.bError = true;
+			View.ErrorText = TBText::TranslateNotice(MatchState.LobbyReturnError);
+			if (MatchState.IsLobbyReturnStopped() && GetOwningPlayerController()->HasAuthority())
+			{
+				View.bRetry = true;
+			}
+			else
+			{
+				View.Status = MatchState.IsLobbyReturnStopped() ? TBText::Literal(TEXT("Canvas.WaitHostRetry")) :
+				    FString::Format(TBText::Literal(TEXT("Canvas.RetrySeconds")), {Seconds});
+			}
+			Show();
+			return;
 		}
-		return;
+		View.Status = MatchState.bTravelPending ? TBText::Literal(TEXT("Canvas.TravelLobby")) :
+		    FString::Format(TBText::Literal(TEXT("Canvas.LobbySeconds")), {Seconds});
+		auto* PC = Cast<ATBController>(GetOwningPlayerController());
+		if (MatchState.Phase == ETBPhase::Results && PC)
+		{
+			const auto* Mine = PC->GetPawn<ATBCharacter>();
+			// 勝者は、自分のキャラクターを映したままにして、案内の札は出さない。
+			// 観戦中は、映している勝者の名前と、切り替えられるときだけ切り替えのキーを出す。
+			const auto* Watched = Mine && Mine->IsCelebrating() ? nullptr : PC->GetResultViewCharacter();
+			if (Watched)
+			{
+				const bool bTeamWon = ResultPlayer && ((ResultPlayer->Team == ETBTeam::Toy && MatchState.Winner == ETBWinner::Toys) ||
+				                                       (ResultPlayer->Team == ETBTeam::Human && MatchState.Winner == ETBWinner::Humans));
+				const int32 Count = PC->ResultViewCandidates().Num();
+				View.bSpectate = true;
+				View.bSpectateMany = Count > 1;
+				View.SpectateLine = FString::Format(TBText::Literal(TEXT("Canvas.Spectating")),
+				    {bTeamWon ? TEXT("") : TBText::Literal(TEXT("Canvas.NextTime")), *Watched->TBPS()->GetPlayerName()});
+				if (Count > 1)
+					View.SpectateHint = FString::Format(TBText::Literal(TEXT("Canvas.NextPlayer")), {*TB::KeyLabel(PC, TB::Keys::ResultsNext)});
+			}
+		}
+		Show();
 	}
-	const FString Status = MatchState.bTravelPending ? TBText::Literal(TEXT("Canvas.TravelLobby")) :
-	    FString::Format(TBText::Literal(TEXT("Canvas.LobbySeconds")), {Seconds});
-	DrawFittedText(Status, TBPaper::Muted, X + 40 * S, 95 * S, 600 * S, .87f * S, false, true);
-	auto* PC = Cast<ATBController>(GetOwningPlayerController());
-	if (MatchState.Phase != ETBPhase::Results || !PC) return;
-	const float Y = 168 * S;
-	const auto* Mine = PC->GetPawn<ATBCharacter>();
-	if (Mine && Mine->IsCelebrating())
+}
+
+UTBHudResults* ATBHUD::EnsureResultsWidget()
+{
+	if (ResultsWidget) return ResultsWidget;
+	if (bResultsWidgetFailed) return nullptr;
+	ResultsWidget = UTBHudResults::Create(GetOwningPlayerController());
+	if (!ResultsWidget)
 	{
-		// Winners keep their own character in view without an extra instruction panel.
-		return;
+		bResultsWidgetFailed = true;
+		return nullptr;
 	}
-	// 観戦中は、映している勝者の名前と、切り替えられるときだけ切り替えのキーを出す。
-	const auto* Watched = PC->GetResultViewCharacter();
-	if (!Watched) return;
-	const bool bTeamWon = ResultPlayer && ((ResultPlayer->Team == ETBTeam::Toy && MatchState.Winner == ETBWinner::Toys) ||
-	                                       (ResultPlayer->Team == ETBTeam::Human && MatchState.Winner == ETBWinner::Humans));
-	const int32 Count = PC->ResultViewCandidates().Num();
-	PaperPanel(TBPaper::Cream, X, Y, 680 * S, (Count > 1 ? 78 : 48) * S);
-	DrawFittedText(FString::Format(TBText::Literal(TEXT("Canvas.Spectating")), {bTeamWon ? TEXT("") : TBText::Literal(TEXT("Canvas.NextTime")), *Watched->TBPS()->GetPlayerName()}),
-	         TBPaper::Ink, X + 24 * S, Y + 13 * S, 632 * S, S);
-	if (Count > 1)
-		DrawText(FString::Format(TBText::Literal(TEXT("Canvas.NextPlayer")), {*TB::KeyLabel(PC, TB::Keys::ResultsNext)}), TBPaper::Muted, X + 24 * S, Y + 42 * S,
-		         PaperFont, .8f * S);
+	ResultsWidget->AddToViewport(52);
+	return ResultsWidget;
 }
 
 void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller)
@@ -488,43 +368,33 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	const float U = FMath::Min(W / 1600.f, H / 900.f);
 	const float ActionW = 222 * U, ActionH = 40 * U;
 	const float ActionX = (W - ActionW) * .5f, ActionY = H * .878f - ActionH;
-	TGuardValue<bool> SubtitleText(bDrawingMatchSubtitles, true);
-	const FLinearColor Ink = FLinearColor::FromSRGBColor(FColor(255, 249, 223));
-	const FLinearColor Gold = FLinearColor::FromSRGBColor(FColor(255, 220, 136));
-	const FLinearColor Mint = FLinearColor::FromSRGBColor(FColor(176, 228, 216));
-	const FLinearColor Alert = FLinearColor::FromSRGBColor(FColor(255, 164, 138));
 	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
 	if (Controller.ShouldHidePreparationView())
 	{
-		if (!Controller.IsShowingEntranceApproach()) DrawRect(FLinearColor::Black, 0, 0, W, H);
-		const FString Wait = Player && Player->Team == ETBTeam::Human && MatchState.HidePreparation.bValid && MatchState.HidePreparation.bHiding
+		// 準備中の黒と文字は WBP_HudBlackout。入場の道を見せている間は黒くせず、残り秒の帯だけ出す。
+		const bool bEntrance = Controller.IsShowingEntranceApproach();
+		const FString Text = bEntrance
+		    ? FString::Format(TBText::Literal(TEXT("Canvas.EntranceSeconds")), {FMath::CeilToInt(MatchState.HideRemaining())})
+		    : Player && Player->Team == ETBTeam::Human && MatchState.HidePreparation.bValid && MatchState.HidePreparation.bHiding
 		    ? FString::Format(TBText::Literal(TEXT("Canvas.WaitHide")), {FMath::CeilToInt(MatchState.HideRemaining())})
-		    : TBText::Literal(TEXT("Canvas.Preparing"));
-		if (Controller.IsShowingEntranceApproach())
+		    : TBText::String(TEXT("Canvas.Preparing"));
+		if (UTBHudBlackout* Blackout = EnsureBlackoutWidget())
 		{
-			DrawSubtitleShade(W * .5f - 230 * S, H - 92 * S, 460 * S, 44 * S);
-			DrawFittedText(FString::Format(TBText::Literal(TEXT("Canvas.EntranceSeconds")), {FMath::CeilToInt(MatchState.HideRemaining())}),
-			    Ink, W * .5f - 218 * S, H - 76 * S, 436 * S, S, true, true);
+			Blackout->ShowPreparation(bEntrance, Text);
+			bBlackoutWanted = true;
 		}
-		else DrawText(Wait, TBPaper::Cream, W * .5f - 220 * S, H * .5f, PaperFont, 1.3f * S);
 		return;
 	}
 	DrawGazeEffects(Controller);
+	// 帯・進行バー・救助・説得・お知らせ・照準は WBP_HudMatchCues。ここは中身を集めて渡すだけ。
+	FTBHudCues Cues;
+	// 3D の案内札が帯と重ならないよう、帯の下端だけ数える。
 	float BannerY = 128 * S;
-	auto Banner = [&](const FString& Label, FLinearColor Color)
-	{
-		const float TextScale = .9f * S;
-		float TW = 0, TH = 0;
-		GetTextSize(Label, TW, TH, HeadingFont, TextScale);
-		const float Width = FMath::Min(520 * S, TW + 38 * S);
-		const float Left = (W - Width) * .5f;
-		DrawSubtitleShade(Left, BannerY, Width, 34 * S);
-		DrawFittedText(Label, Color, Left + 12 * S, BannerY + 11 * S,
-		    Width - 24 * S, TextScale, true, true);
-		BannerY += 42 * S;
-	};
 	if (MatchState.IsPreparing())
-		Banner(FString::Format(TBText::Literal(TEXT("Canvas.HideSeconds")), {FMath::CeilToInt(MatchState.HideRemaining())}), Gold);
+	{
+		Cues.HideBanner = FString::Format(TBText::Literal(TEXT("Canvas.HideSeconds")), {FMath::CeilToInt(MatchState.HideRemaining())});
+		BannerY += 42 * S;
+	}
 	const bool Child = Player && Player->Team == ETBTeam::Human;
 	const auto* LocalCharacter = Controller.GetPawn<ATBCharacter>();
 	// Keep destination labels in the constrained camera Canvas, including letterboxed views.
@@ -540,7 +410,9 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	    (Child && LocalCharacter->StoreStarted >= 0 && LocalCharacter->HasCarriedToy())))
 		GuidePanels.Emplace(FVector2D(ActionX - 10 * U, ActionY - 8 * U),
 		    FVector2D(ActionX + ActionW + 6 * U, ActionY + ActionH + 4 * U));
-	auto DirectionCue = [&](const FVector& Destination, const TCHAR* LabelKey, FLinearColor Color,
+	// 案内札の見た目は WBP_HudGuides。ここは置き場所を決めて、目的地ごとの札に渡すだけ。
+	TOptional<FTBHudGuideLayout> MomGuide, BoxGuide, ExitGuide;
+	auto DirectionCue = [&](const FVector& Destination, const TCHAR* LabelKey, TOptional<FTBHudGuideLayout>& Out,
 	    float EdgeLane, bool bReached, const FString& Detail = FString())
 	{
 		if (!LocalCharacter || MatchState.IsPreparing() || Destination.ContainsNaN()) return;
@@ -582,80 +454,36 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 			}
 		}
 		GuidePanels.Emplace(FVector2D(X, Y), FVector2D(X + Width, Y + Height));
-		auto Stroke = [&](FVector2D A, FVector2D B, float Thickness, FLinearColor Tint)
-		{
-			const FVector2D Along = (B - A).GetSafeNormal();
-			const FVector2D Across(-Along.Y * Thickness * .5f, Along.X * Thickness * .5f);
-			DrawSmoothPolygon({A - Across, A + Across, B + Across, B - Across}, Tint);
-		};
-		auto Dot = [&](FVector2D Center, float Radius, FLinearColor Tint)
-		{
-			TArray<FVector2D> Points;
-			Points.Reserve(24);
-			for (int32 I = 0; I < 24; ++I)
-			{
-				const float Angle = I * UE_TWO_PI / 24;
-				Points.Add(Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius);
-			}
-			DrawSmoothPolygon(Points, Tint);
-		};
-		if (bAnchored)
-		{
-			const FVector2D Join(FMath::Clamp(Pin.X, double(X + 12 * S), double(X + Width - 12 * S)),
-			    Pin.Y < Y ? Y : Y + Height);
-			Stroke(Pin, Join, 1.4f * S, Color.CopyWithNewOpacity(.65f));
-			if (bVerticalEdge)
-			{
-				const float Sign = Projected.Y < Pin.Y ? -1.f : 1.f;
-				const FVector2D Tip = Pin + FVector2D(0, 4 * Sign) * S;
-				Stroke(Pin + FVector2D(-6, -2 * Sign) * S, Tip, 3.5f * S, Color);
-				Stroke(Tip, Pin + FVector2D(6, -2 * Sign) * S, 3.5f * S, Color);
-				Dot(Tip, 1.75f * S, Color);
-			}
-			else
-			{
-				Dot(Pin, 4 * S, TBPaper::Outline);
-				Dot(Pin, 2.3f * S, Color);
-			}
-		}
-		DrawSubtitleShade(X, Y, Width, Height, bAnchored ? ESubtitleShade::Center : ESubtitleShade::Uniform);
-		float TextX = X + 8 * U, TextWidth = Width - 16 * U;
-		if (!bAnchored && !bReached)
-		{
-			const FVector2D Center(X + (bLeft ? 13 * U : Width - 13 * U), Y + Height * .5f);
-			const float Sign = bLeft ? -1.f : 1.f;
-			const FVector2D Tip = Center + FVector2D(4 * Sign, 0) * U;
-			Stroke(Center + FVector2D(-2 * Sign, -5) * U, Tip, 3 * U, Color);
-			Stroke(Tip, Center + FVector2D(-2 * Sign, 5) * U, 3 * U, Color);
-			if (bLeft) TextX += 17 * U;
-			TextWidth -= 17 * U;
-		}
-		DrawFittedText(Label, Ink, TextX, Y + (Detail.IsEmpty() ? 15 : 11) * U,
-		    TextWidth, .81f * U, true, true);
-		if (!Detail.IsEmpty())
-			DrawFittedText(Detail, Ink, X + 7 * U, Y + 31 * U, Width - 14 * U, .73f * U, false, true);
+		FTBHudGuideLayout& Guide = Out.Emplace();
+		Guide.Panel = FVector2D(X, Y);
+		Guide.Size = FVector2D(Width, Height);
+		Guide.bAnchored = bAnchored;
+		Guide.Pin = Pin;
+		Guide.Join = FVector2D(FMath::Clamp(Pin.X, double(X + 12 * S), double(X + Width - 12 * S)), Pin.Y < Y ? Y : Y + Height);
+		Guide.bVerticalEdge = bVerticalEdge;
+		Guide.EdgeSign = Projected.Y < Pin.Y ? -1.f : 1.f;
+		Guide.bArrowLeft = !bAnchored && !bReached && bLeft;
+		Guide.bArrowRight = !bAnchored && !bReached && !bLeft;
+		Guide.Label = Label;
+		Guide.Detail = Detail;
 	};
 	if (const auto* Mom = ATBMomArrivalZone::FindActive(GetWorld()); Mom && !MatchState.IsPreparing())
 	{
 		const auto& Event = Mom->State;
-		const FLinearColor Warning = Alert;
-		Banner(FString::Format(TBText::Literal(TEXT("Canvas.MomSeconds")), {FMath::CeilToInt(Event.Remaining)}), Warning);
+		Cues.MomBanner = FString::Format(TBText::Literal(TEXT("Canvas.MomSeconds")), {FMath::CeilToInt(Event.Remaining)});
+		BannerY += 42 * S;
 		if (Child)
 		{
 			if (Event.bOccupied)
 			{
 				GuidePanels.Emplace(FVector2D(W * .5f - 235 * S, H * .60f),
 				    FVector2D(W * .5f + 235 * S, H * .60f + 100 * S));
-				const float Left = W * .5f - 150 * S, Top = H * .60f;
-				DrawSubtitleShade(Left, Top, 300 * S, 70 * S);
-				DrawFittedText(FString::Format(TBText::Literal(TEXT("Canvas.Persuading")), {FString::Printf(TEXT("%.1f"), Event.Held), FString::Printf(TEXT("%.1f"), Event.RequiredHold)}),
-				    Ink, Left + 14 * S, Top + 12 * S, 272 * S, .85f * S, true);
-				DrawProgress(Event.Held / FMath::Max(.1f, Event.RequiredHold), Left + 14 * S, Top + 33 * S, 272 * S, 4 * S, Gold);
-				DrawFittedText(TBText::Literal(TEXT("Canvas.PersuadePause")), Ink, Left + 14 * S, Top + 52 * S, 272 * S, .72f * S);
+				Cues.Persuade = FString::Format(TBText::Literal(TEXT("Canvas.Persuading")), {FString::Printf(TEXT("%.1f"), Event.Held), FString::Printf(TEXT("%.1f"), Event.RequiredHold)});
+				Cues.PersuadeProgress = Event.Held / FMath::Max(.1f, Event.RequiredHold);
 			}
 			if (LocalCharacter)
 				DirectionCue(Mom->GetActorLocation() + FVector(0, 0, 60), TEXT("Canvas.MomDestination"),
-				    Warning, .36f, Mom->ContainsHuman(*LocalCharacter));
+				    MomGuide, .36f, Mom->ContainsHuman(*LocalCharacter));
 		}
 	}
 	// Use a short, persistent objective. World feedback and emotes never displace it.
@@ -672,72 +500,24 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 		else
 			Objective = TEXT("Canvas.ToyObjective");
 	}
-	const FString Goal = TBText::String(Objective);
-	float GoalTextW = 0, GoalTextH = 0;
-	GetTextSize(Goal, GoalTextW, GoalTextH, HeadingFont, 1.04f * U);
-	const float GoalX = 28 * U, GoalY = H * .032f;
-	const float GoalW = FMath::Clamp(GoalTextW + 32 * U, 200 * U, 384 * U);
-	const FLinearColor TeamColor = Child ? Mint : FLinearColor::FromSRGBColor(FColor(255, 209, 136));
-	DrawSubtitleShade(GoalX - 8 * U, GoalY - 3 * U, GoalW + 16 * U, 53 * U, ESubtitleShade::Uniform);
-	DrawFittedText(TBText::String(Child ? TEXT("Canvas.Human") : TEXT("Canvas.Toy")), TeamColor,
-	    GoalX + 12 * U, GoalY + 9 * U, GoalW - 28 * U, .73f * U, true);
-	DrawFittedText(Goal, Ink, GoalX + 12 * U, GoalY + 30 * U, GoalW - 26 * U, 1.04f * U, true);
-
-	const int32 Seconds = FMath::Max(0, FMath::CeilToInt(MatchState.Remaining()));
-	const bool Urgent = Seconds <= 10;
-	const FString Clock = FString::Printf(TEXT("%02d:%02d"), Seconds / 60, Seconds % 60);
-	const float ClockX = W * .5f - 55 * U, ClockY = H * .027f;
-	DrawSubtitleShade(ClockX - 17 * U, ClockY - 5 * U, 144 * U, 44 * U);
-	DrawArt(TEXT("Icon_Hourglass"), ClockX + 5 * U, ClockY + 6 * U, 18 * U, 21 * U);
-	float ClockW = 0, ClockH = 0;
-	GetTextSize(Clock, ClockW, ClockH, NumericFont, 1.62f * U);
-	const float Fit = FMath::Min(1.f, 86 * U / FMath::Max(1.f, ClockW));
-	DrawText(Clock, Urgent ? Alert : Ink, ClockX + 30 * U, ClockY + 16 * U + (16.2f * U - ClockH * .5f) * Fit,
-	    NumericFont, 1.62f * U * Fit);
-
-	// Size the narrow counter to its widest live row (including custom NPC counts).
-	const int32 ToyTotal = MatchState.Settings.Toys + MatchState.Settings.NPCToys;
-	const float CountScale = 1.18f * U, TotalScale = .68f * U;
-	auto TallyWidth = [&](int32 Current, int32 Total)
+	// 目標の札・時計・集計は WBP_HudTopBar。ここは陣営・目標・数を渡すだけ。
+	if (UTBHudTopBar* TopBar = EnsureTopBarWidget())
 	{
-		float CurrentW = 0, TotalW = 0, TextH = 0;
-		GetTextSize(FString::FromInt(Current), CurrentW, TextH, NumericFont, CountScale);
-		GetTextSize(FString::Printf(TEXT("/ %d"), Total), TotalW, TextH, PaperFont, TotalScale);
-		return 43 * U + CurrentW + TotalW;
-	};
-	const float CountW = FMath::Max(TallyWidth(MatchState.Collected, MatchState.Settings.RequiredItems),
-	    TallyWidth(MatchState.BoxedCount, ToyTotal));
-	const float CountX = W - 27 * U - CountW, CountY = H * .032f;
-	auto Tally = [&](FName Icon, int32 Current, int32 Total, float RowY)
-	{
-		DrawArt(Icon, CountX + 3 * U, RowY, 23 * U, 23 * U);
-		const FString Value = FString::FromInt(Current);
-		float ValueWidth = 0, ValueHeight = 0;
-		GetTextSize(Value, ValueWidth, ValueHeight, NumericFont, CountScale);
-		const float ValueX = CountX + 32 * U;
-		DrawText(Value, Ink, ValueX, RowY + 12 * U, NumericFont, CountScale);
-		const float TotalX = ValueX + ValueWidth + 5 * U;
-		DrawFittedText(FString::Printf(TEXT("/ %d"), Total), FLinearColor::FromSRGBColor(FColor(227, 224, 200)), TotalX, RowY + 18 * U,
-		    CountX + CountW - TotalX, TotalScale);
-	};
-	DrawSubtitleShade(CountX - 12 * U, CountY - 4 * U, CountW + 22 * U, 65 * U, ESubtitleShade::Uniform);
-	Tally(TEXT("Icon_BatteryPickup"), MatchState.Collected, MatchState.Settings.RequiredItems, CountY + 2 * U);
-	Tally(MatchState.BoxedCount > 0 ? TEXT("Icon_ToyBoxFull") : TEXT("Icon_ToyBoxEmpty"), MatchState.BoxedCount,
-	    ToyTotal, CountY + 33 * U);
+		TopBar->Show(Child, Objective, FMath::Max(0, FMath::CeilToInt(MatchState.Remaining())), MatchState.Collected,
+		    MatchState.Settings.RequiredItems, MatchState.BoxedCount, MatchState.Settings.Toys + MatchState.Settings.NPCToys);
+		bTopBarWanted = true;
+	}
 	auto InteractionProgress = [&](const TCHAR* LabelKey, float Progress)
 	{
-		DrawSubtitleShade(ActionX - 23 * U, ActionY - 6 * U, ActionW + 46 * U, ActionH + 12 * U);
-		DrawFittedText(TBText::String(LabelKey), Ink, ActionX + 12 * U, ActionY + 12 * U, ActionW - 24 * U, .83f * U, true);
-		DrawProgress(Progress, ActionX + 12 * U, ActionY + 29 * U, ActionW - 24 * U, 4 * U, Gold);
+		Cues.Action = TBText::String(LabelKey);
+		Cues.ActionProgress = Progress;
 	};
 	if (LocalCharacter && LocalCharacter->ContactItem && !LocalCharacter->IsGazeFrozen())
 		InteractionProgress(TEXT("Canvas.Collecting"), LocalCharacter->ItemProgress);
 	if (Player && Player->Team == ETBTeam::Toy && MatchState.Box && MatchState.Box->Rescuers > 0)
 	{
-		DrawSubtitleShade(W * .5f - 150 * S, BannerY, 300 * S, 54 * S);
-		DrawFittedText(FString::Format(TBText::Literal(TEXT("Canvas.Rescuing")), {FMath::RoundToInt(MatchState.Box->RescueProgress * 100)}), Ink,
-		    W * .5f - 134 * S, BannerY + 14 * S, 268 * S, 1.05f * S, false, true);
-		DrawProgress(MatchState.Box->RescueProgress, W * .5f - 130 * S, BannerY + 38 * S, 260 * S, 4 * S, Mint);
+		Cues.Rescue = FString::Format(TBText::Literal(TEXT("Canvas.Rescuing")), {FMath::RoundToInt(MatchState.Box->RescueProgress * 100)});
+		Cues.RescueProgress = MatchState.Box->RescueProgress;
 	}
 	if (auto* Character = Cast<ATBCharacter>(Controller.GetPawn());
 	    Child && Character && !MatchState.IsPreparing() && Character->HasCarriedToy() &&
@@ -755,7 +535,7 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 		const FString Prompt = !Storing && NearBox
 		    ? FString::Format(TBText::Literal(TEXT("Canvas.StorePrompt")), {*InteractKey, FMath::RoundToInt(Duration)})
 		    : FString();
-		DirectionCue(BoxLocation + FVector(0, 0, 60), TEXT("Canvas.BoxDestination"), Mint,
+		DirectionCue(BoxLocation + FVector(0, 0, 60), TEXT("Canvas.BoxDestination"), BoxGuide,
 		    .52f, NearBox, Prompt);
 		if (Storing) InteractionProgress(TEXT("Canvas.StoreProgress"), Elapsed / Duration);
 	}
@@ -768,28 +548,116 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 			EscapeGuideExit = It ? *It : nullptr;
 		}
 		if (EscapeGuideExit.IsValid() && IsValid(EscapeGuideExit->ExitArea))
-			DirectionCue(EscapeGuideExit->ExitArea->GetComponentLocation(), TEXT("Canvas.ExitDestination"), Gold, .52f, false);
+			DirectionCue(EscapeGuideExit->ExitArea->GetComponentLocation(), TEXT("Canvas.ExitDestination"), ExitGuide, .52f, false);
 	}
-	if (Controller.bStuckHint)
+	Cues.bStuckHint = Controller.bStuckHint;
+	if (!Controller.Notice.IsEmpty()) Cues.Notice = TBText::TranslateNotice(Controller.Notice);
+	if (UTBHudMatchCues* MatchCues = EnsureCuesWidget())
 	{
-		DrawFittedText(TBText::Literal(TEXT("Canvas.StuckHelp")), Gold, 330 * S, H * .65f, W - 360 * S, S);
+		MatchCues->Show(Cues);
+		bCuesWanted = true;
 	}
-	if (!Controller.Notice.IsEmpty())
+	if (UTBHudGuides* Guides = EnsureGuidesWidget())
 	{
-		const FString Label = TBText::TranslateNotice(Controller.Notice);
-		float TW = 0, TH = 0;
-		GetTextSize(Label, TW, TH, PaperFont, .84f * S);
-		const float Width = FMath::Min(424 * S, TW + 30 * S);
-		const float X = W - Width - 20 * S, Y = H - 72 * S;
-		DrawSubtitleShade(X, Y, Width, 38 * S, ESubtitleShade::Uniform);
-		DrawFittedText(Label, Ink, X + 12 * S, Y + 14 * S, Width - 24 * S, .84f * S);
+		// 置き場所は Canvas のピクセルで決めたので、ウィジェットの単位（DPI で割った大きさ）に直して渡す。
+		const float ToLocal = 1.f / FMath::Max(UWidgetLayoutLibrary::GetViewportScale(this), .01f);
+		Guides->Show(MomGuide.GetPtrOrNull(), BoxGuide.GetPtrOrNull(), ExitGuide.GetPtrOrNull(), U, S, ToLocal);
+		bGuidesWanted = true;
 	}
-	DrawRect(TBPaper::PrintInk, W * .5f - 3 * S, H * .5f - 1 * S, 6 * S, 2 * S);
-	DrawRect(TBPaper::PrintInk, W * .5f - 1 * S, H * .5f - 3 * S, 2 * S, 6 * S);
 	if (CVarTBDebugHUD.GetValueOnGameThread() != 0)
 	{
 		DrawDebugHUD();
 	}
+}
+
+UTBHudTopBar* ATBHUD::EnsureTopBarWidget()
+{
+	if (TopBarWidget) return TopBarWidget;
+	if (bTopBarWidgetFailed) return nullptr;
+	TopBarWidget = UTBHudTopBar::Create(GetOwningPlayerController());
+	if (!TopBarWidget)
+	{
+		bTopBarWidgetFailed = true;
+		return nullptr;
+	}
+	// Canvas と同じく、カメラの縦横比を固定したときは黒帯の内側に置く。確認やポーズの画面より下に出る。
+	TopBarWidget->AddToPlayerScreen();
+	return TopBarWidget;
+}
+
+UTBHudMatchCues* ATBHUD::EnsureCuesWidget()
+{
+	if (CuesWidget) return CuesWidget;
+	if (bCuesWidgetFailed) return nullptr;
+	CuesWidget = UTBHudMatchCues::Create(GetOwningPlayerController());
+	if (!CuesWidget)
+	{
+		bCuesWidgetFailed = true;
+		return nullptr;
+	}
+	// 上の 3 つと同じく、黒帯の内側で、確認やポーズの画面より下に出す。
+	CuesWidget->AddToPlayerScreen();
+	return CuesWidget;
+}
+
+UTBHudLobby* ATBHUD::EnsureLobbyWidget()
+{
+	if (LobbyWidget) return LobbyWidget;
+	if (bLobbyWidgetFailed) return nullptr;
+	LobbyWidget = UTBHudLobby::Create(GetOwningPlayerController());
+	if (!LobbyWidget)
+	{
+		bLobbyWidgetFailed = true;
+		return nullptr;
+	}
+	// Canvas と同じ範囲に置く。ステージ設定の暗幕より上、参加者一覧・確認・オプションの画面より下に出る。
+	LobbyWidget->AddToPlayerScreen(1);
+	return LobbyWidget;
+}
+
+UTBHudStagePicker* ATBHUD::EnsureStagePickerWidget()
+{
+	if (StagePickerWidget) return StagePickerWidget;
+	if (bStagePickerWidgetFailed) return nullptr;
+	StagePickerWidget = UTBHudStagePicker::Create(GetOwningPlayerController());
+	if (!StagePickerWidget)
+	{
+		bStagePickerWidgetFailed = true;
+		return nullptr;
+	}
+	// 暗幕がロビーの見出しと上のボタンの下に入るよう、ロビー（1）より下に置く。-1 は「いちばん上に足す」の意味になるので使わない。
+	StagePickerWidget->AddToPlayerScreen(0);
+	return StagePickerWidget;
+}
+
+UTBHudGuides* ATBHUD::EnsureGuidesWidget()
+{
+	if (GuidesWidget) return GuidesWidget;
+	if (bGuidesWidgetFailed) return nullptr;
+	GuidesWidget = UTBHudGuides::Create(GetOwningPlayerController());
+	if (!GuidesWidget)
+	{
+		bGuidesWidgetFailed = true;
+		return nullptr;
+	}
+	// 上の 3 つと同じく、黒帯の内側に置く（置き場所も黒帯の内側のピクセルで決めている）。
+	GuidesWidget->AddToPlayerScreen();
+	return GuidesWidget;
+}
+
+UTBHudBlackout* ATBHUD::EnsureBlackoutWidget()
+{
+	if (BlackoutWidget) return BlackoutWidget;
+	if (bBlackoutWidgetFailed) return nullptr;
+	BlackoutWidget = UTBHudBlackout::Create(GetOwningPlayerController());
+	if (!BlackoutWidget)
+	{
+		bBlackoutWidgetFailed = true;
+		return nullptr;
+	}
+	// Canvas と同じく黒帯の内側に置き、黒の上に出ていた他の UMG を隠さないよう一番下にする。
+	BlackoutWidget->AddToPlayerScreen(-10);
+	return BlackoutWidget;
 }
 
 void ATBHUD::BeginPlay()
@@ -797,68 +665,14 @@ void ATBHUD::BeginPlay()
 	Super::BeginPlay();
 	PaperFont = TBPaper::Font(this);
 	HeadingFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
-	NumericFont = TBPaper::Font(this, TBPaper::EFontRole::Numeric);
-	// Feather the background behind centered subtitles such as the clock and action progress.
-	constexpr int32 MaskSize = 64;
-	TArray64<uint8> MaskPixels;
-	MaskPixels.SetNumUninitialized(MaskSize * MaskSize * 4);
-	for (int32 Y = 0; Y < MaskSize; ++Y)
-	{
-		for (int32 X = 0; X < MaskSize; ++X)
-		{
-			const FVector2D Position(2.f * X / (MaskSize - 1) - 1.f, 2.f * Y / (MaskSize - 1) - 1.f);
-			const float Opacity = 1.f - FMath::SmoothStep(.2f, 1.f, float(Position.Size()));
-			const int32 Pixel = 4 * (Y * MaskSize + X);
-			MaskPixels[Pixel] = MaskPixels[Pixel + 1] = MaskPixels[Pixel + 2] = 255;
-			MaskPixels[Pixel + 3] = FMath::RoundToInt(255 * Opacity);
-		}
-	}
-	MatchSubtitleMask = UTexture2D::CreateTransient(MaskSize, MaskSize, PF_B8G8R8A8, NAME_None, MaskPixels);
-	if (MatchSubtitleMask)
-	{
-		MatchSubtitleMask->Filter = TF_Bilinear;
-		MatchSubtitleMask->AddressX = MatchSubtitleMask->AddressY = TA_Clamp;
-		MatchSubtitleMask->UpdateResource();
-	}
-	// A single filtered tile draws the print grain at any screen size without per-dot draw calls.
-	TArray64<uint8> Dot;
-	constexpr int32 Side = 16;
-	Dot.SetNumUninitialized(Side * Side * 4);
-	for (int32 V = 0; V < Side; ++V)
-		for (int32 U = 0; U < Side; ++U)
-		{
-			const int32 Offset = (V * Side + U) * 4;
-			Dot[Offset] = Dot[Offset + 1] = Dot[Offset + 2] = 255;
-			const float Radius = FVector2D(U - 7.5f, V - 7.5f).Size();
-			Dot[Offset + 3] = FMath::RoundToInt(255.f * FMath::Clamp(2.5f - Radius, 0.f, 1.f));
-		}
-	if (UTexture2D* Tile = UTexture2D::CreateTransient(Side, Side, PF_B8G8R8A8, NAME_None, Dot))
-	{
-		Tile->Filter = TF_Bilinear;
-		Tile->UpdateResource();
-		ArtTextures.Add(TEXT("RoomHalftone"), Tile);
-	}
-	PaperTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/PaperClub/Panel.Panel"));
-	const TCHAR* Names[] = {TEXT("Icon_Hourglass"), TEXT("Icon_Crown"), TEXT("Icon_BatteryPickup"),
-	    TEXT("Icon_ToyBoxEmpty"), TEXT("Icon_ToyBoxFull"), TEXT("Tape_Cream"),
-	    TEXT("PauseReset"), TEXT("PauseResume"), TEXT("PausePlayers"),
-	    TEXT("StagePreview_Demo"), TEXT("StagePreview_House")};
-	for (const TCHAR* Name : Names)
-	{
-		if (auto* Texture = TBPaper::Art(Name))
-			ArtTextures.Add(FName(Name), Texture);
-	}
 }
 
-void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font, float Scale,
-                      bool ScalePosition, bool Outlined)
+void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font, float Scale)
 {
 	if (!Canvas || Scale <= 0.f) return;
 	UFont* Face = Font ? Font : PaperFont.Get();
 	if (!Face) return;
-	if (ScalePosition) { X *= Scale; Y *= Scale; }
 	// Rasterize at the displayed size, instead of enlarging a cached 14pt glyph.
-	// Keep the authored baseline and dimensions used by the fitted-text layout.
 	const float Points = Face->LegacyFontSize * Scale;
 	// Small Japanese glyphs lose strokes if hinted into a tiny atlas cell. Sample a
 	// larger glyph at the same layout size and align the baseline to an output pixel.
@@ -866,271 +680,5 @@ void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y,
 	FCanvasTextItem Item(FVector2D(FMath::RoundToFloat(X), FMath::RoundToFloat(Y - 10.f * Scale)), FText::FromString(Text),
 	    FSlateFontInfo(Face, RasterPoints), Color);
 	Item.Scale = FVector2D(Points / RasterPoints);
-	if (bDrawingMatchSubtitles)
-	{
-		const float Offset = FMath::Max(1.f, FMath::Min(Canvas->ClipX / 1600.f, Canvas->ClipY / 900.f));
-		Item.EnableShadow(FLinearColor(.006f, .012f, .01f, .95f), FVector2D(Offset, Offset));
-	}
-	Item.bOutlined = Outlined;
-	Item.OutlineColor = TBPaper::Ink.CopyWithNewOpacity(Color.A);
 	Canvas->DrawItem(Item);
-}
-
-void ATBHUD::DrawArt(FName Name, float X, float Y, float W, float H, FLinearColor Tint)
-{
-	const auto* Found = ArtTextures.Find(Name);
-	if (!Found || !*Found || W <= 0 || H <= 0) return;
-	UTexture2D* Texture = Found->Get();
-	const float Scale = FMath::Min(W / FMath::Max(1, Texture->GetSizeX()), H / FMath::Max(1, Texture->GetSizeY()));
-	const float AW = Texture->GetSizeX() * Scale, AH = Texture->GetSizeY() * Scale;
-	// Some illustrations touch the source border. Sample inside the displayed mip to prevent wrap bleed.
-	const float InsetU = .5f / FMath::Max(2.f, FMath::Min(AW, float(Texture->GetSizeX())));
-	const float InsetV = .5f / FMath::Max(2.f, FMath::Min(AH, float(Texture->GetSizeY())));
-	DrawTexture(Texture, X + (W - AW) * .5f, Y + (H - AH) * .5f, AW, AH,
-	    InsetU, InsetV, 1.f - 2.f * InsetU, 1.f - 2.f * InsetV, Tint);
-}
-
-void ATBHUD::DrawFittedText(const FString& Text, FLinearColor Color, float X, float Y, float Width,
-                           float Scale, bool Heading, bool Center, bool Outlined)
-{
-	UFont* Font = Heading && HeadingFont ? HeadingFont.Get() : PaperFont.Get();
-	float TW = 0, TH = 0;
-	GetTextSize(Text, TW, TH, Font, Scale);
-	const float Fit = FMath::Min(1.f, Width / FMath::Max(1.f, TW));
-	DrawText(Text, Color, X + (Center ? (Width - TW * Fit) * .5f : 0.f), Y, Font, Scale * Fit, false, Outlined);
-}
-
-void ATBHUD::DrawLobbyRetryButton(float X, float Y, float Scale)
-{
-	const FName Id(TEXT("RetryLobbyReturn"));
-	const float Width = 632 * Scale, Height = 44 * Scale;
-	float MouseX = 0, MouseY = 0;
-	const auto* PC = GetOwningPlayerController();
-	const bool Hovered = PC && PC->GetMousePosition(MouseX, MouseY) &&
-	    MouseX >= X && MouseX < X + Width && MouseY >= Y && MouseY < Y + Height;
-	const bool Pressed = Hovered && PC->IsInputKeyDown(EKeys::LeftMouseButton);
-	const double Age = GetWorld()->GetTimeSeconds() - LastButtonClickTime;
-	const bool JustClicked = LastClickedButton == Id && Age >= 0 && Age < .14;
-	const float Lift = (Pressed || JustClicked ? -1.5f : Hovered ? 1.25f : 0.f) * Scale;
-	const FLinearColor Fill = Hovered && !Pressed ? FMath::Lerp(TBPaper::Gold, TBPaper::Paper, .16f) : TBPaper::Gold;
-	PaperSign(Fill, X, Y - Lift, Width, Height);
-
-	const FString Label = TBText::Literal(TEXT("Canvas.RetryLobby"));
-	const float TextScale = 1.05f * Scale;
-	float TextWidth = 0, TextHeight = 0;
-	GetTextSize(Label, TextWidth, TextHeight, HeadingFont, TextScale);
-	const float Fit = FMath::Min(1.f, (Width - 24 * Scale) / FMath::Max(1.f, TextWidth));
-	DrawText(Label, TBPaper::Ink, X + (Width - TextWidth * Fit) * .5f,
-	    Y + (Height - TextHeight * Fit) * .5f + 10 * TextScale * Fit - Lift, HeadingFont, TextScale * Fit);
-	AddHitBox(FVector2D(X, Y), FVector2D(Width, Height), Id, true);
-}
-
-void ATBHUD::DrawProgress(float Value, float X, float Y, float W, float H, FLinearColor Color)
-{
-	DrawRect(FLinearColor::FromSRGBColor(FColor(227, 230, 204, 122)), X, Y, W, H);
-	const float Fill = FMath::Clamp(Value, 0.f, 1.f) * W;
-	if (Fill > 0.f) DrawRect(Color, X, Y, Fill, H);
-}
-
-void ATBHUD::PaperPanel(FLinearColor Tint, float X, float Y, float W, float H)
-{
-	if (W <= 0 || H <= 0) return;
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	auto Layer = [&](FLinearColor Color, float LX, float LY, float LW, float LH)
-	{
-		if (!PaperTexture)
-		{
-			DrawRect(Color, LX, LY, LW, LH);
-			return;
-		}
-		const float Edge = FMath::Min(16.f * S, FMath::Min(LW, LH) * .3f);
-		const float PX[] = {LX, LX + Edge, LX + LW - Edge, LX + LW};
-		const float PY[] = {LY, LY + Edge, LY + LH - Edge, LY + LH};
-		const float UV[] = {.04f, .25f, .70f, .93f};
-		for (int32 Row = 0; Row < 3; ++Row)
-			for (int32 Col = 0; Col < 3; ++Col)
-				DrawTexture(PaperTexture, PX[Col], PY[Row], PX[Col + 1] - PX[Col], PY[Row + 1] - PY[Row], UV[Col], UV[Row],
-				    UV[Col + 1] - UV[Col], UV[Row + 1] - UV[Row], Color);
-	};
-	FLinearColor Shadow = TBPaper::Shadow, Outline = TBPaper::Outline;
-	Shadow.A *= Tint.A;
-	Outline.A *= Tint.A;
-	Layer(Shadow, X + 2 * S, Y + 5 * S, W, H);
-	Layer(Outline, X, Y, W, H);
-	const float Border = FMath::Min(3.f * S, FMath::Min(W, H) * .08f);
-	Layer(Tint, X + Border, Y + Border, W - 2 * Border, H - 2 * Border);
-}
-
-void ATBHUD::DrawSubtitleShade(float X, float Y, float W, float H, ESubtitleShade Shade)
-{
-	if (W <= 0.f || H <= 0.f) return;
-	if (Shade == ESubtitleShade::Uniform)
-		DrawRect(FLinearColor::FromSRGBColor(FColor(16, 35, 32, 66)), X, Y, W, H);
-	else if (MatchSubtitleMask)
-		DrawTexture(MatchSubtitleMask, X, Y, W, H, 0.f, 0.f, 1.f, 1.f, FLinearColor::FromSRGBColor(FColor(16, 35, 32, 198)));
-}
-
-void ATBHUD::PaperSign(FLinearColor Fill, float X, float Y, float W, float H)
-{
-	if (!Canvas || W <= 0.f || H <= 0.f) return;
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	// The title's illustrated buttons are gently bowed paper labels. Keep all text live.
-	static const TArray<FVector2D> Edge = []
-	{
-		TArray<FVector2D> Points;
-		// Match the shallow, continuous outline used by the menu sign.
-		FVector2D Start(.013, .063);
-		Points.Add(Start);
-		auto Curve = [&](FVector2D Control, FVector2D End, int32 Steps)
-		{
-			for (int32 Step = 1; Step <= Steps; ++Step)
-			{
-				const float T = float(Step) / Steps, U = 1.f - T;
-				Points.Add(U * U * Start + 2 * U * T * Control + T * T * End);
-			}
-			Start = End;
-		};
-		Curve({.483, .125}, {.979, 0}, 12);
-		Curve({.988, 0}, {.988, .047}, 4);
-		Curve({.992, .46}, {.996, .859}, 2);
-		Curve({.996, .891}, {.988, .891}, 4);
-		Curve({.492, .984}, {.009, .906}, 12);
-		Curve({0, .906}, {0, .875}, 4);
-		Curve({.002, .49}, {.004, .110}, 2);
-		Curve({.004, .063}, Points[0], 4);
-		return Points;
-	}();
-	auto Layer = [&](FLinearColor Color, float LX, float LY, float LW, float LH, bool Shade = false)
-	{
-		TArray<FVector2D> Points;
-		Points.Reserve(Edge.Num());
-		for (const FVector2D& Point : Edge) Points.Emplace(LX + Point.X * LW, LY + Point.Y * LH);
-		DrawSmoothPolygon(Points, Color, Shade);
-	};
-	const float Border = FMath::Min(2.f * S, FMath::Min(W, H) * .09f);
-	Layer(TBPaper::Outline.CopyWithNewOpacity(.82f * Fill.A), X + S, Y + 2.5f * S, W, H);
-	Layer(TBPaper::Outline.CopyWithNewOpacity(Fill.A), X, Y, W, H);
-	const FLinearColor Stock = Fill == TBPaper::Teal ? FLinearColor::FromSRGBColor(FColor(128, 203, 188)) :
-	    Fill == TBPaper::Cream ? FLinearColor::FromSRGBColor(FColor(250, 232, 194)) : Fill;
-	Layer(Stock, X + Border, Y + Border, W - 2 * Border, H - 2 * Border, true);
-}
-
-// Canvas triangles do not inherit the scene's AA. A one-pixel coverage fringe keeps
-// the authored curved edge sharp without stair steps or overlapping translucent corners.
-// Callers supply an ordered outline whose centre sees every edge (rounded cards / bowed labels).
-void ATBHUD::DrawSmoothPolygon(const TArray<FVector2D>& Points, FLinearColor Color, bool ShadePaper)
-{
-	if (!Canvas || Color.A <= 0.f || Points.Num() < 3) return;
-	TArray<FVector2D, TInlineAllocator<64>> Boundary;
-	for (const FVector2D& Point : Points)
-	{
-		if (Boundary.IsEmpty() || !Point.Equals(Boundary.Last(), .001f)) Boundary.Add(Point);
-	}
-	if (Boundary.Num() > 1 && Boundary[0].Equals(Boundary.Last(), .001f)) Boundary.Pop(EAllowShrinking::No);
-	const int32 Count = Boundary.Num();
-	if (Count < 3) return;
-	FVector2D Center = FVector2D::ZeroVector;
-	double Area = 0;
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const FVector2D& A = Boundary[Index];
-		const FVector2D& B = Boundary[(Index + 1) % Count];
-		Center += A;
-		Area += A.X * B.Y - B.X * A.Y;
-	}
-	if (FMath::IsNearlyZero(Area)) return;
-	Center /= Count;
-	const float Direction = Area > 0 ? 1.f : -1.f;
-	TArray<FVector2D, TInlineAllocator<64>> Normals, Inner, Outer;
-	Normals.SetNumUninitialized(Count);
-	Inner.SetNumUninitialized(Count);
-	Outer.SetNumUninitialized(Count);
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const FVector2D Edge = (Boundary[(Index + 1) % Count] - Boundary[Index]).GetSafeNormal();
-		Normals[Index] = FVector2D(Edge.Y, -Edge.X) * Direction;
-	}
-	// Positions are already in viewport pixels: keep coverage independent of UI scale.
-	constexpr float HalfFringe = .65f;
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const FVector2D Miter = (Normals[(Index + Count - 1) % Count] + Normals[Index]).GetSafeNormal();
-		const double Projection = FMath::Max(.5, FVector2D::DotProduct(Miter, Normals[Index]));
-		const FVector2D Offset = Miter * (HalfFringe / Projection);
-		Inner[Index] = Boundary[Index] - Offset;
-		Outer[Index] = Boundary[Index] + Offset;
-	}
-	TArray<FCanvasUVTri> Triangles;
-	Triangles.Reserve(Count * 3);
-	auto Add = [&](FVector2D A, FVector2D B, FVector2D C, FLinearColor CA, FLinearColor CB, FLinearColor CC)
-	{
-		FCanvasUVTri& Triangle = Triangles.AddDefaulted_GetRef();
-		Triangle.V0_Pos = A; Triangle.V1_Pos = B; Triangle.V2_Pos = C;
-		Triangle.V0_UV = Triangle.V1_UV = Triangle.V2_UV = FVector2D::ZeroVector;
-		Triangle.V0_Color = CA; Triangle.V1_Color = CB; Triangle.V2_Color = CC;
-	};
-	// A small variation across the face follows the painted paper without adding a texture seam.
-	double Top = 0, Height = 1;
-	if (ShadePaper)
-	{
-		const FBox2D Bounds(Boundary.GetData(), Count);
-		Top = Bounds.Min.Y;
-		Height = FMath::Max(1.0, Bounds.GetSize().Y);
-	}
-	auto FaceColor = [&](double Y)
-	{
-		if (!ShadePaper) return Color;
-		const float T = FMath::Clamp(float((Y - Top) / Height), 0.f, 1.f);
-		return FMath::Lerp(FMath::Lerp(Color, TBPaper::Paper, .11f), FMath::Lerp(Color, TBPaper::Ink, .09f), T)
-		    .CopyWithNewOpacity(Color.A);
-	};
-	const FLinearColor Middle = FaceColor(Center.Y);
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const int32 Next = (Index + 1) % Count;
-		const FLinearColor A = FaceColor(Inner[Index].Y), B = FaceColor(Inner[Next].Y);
-		Add(Center, Inner[Index], Inner[Next], Middle, A, B);
-		Add(Inner[Index], Outer[Index], Outer[Next], A, A.CopyWithNewOpacity(0), B.CopyWithNewOpacity(0));
-		Add(Inner[Index], Outer[Next], Inner[Next], A, B.CopyWithNewOpacity(0), B);
-	}
-	FCanvasTriangleItem Item(FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D::ZeroVector, GWhiteTexture);
-	Item.TriangleList = MoveTemp(Triangles);
-	Item.BlendMode = SE_BLEND_Translucent;
-	Canvas->DrawItem(Item);
-}
-
-// Reference UI uses a simple cream fill and a continuous brown rounded outline.
-void ATBHUD::RoundedPanel(FLinearColor Fill, float X, float Y, float W, float H, float Radius,
-                         float Border, FLinearColor Outline)
-{
-	if (!Canvas || W <= 0.f || H <= 0.f) return;
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	if (Outline.A <= 0.f) Outline = TBPaper::Outline;
-	auto Layer = [&](FLinearColor Color, float LX, float LY, float LW, float LH, float R)
-	{
-		R = FMath::Clamp(R, 0.f, FMath::Min(LW, LH) * .5f);
-		static const TArray<FVector2D> UnitArc = []
-		{
-			TArray<FVector2D> Result;
-			Result.Reserve(44);
-			for (int32 Corner = 0; Corner < 4; ++Corner)
-				for (int32 Segment = 0; Segment <= 10; ++Segment)
-				{
-					const float Angle = (-90.f + Corner * 90.f + Segment * 9.f) * PI / 180.f;
-					Result.Emplace(FMath::Cos(Angle), FMath::Sin(Angle));
-				}
-			return Result;
-		}();
-		TArray<FVector2D> Points;
-		Points.Reserve(44);
-		const FVector2D Centers[] = {{LX + LW - R, LY + R}, {LX + LW - R, LY + LH - R},
-		    {LX + R, LY + LH - R}, {LX + R, LY + R}};
-		for (int32 Corner = 0; Corner < 4; ++Corner)
-			for (int32 Segment = 0; Segment <= 10; ++Segment)
-				Points.Add(Centers[Corner] + UnitArc[Corner * 11 + Segment] * R);
-		DrawSmoothPolygon(Points, Color);
-	};
-	const float B = FMath::Min(Border * S, FMath::Min(W, H) * .25f);
-	if (B > 0.f) Layer(Outline, X, Y, W, H, Radius * S);
-	Layer(Fill, X + B, Y + B, W - 2 * B, H - 2 * B, FMath::Max(0.f, Radius * S - B));
 }

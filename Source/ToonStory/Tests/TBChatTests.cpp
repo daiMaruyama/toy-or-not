@@ -10,6 +10,7 @@
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "UI/TBChatBox.h"
+#include "UI/TBChatLine.h"
 #include "UI/TBHUD.h"
 #include "UI/TBUIText.h"
 #include "Core/TBChat.h"
@@ -137,7 +138,7 @@ bool FTBChatFadeLayoutTest::RunTest(const FString& Parameters)
 		if (Context.WorldType == EWorldType::Game) World = Context.World();
 	if (!World || !World->GetGameInstance()) return false;
 	auto* Log = World->GetGameInstance()->GetSubsystem<UTBChatLog>();
-	auto* Box = CreateWidget<UTBChatBox>(World->GetGameInstance());
+	auto* Box = UTBChatBox::Create(World->GetGameInstance());
 	if (!Log || !Box) return false;
 	Log->Clear();
 	Log->Add(TEXT("A"), TEXT("one"), false);
@@ -147,7 +148,7 @@ bool FTBChatFadeLayoutTest::RunTest(const FString& Parameters)
 	Box->RefreshLines(*Log, Shown);
 	Box->WidgetTree->ForEachWidget([&Rows](UWidget* Widget)
 	{
-		if (Cast<UHorizontalBox>(Widget)) Rows.Add(Widget);
+		if (Cast<UTBChatLine>(Widget)) Rows.Add(Widget);
 	});
 	TestEqual(TEXT("Both lines built"), Rows.Num(), 2);
 	for (UWidget* Row : Rows)
@@ -187,7 +188,7 @@ bool FTBChatClosedEntryTest::RunTest(const FString& Parameters)
 	for (const auto& Context : GEngine->GetWorldContexts())
 		if (Context.WorldType == EWorldType::Game) World = Context.World();
 	if (!World || !World->GetGameInstance()) return false;
-	auto* Box = CreateWidget<UTBChatBox>(World->GetGameInstance());
+	auto* Box = UTBChatBox::Create(World->GetGameInstance());
 	if (!TestNotNull(TEXT("Chat widget"), Box)) return false;
 	auto* Entry = Cast<UButton>(Box->WidgetTree->FindWidget(TEXT("OpenChatButton")));
 	if (!TestNotNull(TEXT("Closed chat has an opener"), Entry)) return false;
@@ -203,8 +204,16 @@ bool FTBChatClosedEntryTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("Chat entry caption"), Caption))
 	{
 		TestEqual(TEXT("Lobby entry explains how to start typing"), Caption->GetText().ToString(), TBText::String(TEXT("Root.Chat.EnterPrompt")));
+		// 結果画面で閉じているときは、小さい入り口に替わる。
+		auto* Compact = Cast<UButton>(Box->WidgetTree->FindWidget(TEXT("OpenChatCompactButton")));
+		const auto* CompactCaption = Compact ? Cast<UTextBlock>(Compact->GetContent()) : nullptr;
 		Box->SetResultsLayout(true);
-		TestEqual(TEXT("Collapsed results chat shows its shortcut"), Caption->GetText().ToString(), TBText::String(TEXT("Root.Chat.Open")));
+		if (TestNotNull(TEXT("Compact opener"), CompactCaption))
+		{
+			TestEqual(TEXT("Collapsed results chat shows its shortcut"), CompactCaption->GetText().ToString(), TBText::String(TEXT("Root.Chat.Open")));
+			TestEqual(TEXT("The compact opener is visible"), Compact->GetVisibility(), ESlateVisibility::Visible);
+			TestEqual(TEXT("The normal opener steps aside"), Entry->GetVisibility(), ESlateVisibility::Collapsed);
+		}
 		Box->SetResultsLayout(false);
 	}
 	// 独立したログを使い、実際の部屋の履歴には触らない。

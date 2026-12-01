@@ -48,12 +48,22 @@
 #include "UI/TBHUD.h"
 #include "UI/TBOptionsMenu.h"
 #include "UI/TBOptionsPages.h"
+#include "UI/TBPaperButtonWidget.h"
 #include "UI/TBPaperStyle.h"
+#include "UI/TBHudConfirm.h"
+#include "UI/TBHudPause.h"
+#include "UI/TBHudBlackout.h"
+#include "UI/TBHudGazeShade.h"
+#include "UI/TBHudGuides.h"
+#include "UI/TBHudLobby.h"
+#include "UI/TBHudStagePicker.h"
+#include "UI/TBHudMatchCues.h"
+#include "UI/TBHudTopBar.h"
+#include "UI/TBTitleChoice.h"
 #include "UI/TBTitleMenu.h"
 #include "UI/TBUIText.h"
 #include "UI/Loading/TBLoadingScreenSettings.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
-#include "GameFramework/HUDHitBox.h"
 #include "UnrealClient.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/Input/SButton.h"
@@ -302,20 +312,37 @@ namespace
 					const FIntPoint Size = GEngine->GameViewport->Viewport->GetSizeXY();
 					const double Scale = FMath::Min(Size.X / 1440., Size.Y / 810.);
 					const FVector2D Origin = (FVector2D(Size) - FVector2D(1440, 810) * Scale) * .5;
-					auto AtHeaderPosition = [&](FName Id, double CenterX)
+					// ロビーの見出しと上のボタンは WBP。ボタンの位置は、ウィジェットが実際に占める画面上の位置で見る。
+					TArray<UUserWidget*> Lobbies;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Lobbies, UTBHudLobby::StaticClass(), true);
+					const auto* Lobby = Lobbies.IsEmpty() ? nullptr : Cast<UTBHudLobby>(Lobbies[0]);
+					if (!Test->TestTrue(TEXT("Lobby header is shown"), Lobby && Lobby->IsVisible())) return true;
+					const FGeometry Root = Lobby->GetCachedGeometry();
+					const FVector2D ToLocal = FVector2D(Root.GetLocalSize()) / FVector2D(Size);
+					auto AtHeaderPosition = [&](const UTBTitleChoice* Part, double CenterX)
 					{
-						const auto* Hit = HUD->GetHitBoxWithName(Id);
-						return Hit && Hit->Contains(Origin + FVector2D(CenterX, 45) * Scale);
+						const FVector2D Absolute = Root.LocalToAbsolute((Origin + FVector2D(CenterX, 45) * Scale) * ToLocal);
+						return Part && Part->IsVisible() && Part->GetButton()->GetIsEnabled() &&
+						    Part->GetButton()->GetCachedGeometry().IsUnderLocation(Absolute);
 					};
 					if (!Test->TestTrue(TEXT("Lobby and stage keep Settings, Players and Leave in the same positions"),
-					        AtHeaderPosition(TEXT("OpenOptions"), 1135) && AtHeaderPosition(TEXT("Players"), 1230) &&
-					        AtHeaderPosition(TEXT("Leave"), 1349))) return true;
+					        AtHeaderPosition(Lobby->GetOptionsButton(), 1135) && AtHeaderPosition(Lobby->GetPlayersButton(), 1230) &&
+					        AtHeaderPosition(Lobby->GetLeaveButton(), 1349))) return true;
 				}
 				if (!bTitle && Step == 47)
 				{
-					if (!Test->TestNotNull(TEXT("Exit confirmation offers cancel"), HUD->GetHitBoxWithName(TEXT("CancelLeave"))) ||
-					    !Test->TestNotNull(TEXT("Exit confirmation offers confirm"), HUD->GetHitBoxWithName(TEXT("ConfirmLeave"))) ||
-					    !Test->TestNull(TEXT("Lobby controls are hidden behind the prompt"), HUD->GetHitBoxWithName(TEXT("Ready")))) return true;
+					// 確認ダイアログは WBP。見えている配置に、押せる戻るボタンと決定ボタンがある。
+					TArray<UUserWidget*> Dialogs;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Dialogs, UTBHudConfirm::StaticClass(), true);
+					const auto* Dialog = Dialogs.IsEmpty() ? nullptr : Cast<UTBHudConfirm>(Dialogs[0]);
+					if (!Test->TestTrue(TEXT("Exit confirmation is shown"), Dialog && Dialog->IsVisible()) ||
+					    !Test->TestTrue(TEXT("Exit confirmation offers cancel"), Dialog->GetCancelButton() && Dialog->GetCancelButton()->GetIsEnabled()) ||
+					    !Test->TestTrue(TEXT("Exit confirmation offers confirm"), Dialog->GetConfirmButton() && Dialog->GetConfirmButton()->GetIsEnabled())) return true;
+					// ロビーは WBP。確認の後ろでは、カーソルに反応しない。
+					TArray<UUserWidget*> Lobbies;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Lobbies, UTBHudLobby::StaticClass(), true);
+					if (!Test->TestTrue(TEXT("Lobby buttons ignore the cursor behind the prompt"),
+					        !Lobbies.IsEmpty() && Lobbies[0]->GetVisibility() == ESlateVisibility::HitTestInvisible)) return true;
 				}
 				if (!bTitle && Step == 9 &&
 				    !Test->TestTrue(TEXT("The loading capture contains the game's transition overlay"),
@@ -325,30 +352,65 @@ namespace
 					const FIntPoint Size = GEngine->GameViewport->Viewport->GetSizeXY();
 					const double Scale = FMath::Min(Size.X / 1600., Size.Y / 900.);
 					const FVector2D Origin = FVector2D(Size) * .5 - FVector2D(384, 246.5) * Scale;
-					const auto Covers = [&](FName Id, FVector2D Center)
+					// ポーズは WBP。ボタンの位置は、ウィジェットが実際に占める画面上の位置で見る。
+					TArray<UUserWidget*> Pauses;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Pauses, UTBHudPause::StaticClass(), true);
+					const auto* Pause = Pauses.IsEmpty() ? nullptr : Cast<UTBHudPause>(Pauses[0]);
+					if (!Test->TestTrue(TEXT("Pause menu is shown"), Pause && Pause->IsVisible())) return true;
+					const FGeometry Root = Pause->GetCachedGeometry();
+					const FVector2D ToLocal = FVector2D(Root.GetLocalSize()) / FVector2D(Size);
+					const auto Covers = [&](const UTBTitleChoice* Part, FVector2D Center)
 					{
-						const FHUDHitBox* Hit = HUD->GetHitBoxWithName(Id);
-						return Hit && Hit->Contains(Origin + Center * Scale);
+						const FVector2D Absolute = Root.LocalToAbsolute((Origin + Center * Scale) * ToLocal);
+						// 位置だけでなく、見えていて押せることも見る（押せないボタンでも位置は合ってしまう）。
+						return Part && Part->IsVisible() && Part->GetButton()->GetIsEnabled() &&
+						    Part->GetButton()->GetCachedGeometry().IsUnderLocation(Absolute);
 					};
 					if (!Test->TestTrue(TEXT("Reset, resume and players respond on their three hanging cards"),
-					        Covers(TEXT("Unstuck"), {150, 280}) && Covers(TEXT("Resume"), {384, 280}) &&
-					        Covers(TEXT("Players"), {618, 280})) ||
+					        Covers(Pause->GetResetCard(), {150, 280}) && Covers(Pause->GetResumeCard(), {384, 280}) &&
+					        Covers(Pause->GetPlayersCard(), {618, 280})) ||
 					    !Test->TestTrue(TEXT("Settings and leave respond in the pause footer"),
-					        Covers(TEXT("OpenOptions"), {548, 447}) && Covers(TEXT("Leave"), {675, 447}))) return true;
+					        Covers(Pause->GetOptionsButton(), {548, 447}) && Covers(Pause->GetLeaveButton(), {675, 447}))) return true;
 				}
 				if (!bTitle && (Step == 1 || Step == 2 || Step == 23))
 				{
 					const bool bNPCEnabled = Step != 1;
+					// ステージ設定は WBP。NPC の増減ボタンは、見えていて押せるかで見る（親が隠れていれば見えていない）。
+					TArray<UUserWidget*> Pickers;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Pickers, UTBHudStagePicker::StaticClass(), true);
+					const auto* Picker = Pickers.IsEmpty() ? nullptr : Cast<UTBHudStagePicker>(Pickers[0]);
+					if (!Test->TestTrue(TEXT("Stage settings are shown"), Picker && Picker->IsVisible())) return true;
+					auto Usable = [](const UTBTitleChoice* Part)
+					{
+						for (const UWidget* Widget = Part; Widget; Widget = Widget->GetParent())
+							if (!Widget->IsVisible()) return false;
+						return Part && Part->GetButton()->GetIsEnabled();
+					};
 					if (!Test->TestEqual(TEXT("NPC human controls appear only while enabled"),
-					    HUD->GetHitBoxWithName(TEXT("DraftMoreNPCHumans")) != nullptr, bNPCEnabled) ||
+					    Usable(Picker->GetMoreNPCHumansButton()), bNPCEnabled) ||
 					    !Test->TestEqual(TEXT("NPC toy controls appear only while enabled"),
-					    HUD->GetHitBoxWithName(TEXT("DraftMoreNPCToys")) != nullptr, bNPCEnabled)) return true;
-					if (!Test->TestNotNull(TEXT("Stage has the shared settings entry"), HUD->GetHitBoxWithName(TEXT("OpenOptions"))) ||
-					    !Test->TestNotNull(TEXT("Room can be left from the stage menu"), HUD->GetHitBoxWithName(TEXT("Leave")))) return true;
+					    Usable(Picker->GetMoreNPCToysButton()), bNPCEnabled)) return true;
 				}
 				if (!bTitle && ((Step >= 10 && Step <= 15 && Step != 12) || Step == 19 || Step == 21 || Step == 22 || Step >= 24) &&
 				    !Test->TestFalse(TEXT("HUD capture is not obscured by preparation masking"), PC->ShouldHidePreparationView()))
 					return true;
+				if (!bTitle && (Step == 10 || Step == 11 || Step == 19))
+				{
+					// 目標の札・時計・集計と、下と真ん中の札は WBP。試合中の撮影では出ている。
+					TArray<UUserWidget*> Bars, Cues;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Bars, UTBHudTopBar::StaticClass(), false);
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Cues, UTBHudMatchCues::StaticClass(), false);
+					if (!Test->TestTrue(TEXT("Match top bar is shown"), !Bars.IsEmpty() && Bars[0]->IsVisible()) ||
+					    !Test->TestTrue(TEXT("Match cues are shown"), !Cues.IsEmpty() && Cues[0]->IsVisible())) return true;
+				}
+				if (!bTitle && (Step == 10 || Step == 11 || Step == 12 || Step == 19))
+				{
+					// 全画面の黒は WBP。準備中の撮影でだけ出ている。
+					TArray<UUserWidget*> Blackouts;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Blackouts, UTBHudBlackout::StaticClass(), false);
+					const bool bShown = !Blackouts.IsEmpty() && Blackouts[0]->IsVisible();
+					if (!Test->TestEqual(TEXT("Preparation blackout is shown only while preparing"), bShown, Step == 12)) return true;
+				}
 				if (!bTitle && (Step == 21 || Step == 22))
 				{
 					if (!Test->TestTrue(TEXT("Gaze capture uses the possessed pawn view"), Body.IsValid() &&
@@ -377,7 +439,31 @@ namespace
 					    !Test->TestEqual(TEXT("Gazed feedback is driven by the local gaze state"), Body->IsGazed(), Step == 25) ||
 					    !Test->TestEqual(TEXT("Frozen feedback is driven by the local frozen state"), Body->IsGazeFrozen(), Step == 26)) return true;
 				}
+				if (!bTitle && (Step == 24 || Step == 25))
+				{
+					// 縁の影は WBP。見られている・凝視されている撮影では出ている。
+					TArray<UUserWidget*> Shades;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Shades, UTBHudGazeShade::StaticClass(), true);
+					if (!Test->TestTrue(TEXT("Gaze edge shade is shown"), !Shades.IsEmpty() && Shades[0]->IsVisible())) return true;
+				}
 				if (!bTitle && Step >= 29 && Step <= 36 && !CheckNavigation()) return true;
+				if (!bTitle && Step >= 29 && Step <= 36)
+				{
+					// 案内札は WBP。目的地ごとの札を別々に見る。箱へ運ぶ間は箱の札、ママが来ている間（32 から）はママの札も出て、
+					// 案内が消えた撮影（36）では 1 枚も出ていない。出口の札はこの撮影では出ない。
+					TArray<UUserWidget*> Found;
+					UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Found, UTBHudGuides::StaticClass(), false);
+					const UUserWidget* Guides = Found.IsEmpty() ? nullptr : Found[0];
+					if (!Test->TestTrue(TEXT("Guide labels are on screen"), Guides && Guides->IsVisible())) return true;
+					auto Shown = [Guides](const TCHAR* Name)
+					{
+						const UWidget* Cue = Guides->WidgetTree->FindWidget(Name);
+						return Cue && Cue->IsVisible();
+					};
+					if (!Test->TestEqual(TEXT("Box guide follows the carried toy"), Shown(TEXT("BoxCue")), Step != 36) ||
+					    !Test->TestEqual(TEXT("Mom guide follows the active mom zone"), Shown(TEXT("MomCue")), Step >= 32 && Step != 36) ||
+					    !Test->TestFalse(TEXT("Exit guide stays hidden outside the escape"), Shown(TEXT("ExitCue")))) return true;
+				}
 				if (!bTitle && Step == 37 && !Test->TestTrue(TEXT("Floor marker is a visible active transient event"),
 				    NavigationMom.IsValid() && !NavigationMom->IsHidden() &&
 				    ATBMomArrivalZone::FindActive(World.Get()) == NavigationMom.Get())) return true;
@@ -704,7 +790,11 @@ namespace
 
 		bool ClickTitle(FName ButtonName)
 		{
-			auto* Button = Title.IsValid() ? Cast<UButton>(Title->WidgetTree->FindWidget(ButtonName)) : nullptr;
+			UWidget* Widget = Title.IsValid() ? Title->WidgetTree->FindWidget(ButtonName) : nullptr;
+			auto* Button = Cast<UButton>(Widget);
+			// 部品（UTBPaperButton）は、中のボタンを押す。
+			if (auto* Part = Cast<UTBPaperButton>(Widget)) Button = Part->GetButton();
+			if (auto* Choice = Cast<UTBTitleChoice>(Widget)) Button = Choice->GetButton();
 			if (!Test->TestNotNull(*ButtonName.ToString(), Button)) return false;
 			Button->OnClicked.Broadcast();
 			return true;
@@ -716,7 +806,8 @@ namespace
 			for (const TCHAR* ButtonName : {TEXT("SettingsTab0"), TEXT("SettingsTab1"), TEXT("SettingsTab2"),
 			    TEXT("SettingsTab3"), TEXT("SettingsReset"), TEXT("SettingsClose")})
 			{
-				auto* Button = Cast<UButton>(Options->WidgetTree->FindWidget(ButtonName));
+				auto* Part = Cast<UTBPaperButton>(Options->WidgetTree->FindWidget(ButtonName));
+				auto* Button = Part ? Part->GetButton() : nullptr;
 				if (!Test->TestNotNull(ButtonName, Button)) return false;
 				const auto& Frame = Button->GetCachedGeometry();
 				Valid &= Test->TestTrue(TEXT("Settings controls have a visible inked face"),
@@ -774,17 +865,19 @@ namespace
 			for (const TCHAR* ButtonName : {TEXT("HostButton"), TEXT("FindButton"), TEXT("HelpButton"),
 			    TEXT("OptionsButton"), TEXT("QuitButton")})
 			{
-				auto* Button = Cast<UButton>(Title->WidgetTree->FindWidget(FName(ButtonName)));
-				if (!Test->TestNotNull(ButtonName, Button)) return false;
-				UWidgetTree::ForEachWidgetAndChildrenUntil(Button, [&](UWidget* Widget)
+				auto* Choice = Cast<UTBTitleChoice>(Title->WidgetTree->FindWidget(FName(ButtonName)));
+				if (!Test->TestNotNull(ButtonName, Choice)) return false;
+				// ForEachWidget は中の部品だけを回るので、外側の部品そのものも見る。
+				auto CheckNoTooltip = [&](UWidget* Widget)
 				{
 					const auto Slate = Widget->GetCachedWidget();
 					const auto Tooltip = Slate.IsValid() ? Slate->GetToolTip() : nullptr;
 					bValid &= Test->TestTrue(*FString::Printf(TEXT("Title control has no default tooltip: %s/%s"),
 					    ButtonName, *Widget->GetName()), Widget->GetToolTipText().IsEmpty() && !Widget->GetToolTip() &&
 					    (!Tooltip.IsValid() || Tooltip->IsEmpty()));
-					return true;
-				});
+				};
+				CheckNoTooltip(Choice);
+				Choice->WidgetTree->ForEachWidget(CheckNoTooltip);
 			}
 			bool bHasSteamLogo = false;
 			bool bHasCover = false;
@@ -822,11 +915,10 @@ namespace
 			{
 				TitleVisualButton->SetPressMethod(OldTitlePressMethod);
 				TitleVisualButton->OnClicked = OldTitleClicked;
-				TitleVisualButton->OnPressed = OldTitlePressed;
-				TitleVisualButton->OnReleased = OldTitleReleased;
 			}
 			TitleSlateButton.Reset();
 			TitleVisualButton.Reset();
+			TitleVisualChoice.Reset();
 		}
 
 		bool HoldTitleButton()
@@ -846,24 +938,28 @@ namespace
 
 		bool CheckTitleButton()
 		{
-			if (!Test->TestTrue(TEXT("Title visual fixture has no bound click/press/release actions"),
-			    !TitleVisualButton->OnClicked.IsBound() && !TitleVisualButton->OnPressed.IsBound() &&
-			    !TitleVisualButton->OnReleased.IsBound()) ||
+			if (!Test->TestTrue(TEXT("Title visual fixture has no bound click action"), !TitleVisualButton->OnClicked.IsBound()) ||
 			    !Test->TestTrue(TEXT("UMG title control is hovered"), TitleVisualButton->IsHovered()) ||
 			    !Test->TestEqual(TEXT("UMG title control reports the captured pressed state"),
-			        TitleVisualButton->IsPressed(), bTitlePressed)) return false;
-			const TCHAR* Key = TitleVisualButton->GetFName() == FName(TEXT("HostButton")) ? TEXT("Root.Title.Host") :
-			    TitleVisualButton->GetFName() == FName(TEXT("FindButton")) ? TEXT("Root.Title.Find") : TEXT("Root.Title.Help");
-			bool bMatches = false;
-			UWidgetTree::ForEachWidgetAndChildrenUntil(TitleVisualButton.Get(), [&](UWidget* Widget)
+			        TitleVisualButton->IsPressed(), bTitlePressed) ||
+			    !Test->TestTrue(TEXT("Title control choice is alive"), TitleVisualChoice.IsValid())) return false;
+			// 見た目は WBP の層が持つ。状態に合った層が出ていることを確かめる。
+			const auto Expected = bTitlePressed ? UTBTitleChoice::EFace::Pressed : UTBTitleChoice::EFace::Hover;
+			if (!Test->TestTrue(TEXT("Title control shows the face for its mouse state"),
+			        TitleVisualChoice->GetFace() == Expected)) return false;
+			const TCHAR* Key = TitleVisualChoice->GetFName() == FName(TEXT("HostButton")) ? TEXT("Root.Title.Host") :
+			    TitleVisualChoice->GetFName() == FName(TEXT("FindButton")) ? TEXT("Root.Title.Find") : TEXT("Root.Title.Help");
+			bool bMatches = true;
+			int32 Captions = 0;
+			TitleVisualChoice->WidgetTree->ForEachWidget([&](UWidget* Widget)
 			{
-				if (const auto* Caption = Cast<UTextBlock>(Widget)) bMatches = Caption->GetText().EqualTo(TBText::Get(Key));
-				return !bMatches;
+				if (const auto* Caption = Cast<UTextBlock>(Widget))
+				{
+					++Captions;
+					bMatches &= Caption->GetText().EqualTo(TBText::Get(Key));
+				}
 			});
-			const auto& Style = TitleVisualButton->GetStyle();
-			return Test->TestTrue(TEXT("Pressed and hovered ink colors differ"),
-			           Style.Pressed.TintColor != Style.Hovered.TintColor) &&
-			       Test->TestTrue(TEXT("Cover button keeps the localized caption through mouse states"), bMatches);
+			return Test->TestTrue(TEXT("Cover button keeps the localized caption through mouse states"), bMatches && Captions > 0);
 		}
 
 		bool EnterTitle()
@@ -890,13 +986,17 @@ namespace
 				Name = TEXT("02-how-to-play-human");
 				break;
 			case 2:
-				if (!ClickTitle(TEXT("CloseHelp")) || !ClickTitle(TEXT("FindButton"))) return false;
+				if (!ClickTitle(TEXT("HelpCloseButton")) || !ClickTitle(TEXT("FindButton"))) return false;
 				Test->TestTrue(TEXT("Room finder reveals session cards"), Title->AreRoomCardsShown());
 				Name = TEXT("03-room-finder");
 				break;
 			case 3:
 			{
-				if (!ClickTitle(TEXT("BackFromFinder")) || !ClickTitle(TEXT("OptionsButton"))) return false;
+				// 撮った画面で見えている方のもどるで閉じ、一覧が閉じたのを確かめてから設定を開く。
+				const UWidget* Empty = Title->WidgetTree->FindWidget(TEXT("FinderEmptyLayout"));
+				if (!ClickTitle(Empty && Empty->IsVisible() ? FName(TEXT("FinderBackEmpty")) : FName(TEXT("FinderBack"))) ||
+				    !Test->TestFalse(TEXT("The visible finder Back closes the room list"), Title->AreRoomCardsShown()) ||
+				    !ClickTitle(TEXT("OptionsButton"))) return false;
 				TArray<UUserWidget*> Found;
 				UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World.Get(), Found, UTBOptionsMenu::StaticClass(), true);
 				if (!Test->TestEqual(TEXT("Title opens shared options"), Found.Num(), 1)) return false;
@@ -916,20 +1016,19 @@ namespace
 				const TCHAR* Captures[] = {TEXT("38-title-host-hover"), TEXT("39-title-host-pressed"),
 				    TEXT("40-title-find-hover"), TEXT("41-title-find-pressed"), TEXT("42-title-help-hover"),
 				    TEXT("43-title-help-pressed")};
-				auto* Button = Cast<UButton>(Title->WidgetTree->FindWidget(FName(Buttons[(Step - 4) / 2])));
+				auto* Choice = Cast<UTBTitleChoice>(Title->WidgetTree->FindWidget(FName(Buttons[(Step - 4) / 2])));
+				auto* Button = Choice ? Choice->GetButton() : nullptr;
 				if (!Test->TestNotNull(TEXT("Title visual control"), Button) ||
 				    !Test->TestTrue(TEXT("Title visual control has a Slate widget"), Button->GetCachedWidget().IsValid()) ||
 				    !Test->TestFalse(TEXT("Title control starts unpressed"), Button->IsPressed())) return false;
 				TitleVisualButton = Button;
+				TitleVisualChoice = Choice;
 				TitleSlateButton = StaticCastSharedPtr<SButton>(Button->GetCachedWidget());
 				OldTitleClicked = Button->OnClicked;
-				OldTitlePressed = Button->OnPressed;
-				OldTitleReleased = Button->OnReleased;
 				OldTitlePressMethod = Button->GetPressMethod();
 				bOldTitleHovered = Button->IsHovered();
+				// 押す・離すは、層の切り替えにも使われる。外すのは、押したときの動作（OnClicked）だけ。
 				Button->OnClicked.Clear();
-				Button->OnPressed.Clear();
-				Button->OnReleased.Clear();
 				Button->SetPressMethod(EButtonPressMethod::DownAndUp);
 				bTitlePressed = Step % 2 == 1;
 				Name = Captures[Step - 4];
@@ -1452,11 +1551,10 @@ namespace
 		TWeakObjectPtr<ATBHUD> HUD;
 		TWeakObjectPtr<UTBTitleMenu> Title;
 		TWeakObjectPtr<UButton> TitleVisualButton;
+		TWeakObjectPtr<UTBTitleChoice> TitleVisualChoice;
 		TSharedPtr<SButton> TitleSlateButton;
 		TArray<TStrongObjectPtr<UTexture2D>> ReviewTextures;
 		FOnButtonClickedEvent OldTitleClicked;
-		FOnButtonPressedEvent OldTitlePressed;
-		FOnButtonReleasedEvent OldTitleReleased;
 		EButtonPressMethod::Type OldTitlePressMethod = EButtonPressMethod::DownAndUp;
 		bool bTitlePressed = false, bOldTitleHovered = false;
 		TWeakObjectPtr<UTBOptionsMenu> Options;

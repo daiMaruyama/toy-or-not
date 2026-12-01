@@ -25,8 +25,10 @@
 #include "LevelSequenceActor.h"
 #include "LevelSequencePlayer.h"
 #include "Misc/ScopeExit.h"
+#include "UObject/UObjectGlobals.h"
 #include "MovieScene.h"
 #include "UI/TBOptionsMenu.h"
+#include "UI/TBTitleChoice.h"
 #include "UI/TBTitleMenu.h"
 #include "UI/TBGameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
@@ -63,7 +65,9 @@ namespace
 
 	void PressStoryButton(UTBTitleMenu* Menu, const TCHAR* Name)
 	{
-		if (auto* Button = Cast<UButton>(Menu->WidgetTree->FindWidget(FName(Name))))
+		UWidget* Found = Menu->WidgetTree->FindWidget(FName(Name));
+		if (auto* Choice = Cast<UTBTitleChoice>(Found)) Found = Choice->GetButton();
+		if (auto* Button = Cast<UButton>(Found))
 		{
 			Button->OnClicked.Broadcast();
 		}
@@ -97,9 +101,11 @@ bool FTBTitleStoryTest::RunTest(const FString& Parameters)
 		for (ALevelSequenceActor* Actor : Spawned) Actor->Destroy();
 		for (const auto& [Actor, Tag] : Untagged) Actor->Tags.Add(Tag);
 	};
-	auto Open = [&]
+	// 作れなかったら失敗を記録して nullptr。呼んだ側はそこで止める（後片付けは ON_SCOPE_EXIT）。
+	auto Open = [&]() -> UTBTitleMenu*
 	{
-		auto* Menu = CreateWidget<UTBTitleMenu>(PC);
+		auto* Menu = UTBTitleMenu::Create(PC);
+		if (!TestNotNull(TEXT("Title menu"), Menu)) return nullptr;
 		Menu->AddToViewport();
 		return Menu;
 	};
@@ -107,6 +113,7 @@ bool FTBTitleStoryTest::RunTest(const FString& Parameters)
 	// 寸劇が無いときは、その段階を飛ばしてすぐメニュー。右のカードは隠れている。
 	Memory->bShown = false;
 	UTBTitleMenu* Menu = Open();
+	if (!Menu) return false;
 	TestTrue(TEXT("No sequence goes straight to the menu"), Menu->GetState() == UTBTitleMenu::EState::Menu);
 	TestTrue(TEXT("The story counts as shown"), Memory->bShown);
 	TestFalse(TEXT("The room cards are hidden"), Menu->AreRoomCardsShown());
@@ -137,6 +144,7 @@ bool FTBTitleStoryTest::RunTest(const FString& Parameters)
 	}
 	Memory->bShown = false;
 	Menu = Open();
+	if (!Menu) return false;
 	TestTrue(TEXT("The first time plays the story"), Menu->GetState() == UTBTitleMenu::EState::Story);
 	TestTrue(TEXT("The story is playing"), Story->GetSequencePlayer()->IsPlaying());
 	TestFalse(TEXT("The loop waits"), Loop->GetSequencePlayer()->IsPlaying());
@@ -188,6 +196,7 @@ bool FTBTitleStoryTest::RunTest(const FString& Parameters)
 
 	// 試合から戻ったとき（もう見せた）は、寸劇があってもすぐメニュー。
 	Menu = Open();
+	if (!Menu) return false;
 	TestTrue(TEXT("Coming back goes straight to the menu"), Menu->GetState() == UTBTitleMenu::EState::Menu);
 
 	// 検索中は寸劇で割り込まない。カードを閉じても続く検索が終わってから次のテストへ進む。
@@ -512,4 +521,85 @@ bool FTBTitleToyEmoteTest::RunTest(const FString& Parameters)
 	Loop->GetSequencePlayer()->Play();
 	return true;
 }
+// タイトルの選択肢は、カーソル・押下・押せない状態に合った層（WBP が持つ見た目）を出す。切り替えは Button の状態が変わったときだけ。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBTitleChoiceFacesTest, "ToonStory.Title.ChoiceFaces",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBTitleChoiceFacesTest::RunTest(const FString& Parameters)
+{
+	auto* PC = StoryTestController();
+	if (!TestNotNull(TEXT("Player controller"), PC)) return false;
+	auto* Memory = PC->GetGameInstance()->GetSubsystem<UTBTitleStory>();
+	if (!TestNotNull(TEXT("Story memory"), Memory)) return false;
+	const bool bWasShown = Memory->bShown;
+	Memory->bShown = true;
+	// 本物の寸劇とループを動かさないよう、テストの間だけ印を外す。
+	TArray<TPair<ALevelSequenceActor*, FName>> Untagged;
+	for (TActorIterator<ALevelSequenceActor> It(PC->GetWorld()); It; ++It)
+	{
+		for (const FName Tag : {FName(TEXT("TitleStory")), FName(TEXT("TitleLoop"))})
+		{
+			if (It->Tags.Remove(Tag) > 0) Untagged.Emplace(*It, Tag);
+		}
+	}
+	ON_SCOPE_EXIT
+	{
+		for (const auto& [Actor, Tag] : Untagged) Actor->Tags.Add(Tag);
+	};
+	auto* Menu = UTBTitleMenu::Create(PC);
+	if (!TestNotNull(TEXT("Title menu"), Menu))
+	{
+		Memory->bShown = bWasShown;
+		return false;
+	}
+	Menu->AddToViewport();
+	Menu->TakeWidget();
+	ON_SCOPE_EXIT
+	{
+		Menu->RemoveFromParent();
+		Memory->bShown = bWasShown;
+		// 外したメニューを残さない。ほかのテストが「タイトルのメニューはひとつ」を数える。
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	};
+	using EFace = UTBTitleChoice::EFace;
+	for (const TCHAR* Name : {TEXT("HostButton"), TEXT("FindButton"), TEXT("HelpButton"), TEXT("OptionsButton"), TEXT("QuitButton")})
+	{
+		auto* Choice = Cast<UTBTitleChoice>(Menu->WidgetTree->FindWidget(FName(Name)));
+		if (!TestNotNull(Name, Choice)) continue;
+		const auto Slate = StaticCastSharedPtr<SButton>(Choice->GetButton()->GetCachedWidget());
+		if (!TestTrue(*FString::Printf(TEXT("%s has a Slate button"), Name), Slate.IsValid())) continue;
+		// 出ている層はひとつだけで、状態と合っている。
+		auto Check = [&](EFace Expected, const TCHAR* State)
+		{
+			// 面（Back）と、文字・矢印（Layer）の両方が、状態と合っている。
+			const TCHAR* Layers[] = {TEXT("NormalLayer"), TEXT("HoverLayer"), TEXT("PressedLayer"), TEXT("DisabledLayer"),
+			    TEXT("NormalBack"), TEXT("HoverBack"), TEXT("PressedBack"), TEXT("DisabledBack")};
+			TestTrue(*FString::Printf(TEXT("%s %s: face"), Name, State), Choice->GetFace() == Expected);
+			for (int32 Index = 0; Index < 8; ++Index)
+			{
+				const UWidget* Layer = Choice->WidgetTree->FindWidget(Layers[Index]);
+				TestTrue(*FString::Printf(TEXT("%s %s: only the matching layer is shown (%s)"), Name, State, Layers[Index]),
+				    Layer && Layer->IsVisible() == (Index % 4 == static_cast<int32>(Expected)));
+			}
+		};
+		Check(EFace::Normal, TEXT("idle"));
+		Slate->OnMouseEnter(Slate->GetCachedGeometry(), FPointerEvent());
+		Check(EFace::Hover, TEXT("hovered"));
+		Choice->GetButton()->SetPressMethod(EButtonPressMethod::DownAndUp);
+		const FKeyEvent Accept(EKeys::Enter, FModifierKeysState(), 0, false, 0, 0);
+		Slate->OnKeyDown(Slate->GetCachedGeometry(), Accept);
+		Check(EFace::Pressed, TEXT("pressed"));
+		// 押した動作を起こさずに離す。
+		Slate->OnMouseCaptureLost(FCaptureLostEvent(0, 0));
+		Check(EFace::Hover, TEXT("released while hovered"));
+		Slate->OnMouseLeave(FPointerEvent());
+		Check(EFace::Normal, TEXT("unhovered"));
+		Choice->SetIsEnabled(false);
+		Check(EFace::Disabled, TEXT("disabled"));
+		TestFalse(*FString::Printf(TEXT("%s: disabling also disables its button"), Name), Choice->GetButton()->GetIsEnabled());
+		Choice->SetIsEnabled(true);
+		Check(EFace::Normal, TEXT("enabled again"));
+	}
+	return true;
+}
+
 #endif

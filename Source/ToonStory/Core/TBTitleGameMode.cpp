@@ -116,9 +116,8 @@ void ATBTitleController::BeginPlay()
 		}
 	}
 	GetGameInstance()->GetSubsystem<UTBSession>()->Activate();
-	// デザイナーが配置を直せる WBP があればそれを使い、読めなければ C++ だけで作る。
-	UClass* MenuClass = LoadClass<UTBTitleMenu>(nullptr, TEXT("/Game/UI/Designer/WBP_TitleMenu.WBP_TitleMenu_C"), nullptr, LOAD_Quiet | LOAD_NoWarn);
-	Menu = CreateWidget<UTBTitleMenu>(this, MenuClass ? MenuClass : UTBTitleMenu::StaticClass());
+	// 見た目は WBP_TitleMenu が持つ。読めなければ、エラーを記録してメニューを出さない。
+	Menu = UTBTitleMenu::Create(this);
 	if (Menu)
 	{
 		Menu->AddToViewport();
