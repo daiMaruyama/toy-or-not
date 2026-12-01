@@ -1,60 +1,59 @@
 # Toy or Not?
 
-以前の開発名は ToonStory。プロジェクトファイルやコードの名前はこちらになっている場合があります。
+『Toy or Not?』は、子ども側とおもちゃ側に分かれて遊ぶ非対称対戦アクションです。子どもはおもちゃを捕まえて箱に入れ、おもちゃは仲間を救助しながら電池を集めます。
 
-UE5 / C++ で開発中の対戦アクション（PvP）。
+開発名は ToonStory です。プロジェクトファイルとC++モジュールには、現在もこの名前を使っています。
 
 ## 概要
 
 | 項目 | 内容 |
-| --- | --- |
-| ジャンル | PvP 対戦アクション |
-| エンジン | Unreal Engine 5.8 / C++ |
-| プラットフォーム | Windows |
-| 開発環境 | Windows (Visual Studio 2022) / macOS (Xcode) |
-| 開発期間 | 2026.09 - |
-| 制作人数 | 3 名 |
+|---|---|
+| ジャンル | 非対称対戦アクション（PvP） |
+| エンジン・言語 | Unreal Engine 5.8 / C++ |
+| 対象プラットフォーム | Windows |
+| 開発環境 | Windows（Visual Studio 2022）/ macOS（Xcode） |
+| 開発期間 | 2026年9月〜 開発中 |
+| 制作人数 | 3名 |
 
-## 構成
+## 主なフォルダ構成
 
-```
-Source/     ゲームロジック (C++)
+Source/
   ToonStory/
-    Core/         試合管理、プレイヤー状態、部屋作成・検索・参加
-    Character/    キャラクター本体、移動、入力
-    GamePlay/     捕獲・収納・救助・収集、共通ルール計算
-    UI/           HUD
-    Data/         陣営・試合状態の型、設定
-    Tests/        保存済みステージ・再戦のAutomationテスト
-    ToonStory.*   モジュール設定
-Config/     エンジン・プロジェクト設定
-Content/    アセット（別リポジトリを submodule として接続）
-Plugins/    エディタ拡張
-docs/       開発ドキュメント
-```
+    Core/           部屋の作成・検索・参加、ロビー、試合進行、プレイヤー状態
+    Character/      キャラクターの移動・動作・見た目
+    GamePlay/       捕獲・救助・アイテム収集、ステージの仕掛け
+    UI/             タイトル、ロビー、設定、チャット、HUD、ロード画面のC++実装
+    Audio/          効果音・BGMなどの音声処理
+    Input/          入力関連の処理
+    Data/           ゲームルールやキャラクターなどの設定・データ型
+    Tests/          ロビー、試合進行、キャラクター、UIなどの自動テスト
+  ToonStoryEditor/  エディタ用C++モジュール
+Config/             エンジンとプロジェクトの設定
+Content/            マップ、Widget Blueprint、モデル、音声などのアセット
+Plugins/            エディタ拡張
+docs/               開発・試遊・検証のドキュメント
 
-## ビルド
+## 開発環境での起動
 
-Unreal Engine 5.8 が必要。エディタは Windows / macOS どちらでも動く。
+Unreal Engine 5.8を使用します。Content/ は別リポジトリのサブモジュールなので、初回は次のコマンドでアセットも取得してください。
 
-```bash
 git clone --recurse-submodules https://github.com/daiMaruyama/toy-or-not.git
-```
 
-**Windows**（Visual Studio 2022）
+### Windows（Visual Studio 2022）
 
-1. `ToonStory.uproject` を右クリック →「Generate Visual Studio project files」
-2. 生成された `.sln` を開き、`Development Editor` / `Win64` でビルド
+1. ToonStory.uproject を右クリックし、Generate Visual Studio project files を選びます。
+2. 生成された .sln を開き、Development Editor / Win64 でビルドします。
+3. ToonStory.uproject を開いてエディタを起動します。
 
-**macOS**（Xcode）
+### macOS（Xcode）
 
-`ToonStory.uproject` をダブルクリックし、「modules are missing」のダイアログで **Yes** を押すとその場でビルドされる。
+ToonStory.uproject を開きます。初回起動時にモジュールのビルドを求められたら Yes を選びます。
 
-セットアップと開発フローの詳細は [docs/GIT_SETUP.md](docs/GIT_SETUP.md) を参照。
+必要なツール、OS別の設定、ビルドに失敗した場合の対処はセットアップ手順を参照してください。
 
 ## 試遊・検証
 
-- [Titleと画面遷移](docs/TITLE_FLOW.md)
-- [試遊手順](docs/PLAYTEST.md)
-- [受入テスト](docs/ACCEPTANCE_TESTS.md)
-- [UEエディタでのステージ編集](docs/STAGE_EDITING.md)
+- 試遊手順
+- タイトルからロビーまでの画面遷移
+- 受入テスト
+- UEエディタでのステージ編集
