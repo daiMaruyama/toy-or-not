@@ -51,7 +51,8 @@ enum class ETBResultStyle : uint8
 	None,
 	Car,
 	Lid,
-	Mom UMETA(Hidden) // Reserved for previously serialized values.
+	Mom UMETA(Hidden), // Reserved for previously serialized values.
+	GardenDrive
 };
 UENUM(BlueprintType)
 enum class ETBRemoteKey : uint8

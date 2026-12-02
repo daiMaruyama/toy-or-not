@@ -29,7 +29,8 @@ public:
 	/** リザルトの演出で、決着の時刻からCover秒かけてToへ走らせる。操作は受け付けない */
 	void StartResultDrive(const FVector& To, double StartTime, float CoverSeconds);
 	/** 演出を終えて、乗っている子を降ろしてWhereに止める */
-	void ParkForResults(const FTransform& Where);
+	void ParkForResults(const FTransform& Where, bool bReleasePassengers = true);
+	void ReleasePassengers();
 	/** リザルトの演出で走っている途中（まだ止めていない） */
 	bool IsResultDriving() const { return ResultStart >= 0; }
 	const UTBEscapeVehicleData& Data() const;
@@ -84,7 +85,6 @@ private:
 	double ResultStart = -1;
 	UPROPERTY(Replicated)
 	float ResultCover = 0.f;
-	void ReleasePassengers();
 	bool FindExitSpot(ATBCharacter* Toy, FVector& Destination) const;
 	UFUNCTION()
 	void OnBoardingOverlap(UPrimitiveComponent* Component, AActor* Other, UPrimitiveComponent* OtherComponent,

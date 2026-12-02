@@ -58,6 +58,7 @@ private:
 	// リザルトへの切り替え演出。決着で流れを決め、覆いきる時刻に配置を変える。
 	void BeginResultPresentation();
 	void PlaceResults();
+	void DismountGardenPassengers();
 	void ClearResultPresentation();
 	bool bResultPlaced = true;
 	TWeakObjectPtr<class ATBEscapeVehicle> ResultVehicle;

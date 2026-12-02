@@ -12,6 +12,7 @@
 #include "GamePlay/TBHumanEntrance.h"
 #include "GamePlay/TBBoxLid.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
+#include "GamePlay/Items/TBGardenDrive.h"
 #include "Data/TBPresentationData.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GamePlay/TBRuleMath.h"
@@ -199,7 +200,8 @@ void ATBController::UpdateResultView()
 	}
 	if (!UpdateResultPresentation(*State)) return;
 	ATBCharacter* Target = nullptr;
-	if (IsSpectatingResults())
+	if (State->ResultStyle == ETBResultStyle::GardenDrive && !IsSpectatingResults()) Target = GetPawn<ATBCharacter>();
+	else if (IsSpectatingResults())
 	{
 		// 選んだ勝者がいなくなったときだけ選び直す。プレイヤーの勝者がいなければNPCの勝者を映す（切り替えはしない）。
 		Target = GetResultViewCharacter();
@@ -237,6 +239,25 @@ bool ATBController::UpdateResultPresentation(const ATBGameState& State)
 {
 	const auto& Feel = TB::PresentationData().Result;
 	const ETBResultStyle Style = State.ResultStyle;
+	if (Style == ETBResultStyle::GardenDrive)
+	{
+		const float Seconds = State.ResultElapsed();
+		bResultRevealed = State.IsResultRevealed();
+		if (bResultRevealed)
+		{
+			if (ResultCamera.IsValid()) { ResultCamera->Destroy(); ResultCamera.Reset(); bResultCut = true; }
+			return true;
+		}
+		if (!ResultCamera.IsValid()) ResultCamera = GetWorld()->SpawnActor<ACameraActor>();
+		if (ResultCamera.IsValid())
+		{
+			const FTransform Shot = State.ResultGarden && Seconds >= ATBGardenDrive::GateCut ?
+				State.ResultGarden->CameraPose(Seconds) : State.ResultShot;
+			ResultCamera->SetActorTransform(Shot);
+			if (GetViewTarget() != ResultCamera.Get()) SetViewTarget(ResultCamera.Get());
+		}
+		return false;
+	}
 	// 車の演出は、サーバーが覆いきる時刻に降ろして並べる。その様子がこのPCに届くまで真っ暗のまま待ち、届いた時刻から抜ける。
 	// 届かないまま（退出など）でも止まり続けないよう、待つのはResultPlaceWaitLimit秒まで。
 	constexpr float ResultPlaceWaitLimit = 2.f;

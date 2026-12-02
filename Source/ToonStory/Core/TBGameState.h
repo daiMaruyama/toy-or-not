@@ -109,6 +109,8 @@ public:
 	// 車とふたの演出で映すカメラの位置。サーバーが決めて送る。
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	FTransform ResultShot;
+	UPROPERTY(Replicated)
+	TObjectPtr<class ATBGardenDrive> ResultGarden;
 	/** 決着からの秒。リザルト以外は0 */
 	double ResultElapsed() const;
 	/** 演出が終わり、結果の画面を出してよい */

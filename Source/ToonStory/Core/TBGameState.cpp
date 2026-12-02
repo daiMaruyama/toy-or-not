@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBGameState.h"
+#include "GamePlay/Items/TBGardenDrive.h"
 #include "Audio/TBAudioEvents.h"
 #include "Core/TBLobbySettings.h"
 #include "Data/TBPresentationData.h"
@@ -116,6 +117,7 @@ void ATBGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ATBGameState, ResultStyle);
 	DOREPLIFETIME(ATBGameState, ResultStartTime);
 	DOREPLIFETIME(ATBGameState, ResultShot);
+	DOREPLIFETIME(ATBGameState, ResultGarden);
 	DOREPLIFETIME(ATBGameState, BoxedCount);
 	DOREPLIFETIME(ATBGameState, Box);
 	DOREPLIFETIME(ATBGameState, HidePreparation);
@@ -141,7 +143,8 @@ double ATBGameState::ResultElapsed() const
 bool ATBGameState::IsResultRevealed() const
 {
 	return Phase == ETBPhase::Results &&
-	    (ResultStyle == ETBResultStyle::None || ResultElapsed() >= TB::PresentationData().Result.CoverSeconds);
+	    (ResultStyle == ETBResultStyle::None || ResultElapsed() >= (ResultStyle == ETBResultStyle::GardenDrive ?
+	        ATBGardenDrive::FreeTime : TB::PresentationData().Result.CoverSeconds));
 }
 
 bool ATBGameState::IsPreparing() const

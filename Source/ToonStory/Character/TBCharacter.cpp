@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBCharacter.h"
+#include "GamePlay/Items/TBGardenDrive.h"
 #include "TBHumanPose.h"
 #include "TBToyCharacter.h"
 #include "TBToyCarVisual.h"
@@ -539,6 +540,8 @@ bool ATBCharacter::IsCelebrating() const
 {
 	const auto* State = TB::GS(GetWorld());
 	const auto* Info = TBPS();
+	if (State && Info && State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::GardenDrive)
+		return Info->Team != ETBTeam::None && State->IsResultRevealed();
 	return State && Info && State->Phase == ETBPhase::Results &&
 	    ((State->Winner == ETBWinner::Humans && Info->Team == ETBTeam::Human) ||
 	     (State->Winner == ETBWinner::Toys && Info->Team == ETBTeam::Toy &&
@@ -570,6 +573,8 @@ bool ATBCharacter::IsPhysicsLocked() const
 	if (MatchInfo && MatchInfo->IsPreparing() && (!ToyPlayerInfo || ToyPlayerInfo->Team != ETBTeam::Toy)) return true;
 	if (MatchInfo && (MatchInfo->Phase == ETBPhase::Results || MatchInfo->Phase == ETBPhase::Aborted))
 	{
+		if (MatchInfo->ResultStyle == ETBResultStyle::GardenDrive && ToyPlayerInfo && ToyPlayerInfo->Team != ETBTeam::None)
+			return MatchInfo->ResultElapsed() < ATBGardenDrive::ParkTime;
 		return !IsCelebrating();
 	}
 	return ToyPlayerInfo && ToyPlayerInfo->Team == ETBTeam::Toy &&
@@ -579,6 +584,9 @@ bool ATBCharacter::IsPhysicsLocked() const
 
 bool ATBCharacter::IsMovementLocked() const
 {
+	const auto* State = TB::GS(GetWorld());
+	if (State && State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::GardenDrive && !State->IsResultRevealed())
+		return true;
 	return IsPhysicsLocked() || IsGazeFrozen() || IsToyFallen();
 }
 
@@ -1035,7 +1043,7 @@ void ATBCharacter::Tick(float DeltaSeconds)
 		return;
 	}
 	if (const auto* Match = TB::GS(GetWorld()); Match && Match->IsIgniting()) return;
-	if (EscapeVehicle && VehicleExitStarted >= 0 &&
+	if (CanAct() && EscapeVehicle && VehicleExitStarted >= 0 &&
 	    GetWorld()->GetTimeSeconds() - VehicleExitStarted >= FMath::Max(.1f, EscapeVehicle->Data().ExitHoldSeconds))
 	{
 		VehicleExitStarted = -1;
