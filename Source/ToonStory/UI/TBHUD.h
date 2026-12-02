@@ -72,6 +72,9 @@ private:
 	void DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font = nullptr, float Scale = 1.f);
 	// 結果画面（WBP_HudResults）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawResults(const class ATBGameState& MatchState);
+	void DrawPictureBook(float Elapsed);
+	UPROPERTY(Transient)
+	TObjectPtr<class UTexture2D> BookPicture;
 	class UTBHudResults* EnsureResultsWidget();
 	UPROPERTY(Transient)
 	TObjectPtr<class UTBHudResults> ResultsWidget;

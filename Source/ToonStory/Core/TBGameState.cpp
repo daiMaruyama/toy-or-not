@@ -142,6 +142,7 @@ double ATBGameState::ResultElapsed() const
 
 bool ATBGameState::IsResultRevealed() const
 {
+	if (ResultStyle == ETBResultStyle::PictureBook) return Phase == ETBPhase::Results && ResultElapsed() >= BookSeconds;
 	return Phase == ETBPhase::Results &&
 	    (ResultStyle == ETBResultStyle::None || ResultElapsed() >= (ResultStyle == ETBResultStyle::GardenDrive ?
 	        ATBGardenDrive::FreeTime : TB::PresentationData().Result.CoverSeconds));

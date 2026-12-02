@@ -115,6 +115,7 @@ public:
 	double ResultElapsed() const;
 	/** 演出が終わり、結果の画面を出してよい */
 	bool IsResultRevealed() const;
+	static constexpr float BookSeconds = 5.f;
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	int32 BoxedCount = 0;
 	UPROPERTY(Replicated, BlueprintReadOnly)

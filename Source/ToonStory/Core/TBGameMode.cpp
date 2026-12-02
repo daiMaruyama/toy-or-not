@@ -1416,7 +1416,7 @@ void ATBGameMode::CheckWin()
 	                                Toys, Boxed))
 	{
 		case TBRuleMath::EWinReason::TimeExpired:
-			Finish(ETBWinner::Humans, TEXT("Time expired"));
+			Finish(ETBWinner::Humans, TEXT("Time expired"), false, ETBResultStyle::PictureBook);
 			break;
 		case TBRuleMath::EWinReason::ItemsCollected:
 			// 既存マップに未配置の間は従来どおり終了し、出口のない試合を作らない。
@@ -1433,7 +1433,7 @@ void ATBGameMode::CheckWin()
 	}
 }
 
-void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort)
+void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort, ETBResultStyle Style)
 {
 	auto* MatchInfo = TB::GS(GetWorld());
 	if (!MatchInfo || MatchInfo->Phase != ETBPhase::Playing)
@@ -1446,7 +1446,7 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort)
 	MatchInfo->HidePreparation = FTBHidePreparation();
 	MatchInfo->Reason = Why;
 	MatchInfo->Phase = Abort ? ETBPhase::Aborted : ETBPhase::Results;
-	if (!Abort) BeginResultPresentation();
+	if (!Abort) BeginResultPresentation(Style);
 	for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 		if (auto* PC = Cast<ATBController>(It->Get())) PC->ClientPreparationCancelled(PreparationRound);
 	MatchInfo->ForceNetUpdate();
@@ -1458,8 +1458,8 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort)
 	}
 }
 
-// 車で脱出したら車、人間が勝って箱の部屋があればふた。それ以外はすぐに結果を表示する。
-void ATBGameMode::BeginResultPresentation()
+// 決着の理由とステージに合わせて演出を選ぶ。
+void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 {
 	auto* State = TB::GS(GetWorld());
 	if (!State) return;
@@ -1496,6 +1496,8 @@ void ATBGameMode::BeginResultPresentation()
 			                                State->ResultGarden ? ATBGardenDrive::GateCut : Feel.CoverSeconds);
 		}
 	}
+	else if (State->Winner == ETBWinner::Humans && Style == ETBResultStyle::PictureBook)
+		State->ResultStyle = Style;
 	else if (State->Winner == ETBWinner::Humans)
 	{
 		FTransform Shot;
@@ -1509,7 +1511,8 @@ void ATBGameMode::BeginResultPresentation()
 	// 結果の画面を見られる時間は変えず、演出の分だけ延ばす。
 	const float TransitionSeconds = State->ResultStyle == ETBResultStyle::None ? 0.f : Feel.CoverSeconds + Feel.RevealSeconds;
 	const float IntroSeconds = State->ResultGarden ? ATBGardenDrive::FreeTime : TransitionSeconds;
-	State->EndTime = State->ResultStartTime + IntroSeconds + ResultDurationSeconds;
+	State->EndTime = State->ResultStartTime +
+	    (State->ResultStyle == ETBResultStyle::PictureBook ? ATBGameState::BookSeconds : IntroSeconds) + ResultDurationSeconds;
 	State->ForceNetUpdate();
 }
 
@@ -1519,6 +1522,13 @@ void ATBGameMode::PlaceResults()
 	auto* State = TB::GS(GetWorld());
 	if (bResultPlaced || !State) return;
 	bResultPlaced = true;
+	if (State->ResultStyle == ETBResultStyle::PictureBook)
+	{
+		for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It; ++It) It->ReleasePassengers();
+		for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
+			if (It->HasCarriedToy()) It->DropToy();
+		return;
+	}
 	if (State->ResultGarden)
 	{
 		if (ResultVehicle.IsValid())

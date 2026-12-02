@@ -21,6 +21,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/ScopeExit.h"
+#include "UI/Loading/TBLoadingScreenSubsystem.h"
 
 // 決着からリザルトの画面まで。車で脱出したら車の演出と並べ直し、人間の勝ちはふた。演出がないときは直接リザルトへ。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBResultPresentationTest, "ToonStory.Results.Presentation",
@@ -172,9 +173,69 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	AddInfo(FString::Printf(TEXT("Box lid in this map: %d"), bLid));
 	TestEqual(TEXT("Human win uses the lid when the box room exists"), State->ResultStyle, bLid ? ETBResultStyle::Lid : ETBResultStyle::None);
 
+	Playing.Hold(State->GetServerWorldTimeSeconds() - 1.);
+	Mode->CheckWin();
+	TestEqual(TEXT("Expired clock chooses the book"), State->ResultStyle, ETBResultStyle::PictureBook);
+	TestEqual(TEXT("The humans win at zero"), State->Winner, ETBWinner::Humans);
+	TestTrue(TEXT("Closing the book adds five seconds before the ten-second celebration"),
+	         FMath::IsNearlyEqual(State->EndTime - State->ResultStartTime, 15., .01));
+	PC->UpdateResultView();
+	TestFalse(TEXT("No result banner over the book"), PC->IsResultShown());
+	TestTrue(TEXT("Toy is held for the last page"), Toy->IsMovementLocked());
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGameState::BookSeconds;
+	PC->UpdateResultView();
+	TestTrue(TEXT("Toy gets its own free time"), PC->IsResultShown() && !PC->IsSpectatingResults() && !Toy->IsMovementLocked());
+	Info->Team = ETBTeam::Human;
+	TestTrue(TEXT("Human also gets free time"), !Toy->IsMovementLocked() && !PC->IsSpectatingResults());
+
 	// ロビーに戻ると演出は残らない。
 	Mode->ClearResultPresentation();
 	TestEqual(TEXT("Cleared style"), State->ResultStyle, ETBResultStyle::None);
+	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPictureBookReview, "ToonStory.PictureBook.OnStage",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBPictureBookReview::RunTest(const FString&)
+{
+	if (!FParse::Param(FCommandLine::Get(), TEXT("PictureBookReview"))) return true;
+	UWorld* World = nullptr;
+	for (const auto& Context : GEngine->GetWorldContexts())
+		if (Context.WorldType == EWorldType::Game) World = Context.World();
+	if (!World || World->GetNetMode() != NM_Standalone) return false;
+	auto* State = World->GetGameState<ATBGameState>();
+	auto* Mode = World->GetAuthGameMode<ATBGameMode>();
+	auto* PC = Cast<ATBController>(World->GetFirstPlayerController());
+	auto* Pawn = PC ? PC->GetPawn<ATBCharacter>() : nullptr;
+	if (!State || !Mode || !Pawn || !Pawn->TBPS()) return false;
+	TBTest::BeginPlaying(*State);
+	Pawn->TBPS()->Team = ETBTeam::Human;
+	++State->HidePreparation.Round;
+	PC->ClientPreparationRole(State->HidePreparation.Round, ETBTeam::Human);
+	Pawn->ApplyState();
+	PC->SetViewTarget(Pawn);
+	State->EndTime = World->GetTimeSeconds() + 600.;
+	const double Warmup = World->GetTimeSeconds() + 1.;
+	const double ReadyDeadline = Warmup + 30.;
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
+	{
+		if (World->GetTimeSeconds() < Warmup) return false;
+		if (UTBLoadingScreenSubsystem::IsCovering(World->GetGameInstance()) && World->GetTimeSeconds() < ReadyDeadline) return false;
+		TestFalse(TEXT("The stage is visible before the clock expires"), UTBLoadingScreenSubsystem::IsCovering(World->GetGameInstance()));
+		State->EndTime = World->GetTimeSeconds() - 1.;
+		Mode->CheckWin();
+		TestEqual(TEXT("Clock ends this round"), State->ResultStyle, ETBResultStyle::PictureBook);
+		return true;
+	}));
+	for (const auto& Mark : {TPair<float, FString>(1.25f, TEXT("spread")), {3.75f, TEXT("cover")}, {5.65f, TEXT("free")}})
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, Mark]()
+		{
+			if (State->ResultElapsed() < Mark.Key) return false;
+			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("PictureBook") / (Mark.Value + TEXT(".png")), true, false);
+			return true;
+		}));
+	}
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]() { return State->ResultElapsed() >= 6.f; }));
 	return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBGardenStageTest, "ToonStory.GardenDrive.OnStage",

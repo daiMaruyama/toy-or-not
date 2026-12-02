@@ -540,7 +540,8 @@ bool ATBCharacter::IsCelebrating() const
 {
 	const auto* State = TB::GS(GetWorld());
 	const auto* Info = TBPS();
-	if (State && Info && State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::GardenDrive)
+	if (State && Info && State->Phase == ETBPhase::Results && (State->ResultStyle == ETBResultStyle::GardenDrive ||
+	    State->ResultStyle == ETBResultStyle::PictureBook))
 		return Info->Team != ETBTeam::None && State->IsResultRevealed();
 	return State && Info && State->Phase == ETBPhase::Results &&
 	    ((State->Winner == ETBWinner::Humans && Info->Team == ETBTeam::Human) ||

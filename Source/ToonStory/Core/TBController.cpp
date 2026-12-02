@@ -200,7 +200,8 @@ void ATBController::UpdateResultView()
 	}
 	if (!UpdateResultPresentation(*State)) return;
 	ATBCharacter* Target = nullptr;
-	if (State->ResultStyle == ETBResultStyle::GardenDrive && !IsSpectatingResults()) Target = GetPawn<ATBCharacter>();
+	if ((State->ResultStyle == ETBResultStyle::GardenDrive || State->ResultStyle == ETBResultStyle::PictureBook) && !IsSpectatingResults())
+		Target = GetPawn<ATBCharacter>();
 	else if (IsSpectatingResults())
 	{
 		// 選んだ勝者がいなくなったときだけ選び直す。プレイヤーの勝者がいなければNPCの勝者を映す（切り替えはしない）。
@@ -239,6 +240,12 @@ bool ATBController::UpdateResultPresentation(const ATBGameState& State)
 {
 	const auto& Feel = TB::PresentationData().Result;
 	const ETBResultStyle Style = State.ResultStyle;
+	if (Style == ETBResultStyle::PictureBook)
+	{
+		bResultCut = !bResultRevealed;
+		bResultRevealed = State.IsResultRevealed();
+		return bResultRevealed;
+	}
 	if (Style == ETBResultStyle::GardenDrive)
 	{
 		const float Seconds = State.ResultElapsed();

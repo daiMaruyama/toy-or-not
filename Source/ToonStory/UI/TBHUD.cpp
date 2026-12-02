@@ -190,6 +190,12 @@ void ATBHUD::DrawHUD()
 	{
 		return;
 	}
+	if (State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::PictureBook && !State->IsResultRevealed())
+	{
+		DrawPictureBook(State->ResultElapsed());
+		return;
+	}
+	BookPicture = nullptr;
 	if (State->Phase != ETBPhase::Lobby || State->bTravelPending)
 	{
 		bLobbySettingsOpen = false;
