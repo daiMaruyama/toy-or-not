@@ -69,7 +69,7 @@ void UTBHudGuideCue::Show(const FTBHudGuideLayout& Layout, float U, float S, flo
 		EdgeArrow->SetRenderScale(FVector2D(1, Layout.EdgeSign > 0 ? 1 : -1));
 	}
 	// 札は U が 1 のときの大きさで作ってあるので、置いてから U 倍にする。
-	if (auto* Slot = Cast<UCanvasPanelSlot>(PanelScale->Slot)) Slot->SetPosition(Layout.Panel * ToLocal);
+	if (auto* PanelSlot = Cast<UCanvasPanelSlot>(PanelScale->Slot)) PanelSlot->SetPosition(Layout.Panel * ToLocal);
 	PanelScale->SetUserSpecifiedScale(U * ToLocal);
 	Panel->SetWidthOverride(Layout.Size.X / U);
 	Panel->SetHeightOverride(Layout.Size.Y / U);

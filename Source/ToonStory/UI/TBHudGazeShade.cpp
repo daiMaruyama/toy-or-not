@@ -37,7 +37,7 @@ void UTBHudGazeShade::Show(FLinearColor Color, float Thickness, float Alpha)
 	for (const TPair<UImage*, FMargin>& Edge : {TPair<UImage*, FMargin>(TopEdge, Across), TPair<UImage*, FMargin>(BottomEdge, Across),
 	         TPair<UImage*, FMargin>(LeftEdge, Down), TPair<UImage*, FMargin>(RightEdge, Down)})
 	{
-		if (auto* Slot = Cast<UCanvasPanelSlot>(Edge.Key->Slot)) Slot->SetOffsets(Edge.Value);
+		if (auto* EdgeSlot = Cast<UCanvasPanelSlot>(Edge.Key->Slot)) EdgeSlot->SetOffsets(Edge.Value);
 		Edge.Key->SetColorAndOpacity(Color.CopyWithNewOpacity(Alpha));
 	}
 }
