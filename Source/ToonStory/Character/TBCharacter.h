@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Data/TBTypes.h"
+#include "Data/TBCharacterData.h"
 #include "TBCharacter.generated.h"
 
 struct FInputActionValue;
@@ -277,6 +278,7 @@ private:
 	TObjectPtr<UStaticMeshComponent> HandViewMesh;
 	TWeakObjectPtr<UClass> HandLook;
 	FTransform HandCameraOffset = FTransform::Identity;
+	FTBFirstPersonHandTuning HandTuning;
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> RightHandViewMesh;
 	void AnimateFirstPersonHands(FMinimalViewInfo& View, float DeltaTime, bool bRigid);

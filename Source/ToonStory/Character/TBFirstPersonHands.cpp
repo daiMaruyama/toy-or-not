@@ -115,15 +115,26 @@ void ATBCharacter::UpdateFirstPersonHands(FMinimalViewInfo& View, float DeltaTim
 		HideFirstPersonHands();
 		return;
 	}
-	if (HandLook.Get() != Look)
+	const bool bLookChanged = HandLook.Get() != Look;
+	const FTBFirstPersonHands* Entry = nullptr;
+	// Keep appearance lookup off the gameplay hot path, but reflect edits to the data asset in PIE.
+	if (bLookChanged || GetWorld()->WorldType == EWorldType::PIE)
+	{
+		const auto& Data = TB::CharacterData();
+		Entry = Data.FirstPersonHands.Find(TSoftClassPtr<AActor>(Look));
+		if (Entry)
+		{
+			HandCameraOffset = Entry->CameraOffset;
+			HandTuning = Entry->bOverrideHandTuning ? Entry->HandTuning : Data.DefaultHandTuning;
+		}
+	}
+	if (bLookChanged)
 	{
 		HideFirstPersonHands();
 		HandLook = Look;
-		const auto* Entry = TB::CharacterData().FirstPersonHands.Find(TSoftClassPtr<AActor>(Look));
 		if (HandViewMesh) HandViewMesh->SetStaticMesh(nullptr);
 		if (RightHandViewMesh) RightHandViewMesh->SetStaticMesh(nullptr);
 		if (!Entry || Entry->Mesh.IsNull()) return;
-		HandCameraOffset = Entry->CameraOffset;
 		if (!HandViewMesh) HandViewMesh = MakeHand(this, TEXT("FirstPersonHands"));
 		if (!Entry->RightMesh.IsNull() && !RightHandViewMesh) RightHandViewMesh = MakeHand(this, TEXT("FirstPersonRightHand"));
 		auto Apply = [this, Requested = HandLook, Left = Entry->Mesh, Right = Entry->RightMesh]()
@@ -214,8 +225,8 @@ void ATBCharacter::AnimateFirstPersonHands(FMinimalViewInfo& View, float DeltaTi
 		}
 		else
 		{
-			const float Swing = bIsCrouched ? .55f : 1.f + Motion.Run;
-			Position += FVector(Step * 1.8f * Swing * Forward, Side * 4.7f - Strafe, -2.2f + .65f * Bob + Step * .65f * Swing);
+			const float Swing = bIsCrouched ? .55f * HandTuning.WalkSwing : FMath::Lerp(HandTuning.WalkSwing, HandTuning.SprintSwing, Motion.Run);
+			Position += FVector(Step * 1.8f * Swing * Forward, Side * HandTuning.HandSpread - Strafe, -2.2f + .65f * Bob + Step * .65f * Swing);
 			Position.Z += 1.4f * Air - 2.6f * Motion.Landing - (bIsCrouched ? 1.2f : 0.f) - 2.f * GazeZoom;
 			Rotation += FRotator(3.f * Step * Swing + 3.f * Air - 4.f * Motion.Landing, -2.f * Strafe, Side * Motion.Run * 4.f);
 			if (HasCarriedToy() || StoreStarted >= 0)
@@ -245,12 +256,16 @@ void ATBCharacter::AnimateFirstPersonHands(FMinimalViewInfo& View, float DeltaTi
 		default: break;
 		}
 		Position += Accent * (ActionScale * Pulse);
-		FVector GesturePosition = FVector::ZeroVector;
-		FRotator GestureRotation = FRotator::ZeroRotator;
-		GesturePose(Gesture, bRigid || Index == 1, GesturePosition, GestureRotation);
 		const float Weight = Gesture.Weight * (bRigid ? .33f : 1.f);
-		Position += GesturePosition * Weight;
-		Rotation += GestureRotation * Weight;
+		if (Weight > 0.f)
+		{
+			FVector GesturePosition = FVector::ZeroVector;
+			FRotator GestureRotation = FRotator::ZeroRotator;
+			GesturePose(Gesture, bRigid || Index == 1, GesturePosition, GestureRotation);
+			GesturePosition.Z *= HandTuning.EmoteHeightScale;
+			Position += GesturePosition * Weight;
+			Rotation += GestureRotation * Weight;
+		}
 		const bool bGestureHand = Gesture.Kind != ETBEmoteKind::Wave || Index == 1 || !bPair;
 		const float Gait = bRigid ? Motion.Stride : FMath::Clamp(1.2f * Step, 0.f, 1.f);
 		float Show = FMath::Max(Gait, bGestureHand ? Gesture.Weight : 0.f);
@@ -262,7 +277,7 @@ void ATBCharacter::AnimateFirstPersonHands(FMinimalViewInfo& View, float DeltaTi
 		Exposure = FMath::Lerp(Exposure, Show, bFirst ? 1.f : 1.f - FMath::Exp(-24.f * Dt));
 		// Below the bottom edge at rest. The positive half of each stride brings one wrist up.
 		Position.Z -= (bRigid ? 9.f : 19.f) * (1.f - Exposure);
-		Position.Z += (bRigid ? 1.3f : 2.f) * Exposure + (bRigid ? .6f : 3.2f) * Gait;
+		Position.Z += (bRigid ? 1.3f : 2.f) * Exposure + (bRigid ? .6f : 3.2f) * HandTuning.StepLiftScale * Gait;
 		Motion.Translation[Index] = FMath::Lerp(Motion.Translation[Index], Position, Blend);
 		Motion.Rotation[Index] = FMath::Lerp(Motion.Rotation[Index], Rotation, Blend);
 		// Rotate about the wrist, so the gesture stays within its side of the screen.
@@ -273,7 +288,8 @@ void ATBCharacter::AnimateFirstPersonHands(FMinimalViewInfo& View, float DeltaTi
 		{
 			// The inner finger pad touches the socket. The palm and wrist stay outside the silhouette.
 			const FVector Pad(42.f, Side * 12.f, -9.f);
-			const FQuat Cradle = FRotator(9.f, GetActorRotation().Yaw - Side * 9.f, Side * 14.f).Quaternion();
+			const FRotator& Grip = HandTuning.GripRotation;
+			const FQuat Cradle = FRotator(Grip.Pitch, GetActorRotation().Yaw + Side * Grip.Yaw, Side * Grip.Roll).Quaternion();
 			// Keep the cropped forearms extending past the lower edge when looking down at the toy.
 			const FVector GripScale(1.04, .72, .90);
 			const FVector Contact = Contacts[Index] + GetActorRightVector() * Side * .6f - FVector::UpVector * .8f;
