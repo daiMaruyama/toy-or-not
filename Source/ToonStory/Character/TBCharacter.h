@@ -71,6 +71,7 @@ class TOONSTORY_API ATBCharacter : public ACharacter
 {
 	GENERATED_BODY()
 public:
+	static constexpr const TCHAR* HumanPosePath = TEXT("/Game/Characters/ChildAnimation/ABP_TBHumanPose.ABP_TBHumanPose_C");
 	ATBCharacter(const FObjectInitializer& Init);
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

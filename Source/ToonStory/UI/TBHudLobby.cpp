@@ -31,7 +31,7 @@ namespace
 
 UTBHudLobby* UTBHudLobby::Create(APlayerController* Owner)
 {
-	const TCHAR* Path = TEXT("/Game/UI/Designer/WBP_HudLobby.WBP_HudLobby_C");
+	const TCHAR* Path = ClassPath;
 	UClass* WidgetClass = Owner ? LoadClass<UTBHudLobby>(nullptr, Path, nullptr, LOAD_Quiet | LOAD_NoWarn) : nullptr;
 	if (Owner && !WidgetClass)
 	{

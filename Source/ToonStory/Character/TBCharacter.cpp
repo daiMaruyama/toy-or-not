@@ -169,8 +169,7 @@ void ATBCharacter::UpdateAppearance(bool bToy)
 		if (LoadedChildAnimation)
 		{
 			Visual->SetAnimInstanceClass(LoadedChildAnimation);
-			Visual->SetOverridePostProcessAnimBP(LoadClass<UAnimInstance>(
-			    nullptr, TEXT("/Game/Characters/ChildAnimation/ABP_TBHumanPose.ABP_TBHumanPose_C")));
+			Visual->SetOverridePostProcessAnimBP(LoadClass<UAnimInstance>(nullptr, HumanPosePath));
 		}
 		Visual->SetVisibility(true);
 	}
