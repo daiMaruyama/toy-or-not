@@ -131,7 +131,7 @@ void ATBToyCharacter::Tick(float DeltaSeconds)
 	if (FallenAngle <= .01f) FallenSupport = {};
 	if (Carrier)
 	{
-		TBToyPresentation::Grip(ToyVisual, Carrier->GetCarryGripLocation(), GripCache);
+		TBToyPresentation::Grip(ToyVisual, Carrier, GripCache);
 	}
 	const auto* Movement = GetCharacterMovement();
 	const bool bFrozenOnFloor = IsGazeFrozen() && Movement->CurrentFloor.IsWalkableFloor() &&

@@ -9,6 +9,7 @@ class ATBHUD;
 class APlayerController;
 class UTBTitleChoice;
 class UTextBlock;
+class UImage;
 
 // ステージ設定に出す中身。HUD が毎フレーム下書きから集めて渡す。
 struct FTBHudStageView
@@ -160,6 +161,8 @@ private:
 	TObjectPtr<UTextBlock> ChooseStageLabel;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UWidget> PreviewDemo;
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UImage> PreviewDemoImage;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UWidget> PreviewHouse;
 	UPROPERTY(Transient, meta = (BindWidget))

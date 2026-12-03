@@ -78,13 +78,14 @@ bool FTBExpandedPropsTest::RunTest(const FString& Parameters)
 			P->ComponentHasTag(TEXT("TBPushable")) && P->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Ignore &&
 			P->CanCharacterStepUpOn == ECB_No);
 		TestEqual(TEXT("Authored initial overlaps do not inject a separating impulse"), P->GetMaxDepenetrationVelocity(), 0.f);
-		TestFalse(TEXT("Repeated configuration does not reset a moving prop"), TBPushableProps::TryEnable(**It));
+		TestFalse(TEXT("Repeated configuration does not reset a moving prop"),
+			TBPushableProps::TryEnable(**It, TBPushableProps::SelectionForLevel(*It->GetLevel())));
 		if (World->GetNetMode() != NM_Client)
 			TestTrue(TEXT("Authority replicates prop movement"), It->GetIsReplicated() && It->IsReplicatingMovement());
 		if (P->GetStaticMesh()->GetName() == (bHouse ? TEXT("SM_FoodCan01") : TEXT("SM_Battery_01"))) Candidates.Add(*It);
 	}
 	AddInfo(FString::Printf(TEXT("Expanded props in %s: %d"), *World->GetMapName(), Count));
-	TestEqual(TEXT("All reviewed stage instances receive the same setup on every peer"), Count, bHouse ? 62 : 56);
+	TestEqual(TEXT("All reviewed stage instances receive the same setup on every peer"), Count, 56);
 	if (!TestTrue(TEXT("Deterministic physics probe exists"), !Candidates.IsEmpty())) return false;
 	Candidates.Sort([](const AStaticMeshActor& A, const AStaticMeshActor& B) { return A.GetName() < B.GetName(); });
 	auto* Part = Candidates[0]->GetStaticMeshComponent();
@@ -97,7 +98,8 @@ bool FTBExpandedPropsTest::RunTest(const FString& Parameters)
 	EarlyPart->SetCollisionProfileName(TEXT("PhysicsActor"));
 	EarlyPart->SetSimulatePhysics(true);
 	EarlyPart->SetPhysicsLinearVelocity(FVector(123, 45, 67));
-	TestTrue(TEXT("Already-received physics must not skip local pushable setup"), TBPushableProps::TryEnable(*EarlyPhysics));
+	TestTrue(TEXT("Already-received physics must not skip local pushable setup"),
+		TBPushableProps::TryEnable(*EarlyPhysics, TBPushableProps::SelectionForLevel(*EarlyPhysics->GetLevel())));
 	TestTrue(TEXT("Late setup preserves received motion"), EarlyPart->IsAnyRigidBodyAwake() &&
 		EarlyPart->GetPhysicsLinearVelocity().Equals(FVector(123, 45, 67), .1f));
 	EarlyPhysics->Destroy();
@@ -215,13 +217,14 @@ bool FTBPropStartupTest::RunTest(const FString& Parameters)
 	// Keep the floor clear initially; the authored overlap is between adjacent props.
 	Part->SetWorldLocation(FVector(-6000, 2000, 4510.3 - Mesh->GetBoundingBox().Min.Z));
 	Probe->Original = Part->Bounds.Origin;
-	if (!TestTrue(TEXT("Fixture receives runtime prop setup"), TBPushableProps::TryEnable(*Prop))) return false;
+	const auto Selection = TBPushableProps::SelectionForLevel(*Prop->GetLevel());
+	if (!TestTrue(TEXT("Fixture receives runtime prop setup"), TBPushableProps::TryEnable(*Prop, Selection))) return false;
 	// These can hulls overlap by about 4 cm. Both must get runtime setup before physics advances.
 	auto* Neighbour = World->SpawnActor<AStaticMeshActor>(); Probe->Neighbour = Neighbour;
 	auto* Other = Neighbour->GetStaticMeshComponent();
 	Other->SetMobility(EComponentMobility::Movable); Other->SetStaticMesh(Mesh);
 	Other->SetWorldLocation(Part->GetComponentLocation() + FVector(0, 6, 0));
-	if (!TestTrue(TEXT("Neighbour receives runtime prop setup"), TBPushableProps::TryEnable(*Neighbour))) return false;
+	if (!TestTrue(TEXT("Neighbour receives runtime prop setup"), TBPushableProps::TryEnable(*Neighbour, Selection))) return false;
 	Part->WakeRigidBody(); Other->WakeRigidBody();
 	Probe->Started = World->GetTimeSeconds();
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, World, Probe]()

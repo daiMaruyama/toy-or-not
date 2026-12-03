@@ -3,6 +3,7 @@
 #include "UI/TBHudLobby.h"
 #include "ToonStory.h"
 #include "Components/Button.h"
+#include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Core/TBLobbySettings.h"
 #include "GameFramework/PlayerController.h"
@@ -69,6 +70,7 @@ void UTBHudLobby::NativeOnInitialized()
 	SettingsButton->SetCaption(TBText::Get(TEXT("Lobby.StageRules")));
 	ReadyLabel->SetText(TBText::Get(TEXT("Keys.Action.Lobby_Ready")));
 	ReadyButton->SetCaption(TBText::Get(TEXT("Canvas.Ready")));
+	StartButton->SetCaption(TBText::Get(TEXT("Canvas.Start")));
 	UnreadyButton->SetCaption(TBText::Get(TEXT("Canvas.Unready")));
 	OptionsButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::OptionsClicked);
 	PlayersButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::PlayersClicked);
@@ -99,7 +101,13 @@ void UTBHudLobby::Show(ATBHUD* InOwner, const FTBHudLobbyView& View)
 
 	SetLobbyShown(NamePlate, !View.PlayerName.IsEmpty());
 	if (!bShownOnce || Shown.PlayerName != View.PlayerName) SetLobbyText(NameText, View.PlayerName);
-	SetLobbyShown(PreviewDemo, View.Stage != TBLobbySettings::HouseStageId && View.Stage != TBLobbySettings::RandomStageId);
+	const bool bShowStagePreview = View.Stage != TBLobbySettings::HouseStageId && View.Stage != TBLobbySettings::RandomStageId;
+	if (PreviewDemoImage && (!bShownOnce || Shown.Stage != View.Stage))
+	{
+		if (bShowStagePreview) PreviewDemoImage->SetBrushFromSoftTexture(TBLobbySettings::StagePreview(View.Stage));
+		else PreviewDemoImage->SetBrushFromTexture(nullptr);
+	}
+	SetLobbyShown(PreviewDemo, bShowStagePreview);
 	SetLobbyShown(PreviewHouse, View.Stage == TBLobbySettings::HouseStageId);
 	SetLobbyShown(PreviewRandom, View.Stage == TBLobbySettings::RandomStageId);
 	if (!bShownOnce || Shown.StageName != View.StageName) SetLobbyText(StageNameText, View.StageName);
@@ -115,8 +123,7 @@ void UTBHudLobby::Show(ATBHUD* InOwner, const FTBHudLobbyView& View)
 	SetLobbyShown(UnreadyButton, View.bLocalReady, ESlateVisibility::Visible);
 	SetLobbyEnabled(ReadyButton, View.bAvailable && View.bHasLocal);
 	SetLobbyEnabled(UnreadyButton, View.bAvailable && View.bHasLocal);
-	if (!bShownOnce || Shown.bHost != View.bHost)
-		StartButton->SetCaption(TBText::Get(View.bHost ? TEXT("Canvas.Start") : TEXT("Canvas.WaitHost")));
+	SetLobbyShown(StartButton, View.bHost, ESlateVisibility::Visible);
 	SetLobbyEnabled(StartButton, View.bCanStart);
 	SetLobbyShown(NoticePanel, !View.Notice.IsEmpty());
 	if (!bShownOnce || Shown.Notice != View.Notice) SetLobbyText(NoticeText, View.Notice);

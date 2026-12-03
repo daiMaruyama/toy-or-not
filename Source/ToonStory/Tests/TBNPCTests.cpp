@@ -711,6 +711,12 @@ void FTBNPCTravelTest::GetTests(TArray<FString>& Names, TArray<FString>& Command
 {
 	Names.Add(TEXT("Demo")); Commands.Add(TEXT("1"));
 	Names.Add(TEXT("House")); Commands.Add(TEXT("3"));
+	for (int32 Id = TBLobbySettings::AdjacentStage(TBLobbySettings::HouseStageId, 1);
+	     Id != TBLobbySettings::RandomStageId; Id = TBLobbySettings::AdjacentStage(Id, 1))
+	{
+		Names.Add(FPaths::GetCleanFilename(TBLobbySettings::StagePath(Id)).RightChop(3));
+		Commands.Add(FString::FromInt(Id));
+	}
 	Names.Add(TEXT("Random")); Commands.Add(TEXT("0"));
 }
 bool FTBNPCTravelTest::RunTest(const FString& Parameters)
@@ -738,7 +744,7 @@ bool FTBNPCTravelTest::RunTest(const FString& Parameters)
 	Mode->StartRound(PC);
 	const int32 Destination = Stage == TBLobbySettings::RandomStageId
 	    ? World->GetGameInstance()->GetSubsystem<UTBLobbySettings>()->ResolvedStage : Stage;
-	TestTrue(TEXT("Destination is a retained playable stage"), Destination == TBLobbySettings::DemoStageId || Destination == TBLobbySettings::HouseStageId);
+	TestTrue(TEXT("Destination is a retained playable stage"), TBLobbySettings::IsPlayableStageId(Destination));
 	TestTrue(TEXT("Supported stage starts travel"), State->bTravelPending);
 	TestEqual(TEXT("No bots in lobby arrival count"), State->PlayerArray.Num(), 1);
 	const double Deadline = FPlatformTime::Seconds() + 60;
@@ -808,8 +814,13 @@ bool FTBNPCTravelTest::RunTest(const FString& Parameters)
 			if (!FParse::Value(FCommandLine::Get(), TEXT("UIReviewOutput="), Folder))
 				Folder = FPaths::ProjectSavedDir() / TEXT("UIRefresh/StageArrival");
 			IFileManager::Get().MakeDirectory(*Folder, true);
-			const FString Path = Folder / (Stage == TBLobbySettings::HouseStageId ? TEXT("House-HUD.png") : TEXT("Demo-HUD.png"));
+			const int32 LoadedId = TBLobbySettings::StageIndex(Current);
+			const FString StageFile = LoadedId == TBLobbySettings::HouseStageId ? TEXT("House")
+			    : LoadedId == TBLobbySettings::DemoStageId ? TEXT("Demo") : FPaths::GetCleanFilename(TBLobbySettings::StagePath(LoadedId));
+			const FString Path = Folder / (StageFile + TEXT("-HUD.png"));
 			TArray64<uint8> PNG;
+			// Slate leaves the rendered world transparent in the viewport readback.
+			for (FColor& Pixel : Pixels) Pixel.A = 255;
 			FImageUtils::PNGCompressImageArray(Size.X, Size.Y, Pixels, PNG);
 			TestTrue(TEXT("Reached-stage HUD saved"), FFileHelper::SaveArrayToFile(PNG, *Path));
 			AddInfo(FString::Printf(TEXT("Actual gameplay HUD: %s"), *Path));

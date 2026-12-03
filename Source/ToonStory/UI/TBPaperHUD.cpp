@@ -146,11 +146,9 @@ bool ATBHUD::HandleLobbyPanelClick(FName Name)
 		}
 		if (Stage != INDEX_NONE) DraftStage = Stage;
 		else if (Name == TEXT("DraftNextStage"))
-			DraftStage = DraftStage == TBLobbySettings::DemoStageId ? TBLobbySettings::HouseStageId
-			    : DraftStage == TBLobbySettings::HouseStageId ? TBLobbySettings::RandomStageId : TBLobbySettings::DemoStageId;
+			DraftStage = TBLobbySettings::AdjacentStage(DraftStage, 1);
 		else if (Name == TEXT("DraftPreviousStage"))
-			DraftStage = DraftStage == TBLobbySettings::RandomStageId ? TBLobbySettings::HouseStageId
-			    : DraftStage == TBLobbySettings::HouseStageId ? TBLobbySettings::DemoStageId : TBLobbySettings::RandomStageId;
+			DraftStage = TBLobbySettings::AdjacentStage(DraftStage, -1);
 		else if (Name == TEXT("DraftLessTime")) StageDraft.Duration -= Match.DurationStep;
 		else if (Name == TEXT("DraftMoreTime")) StageDraft.Duration += Match.DurationStep;
 		else if (Name == TEXT("DraftFewerItems")) --StageDraft.RequiredItems;
@@ -266,8 +264,7 @@ void ATBHUD::DrawLobby()
 	Draft.NPCToys = StageDraft.NPCToys;
 	Draft.Stage = DraftStage;
 	Draft.StageName = TBLobbySettings::StageDisplayName(DraftStage);
-	Draft.Page = DraftStage == TBLobbySettings::RandomStageId ? TEXT("03 / 03")
-	    : DraftStage == TBLobbySettings::HouseStageId ? TEXT("02 / 03") : TEXT("01 / 03");
+	Draft.Page = FString::Printf(TEXT("%02d / %02d"), TBLobbySettings::StagePage(DraftStage), TBLobbySettings::StagePageCount());
 	if (!StageDraftNotice.IsNone()) Draft.Notice = TBText::String(*StageDraftNotice.ToString());
 	if (UTBHudStagePicker* Picker = EnsureStagePickerWidget())
 	{

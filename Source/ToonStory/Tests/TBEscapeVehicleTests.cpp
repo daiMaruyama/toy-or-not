@@ -24,9 +24,14 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/ScopeExit.h"
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBEscapeVehicleTest, "ToonStory.Items.EscapeVehicle",
+IMPLEMENT_COMPLEX_AUTOMATION_TEST(FTBEscapeVehicleTest, "ToonStory.Items.EscapeVehicle",
 	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
-bool FTBEscapeVehicleTest::RunTest(const FString&)
+void FTBEscapeVehicleTest::GetTests(TArray<FString>& Names, TArray<FString>& Commands) const
+{
+	Names.Add(TEXT("OpenExit")); Commands.Add(TEXT("OpenExit"));
+	Names.Add(TEXT("DriveThroughFlap")); Commands.Add(TEXT("DriveThroughFlap"));
+}
+bool FTBEscapeVehicleTest::RunTest(const FString& ExitType)
 {
 	UWorld* World = nullptr;
 	for (const auto& Context : GEngine->GetWorldContexts())
@@ -169,7 +174,20 @@ bool FTBEscapeVehicleTest::RunTest(const FString&)
 	Car->Collision->UpdateOverlaps();
 	Exit->ExitArea->UpdateOverlaps();
 	TestTrue(TEXT("Vehicle overlaps exit"), Exit->ExitArea->IsOverlappingActor(Car));
-	Exit->Tick(.01f);
+	if (ExitType == TEXT("DriveThroughFlap"))
+	{
+		Exit->DoorFlap->SetStaticMesh(Exit->Marker->GetStaticMesh());
+		Exit->Tick(.01f);
+		TestFalse(TEXT("小扉が開くまでは決着しない"), Match->bVehicleEscapeResult);
+		Car->SetActorLocation(Exit->GetActorLocation() + FVector(500, 0, 0));
+		Car->Collision->UpdateOverlaps();
+		TestFalse(TEXT("開き切る前に車が出口を通り抜けた"), Exit->ExitArea->IsOverlappingActor(Car));
+		Exit->Tick(.4f);
+	}
+	else
+	{
+		Exit->Tick(.01f);
+	}
 	TestTrue(TEXT("Passenger is recorded as escaped"), Match->EscapedInVehicle(Passenger->TBPS()));
 	TestFalse(TEXT("Toy left behind is not recorded as escaped"), Match->EscapedInVehicle(Info));
 	TestTrue(TEXT("Vehicle escape result is recorded"), Match->bVehicleEscapeResult);
