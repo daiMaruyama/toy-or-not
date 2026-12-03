@@ -1225,7 +1225,7 @@ bool FTBToyFallTest::RunTest(const FString&)
 		const FVector BeforeStanding = Toy->GetActorLocation();
 		Toy->CrouchReleased(); Move->PerformMovement(.016f); Toy->Tick(.1f);
 		TestFalse(TEXT("Releasing the held action stands up"), Toy->IsToyFallen() || Move->bWantsToCrouch);
-		// 起き上がる途中の視点は、真上と元の向きのあいだを通る。
+		// 起き上がる途中の視点は、倒れたときの向きと元の向きのあいだを通る。
 		FMinimalViewInfo RisingView;
 		Toy->CalcCamera(.016f, RisingView);
 		const float FallenPitch = Teddy ? -90.f : 90.f;
@@ -1268,6 +1268,11 @@ bool FTBToyFallTest::RunTest(const FString&)
 		Move->MoveAutonomous(0.f, .016f, FSavedMove_Character::FLAG_WantsToCrouch, FVector(1000, 0, 0));
 		TestFalse(TEXT("A frozen standing toy cannot start falling through compressed flags"), Toy->bIsCrouched || Move->bWantsToCrouch);
 		ThawAndLand();
+		// 倒れたまま人間側に移っても、人間の視点を倒れたままにしない。
+		ReplicateStance(true, false);
+		ProxyPlayer->Team = ETBTeam::Human; Proxy->RefreshToyPresentation();
+		TestEqual(TEXT("Switching to the human side clears the fallen view"), Proxy->GetFallenAlpha(), 0.f);
+		ProxyPlayer->Team = ETBTeam::Toy; Proxy->RefreshToyPresentation(); ReplicateStance(false, false);
 
 	}
 	Toy->CrouchPressed(); Move->Crouch(false);

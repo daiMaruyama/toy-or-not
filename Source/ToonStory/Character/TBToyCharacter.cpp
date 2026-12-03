@@ -46,6 +46,8 @@ void ATBToyCharacter::UpdateAppearance(bool bToy)
 		}
 		AppliedVisual.Reset();
 		FallenSupport = {};
+		// 人間の間は Tick で傾きを戻さないので、ここで立たせる。残すと人間の視点が倒れたままになる。
+		FallenAngle = 0;
 		// 人間のCarryAnchor補正は専用サーバーでも必要。
 		Super::UpdateAppearance(false);
 		return;
