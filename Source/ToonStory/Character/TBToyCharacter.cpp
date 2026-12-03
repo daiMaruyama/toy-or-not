@@ -108,6 +108,12 @@ void ATBToyCharacter::UpdateAppearance(bool bToy)
 	bAppliedPause = bPause;
 }
 
+float ATBToyCharacter::GetFallenViewPitch() const
+{
+	// 体が前へ倒れるおもちゃ（テディ）は床を見る。仰向けと横倒しは天井を見る。
+	return TBToyPresentation::FallRotation(ToyVisual->GetChildActor(), 90.f).Pitch < 0.f ? -90.f : 90.f;
+}
+
 void ATBToyCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);

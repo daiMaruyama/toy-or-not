@@ -992,8 +992,12 @@ void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 		    FQuat::Slerp(CarryBlendFrom.Rotation.Quaternion(), OutResult.Rotation.Quaternion(), Alpha).Rotator();
 		OutResult.FOV = FMath::Lerp(CarryBlendFrom.FOV, OutResult.FOV, Alpha);
 	}
-	// Keep the standing look direction on the controller for when the toy gets up.
-	if (IsToyFallen()) OutResult.Rotation = FRotator(90.f, GetControlRotation().Yaw, 0.f);
+	// 倒れる・起きる間は、体の傾きに合わせて真上（うつ伏せなら真下）へ回す。立っているときの向きはコントローラーに残す。
+	if (const float Fall = GetFallenAlpha(); Fall > 0.f)
+	{
+		const FQuat Fallen = FRotator(GetFallenViewPitch(), GetControlRotation().Yaw, 0.f).Quaternion();
+		OutResult.Rotation = FQuat::Slerp(OutResult.Rotation.Quaternion(), Fallen, FMath::SmoothStep(0.f, 1.f, Fall)).Rotator();
+	}
 	LastView = OutResult;
 	bHasLastView = true;
 }

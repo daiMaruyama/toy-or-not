@@ -1220,10 +1220,20 @@ bool FTBToyFallTest::RunTest(const FString&)
 		const FRotator StandingLook = Controller->GetControlRotation();
 		FMinimalViewInfo FallenView;
 		Toy->CalcCamera(.016f, FallenView);
-		TestTrue(TEXT("The fallen toy looks straight up"), FallenView.Rotation.Vector().Equals(FVector::UpVector, .001));
+		TestTrue(TEXT("The fallen toy looks at the ceiling, or at the floor when it lies face down"),
+		    FallenView.Rotation.Vector().Equals(Teddy ? FVector::DownVector : FVector::UpVector, .001));
 		const FVector BeforeStanding = Toy->GetActorLocation();
-		Toy->CrouchReleased(); Move->PerformMovement(.016f); Toy->Tick(.2f);
+		Toy->CrouchReleased(); Move->PerformMovement(.016f); Toy->Tick(.1f);
 		TestFalse(TEXT("Releasing the held action stands up"), Toy->IsToyFallen() || Move->bWantsToCrouch);
+		// 起き上がる途中の視点は、真上と元の向きのあいだを通る。
+		FMinimalViewInfo RisingView;
+		Toy->CalcCamera(.016f, RisingView);
+		const float FallenPitch = Teddy ? -90.f : 90.f;
+		const float Rising = RisingView.Rotation.Pitch;
+		TestTrue(TEXT("The view turns with the body while getting up"),
+		    (Rising - StandingLook.Pitch) * (FallenPitch - StandingLook.Pitch) > 0.f &&
+		    FMath::Abs(Rising - StandingLook.Pitch) > 10.f && FMath::Abs(FallenPitch - Rising) > 10.f);
+		Toy->Tick(.1f);
 		FMinimalViewInfo StandingView;
 		Toy->CalcCamera(.016f, StandingView);
 		TestTrue(TEXT("Standing restores the original look direction"), StandingView.Rotation.Equals(StandingLook, .01));
