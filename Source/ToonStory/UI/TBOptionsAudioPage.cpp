@@ -9,6 +9,7 @@
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/PlayerController.h"
 #include "TBOptionRow.h"
+#include "TBOptionLabel.h"
 #include "TBOptionsMenu.h"
 #include "TBOptionsPages.h"
 
@@ -37,30 +38,54 @@ void TBOptionsPages::BuildAudio(UTBOptionsMenu& Menu, UTBGameUserSettings& Setti
 	Mode->Choices = [TalkLabel] { return TArray<FString>{TBText::String(TEXT("Options.OpenMic")), TalkLabel()}; };
 	Mode->Value = [S, TalkLabel] { return S->UsesPushToTalk() ? TalkLabel() : TBText::String(TEXT("Options.OpenMic")); };
 	Mode->Select = [S](int32 Index) { S->SetPushToTalk(Index == 1); S->SaveSettings(); };
+}
 
-	auto* PC = Menu.GetOwningPlayer();
-	auto* State = PC && PC->GetWorld() ? PC->GetWorld()->GetGameState() : nullptr;
-	if (!State) return;
-	bool bFirstSpeaker = true;
-	for (const APlayerState* Player : State->PlayerArray)
+void UTBOptionsMenu::RefreshSpeakerRows()
+{
+	auto* PC = GetOwningPlayer();
+	auto* S = UTBGameUserSettings::Get();
+	const auto* State = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	TConstArrayView<TObjectPtr<APlayerState>> Players;
+	if (PC && State && S) Players = State->PlayerArray;
+	TSet<FString> Present;
+	for (const APlayerState* Player : Players)
 	{
 		if (!Player || Player == PC->PlayerState || Player->IsABot() || Player->IsOnlyASpectator()) continue;
 		const FString Id = S->VoicePlayerKey(Player);
 		if (Id.IsEmpty()) continue;
-		if (bFirstSpeaker) Menu.AddHeading(TBOptionsPage::Audio, TBText::Get(TEXT("Options.SpeakerVolumes")));
-		bFirstSpeaker = false;
-		auto* Row = Menu.AddRow(TBOptionsPage::Audio, FText::FromString(Player->GetPlayerName()), true);
+		Present.Add(Id);
+		if (const auto* Existing = SpeakerRows.Find(Id))
+		{
+			(*Existing)->SetLabel(FText::FromString(Player->GetPlayerName()));
+			continue;
+		}
+		if (!SpeakerHeading) SpeakerHeading = AddHeading(TBOptionsPage::Audio, TBText::Get(TEXT("Options.SpeakerVolumes")));
+		auto* Row = AddRow(TBOptionsPage::Audio, FText::FromString(Player->GetPlayerName()), true);
+		SpeakerRows.Add(Id, Row);
 		Row->Value = [S, Id] { return FString::Printf(TEXT("%d%%"), FMath::RoundToInt(S->GetSpeakerVolume(Id) * 100)); };
 		Row->Fill = [S, Id] { return S->GetSpeakerVolume(Id); };
 		const float Step = TB::ConfigData().Audio.Step;
-		BindSlider(*Row, 0.f, 1.f, Step,
-		    [M, S, Id, Step](float V)
+		TBOptionsPages::BindSlider(*Row, 0.f, 1.f, Step,
+		    [this, S, Id, Step](float V)
 		    {
 			    const float Gain = FMath::Clamp(TBSettings::Snap(V, 0.f, Step), 0.f, 1.f);
 			    if (FMath::IsNearlyEqual(S->GetSpeakerVolume(Id), Gain)) return;
 			    S->SetSpeakerVolume(Id, Gain);
-			    if (auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(M->GetGameInstance()))
+			    if (auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(GetGameInstance()))
 				    Audio->RefreshSpeakerVolume(Id);
 		    }, nullptr, [S] { S->SaveSettings(); });
+		Row->Refresh();
+	}
+	for (auto It = SpeakerRows.CreateIterator(); It; ++It)
+	{
+		if (Present.Contains(It.Key())) continue;
+		Rows.RemoveSingle(It.Value());
+		It.Value()->RemoveFromParent();
+		It.RemoveCurrent();
+	}
+	if (SpeakerRows.IsEmpty() && SpeakerHeading)
+	{
+		SpeakerHeading->RemoveFromParent();
+		SpeakerHeading = nullptr;
 	}
 }

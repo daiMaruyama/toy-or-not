@@ -7,6 +7,13 @@
 #include "Audio/TBAudioSubsystem.h"
 #include "Audio/TBCharacterAudioComponent.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Misc/ScopeExit.h"
+#include "OnlineSubsystemTypes.h"
+#include "UI/TBOptionRow.h"
+#include "UI/TBOptionsMenu.h"
 #include "Character/TBCharacter.h"
 #include "Data/TBCharacterData.h"
 #include "GamePlay/TBDummyToy.h"
@@ -735,5 +742,56 @@ bool FTBDummyStoreAudioTest::RunTest(const FString& Parameters)
 	Human->TBPS()->Team = OldTeam;
 	State->Phase = OldPhase;
 	return !HasAnyErrors();
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBSpeakerRosterTest, "ToonStory.Audio.SpeakerRoster",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBSpeakerRosterTest::RunTest(const FString&)
+{
+	auto* World = FindAudioTestWorld();
+	auto* State = World ? World->GetGameState() : nullptr;
+	auto* Menu = State ? UTBOptionsMenu::Create(World->GetFirstPlayerController()) : nullptr;
+	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
+	auto* Page = Cast<UVerticalBox>(Menu->WidgetTree->FindWidget(TEXT("PageAudio")));
+	if (!TestNotNull(TEXT("Sound settings page"), Page)) return false;
+	const auto Slate = Menu->TakeWidget();
+	auto TickMenu = [&] { Slate->Tick(FGeometry(), FPlatformTime::Seconds(), .6f); };
+	auto FindSpeaker = [&](const TCHAR* Name) -> UTBOptionRow*
+	{
+		for (UWidget* Child : Page->GetAllChildren())
+		{
+			auto* Row = Cast<UTBOptionRow>(Child);
+			auto* Label = Row ? Cast<UTextBlock>(Row->WidgetTree->FindWidget(TEXT("OptionLabel"))) : nullptr;
+			if (Label && Label->GetText().ToString() == Name) return Row;
+		}
+		return nullptr;
+	};
+	const int32 InitialRows = Page->GetChildrenCount();
+	auto* First = World->SpawnActor<ATBPlayerState>();
+	auto* Second = World->SpawnActor<ATBPlayerState>();
+	ON_SCOPE_EXIT { if (First) First->Destroy(); if (Second) Second->Destroy(); };
+	if (!First || !Second) return false;
+	First->SetPlayerName(TEXT("Roster A"));
+	const FUniqueNetIdRef FirstId = FUniqueNetIdString::Create(TEXT("roster-a"), FName(TEXT("NULL")));
+	First->SetUniqueId(FUniqueNetIdRepl(FirstId));
+	Second->SetPlayerName(TEXT("Roster B"));
+	TickMenu();
+	auto* FirstRow = FindSpeaker(TEXT("Roster A"));
+	TestNotNull(TEXT("Join updates the open page"), FirstRow);
+	TestNull(TEXT("Wait for the replicated online ID"), FindSpeaker(TEXT("Roster B")));
+	const FUniqueNetIdRef SecondId = FUniqueNetIdString::Create(TEXT("roster-b"), FName(TEXT("NULL")));
+	Second->SetUniqueId(FUniqueNetIdRepl(SecondId));
+	TickMenu();
+	TestNotNull(TEXT("Delayed ID creates a row"), FindSpeaker(TEXT("Roster B")));
+	TestTrue(TEXT("Existing slider is preserved"), FirstRow && FirstRow == FindSpeaker(TEXT("Roster A")));
+	First->SetPlayerName(TEXT("Renamed A"));
+	TickMenu();
+	TestTrue(TEXT("Replicated name updates the same slider"), FirstRow && FirstRow == FindSpeaker(TEXT("Renamed A")));
+	State->RemovePlayerState(First);
+	TickMenu();
+	TestNull(TEXT("Departure removes the slider"), FindSpeaker(TEXT("Renamed A")));
+	State->RemovePlayerState(Second);
+	TickMenu();
+	TestEqual(TEXT("Removing the last guest restores the original list"), Page->GetChildrenCount(), InitialRows);
+	return true;
 }
 #endif
