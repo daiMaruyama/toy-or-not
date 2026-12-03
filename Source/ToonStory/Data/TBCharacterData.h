@@ -98,6 +98,19 @@ struct FTBCarryCameraFeel
 	float BlendExp = 2.f;
 };
 
+USTRUCT(BlueprintType)
+struct FTBFirstPersonHands
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category = "手元")
+	TSoftObjectPtr<class UStaticMesh> Mesh;
+	UPROPERTY(EditAnywhere, Category = "手元")
+	FTransform CameraOffset = FTransform::Identity;
+	/** Optional independent right-hand mesh. A single-piece vehicle keeps Mesh rigid. */
+	UPROPERTY(EditAnywhere, Category = "手元")
+	TSoftObjectPtr<class UStaticMesh> RightMesh;
+};
+
 /** 人間・人形の動きの手触り。人間と人形は同じキャラのクラスで、試合ごとに役が切り替わる */
 UCLASS(BlueprintType)
 class TOONSTORY_API UTBCharacterData : public UDataAsset
@@ -112,6 +125,9 @@ public:
 	FTBViewFeel View;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "担がれカメラ", meta = (ShowOnlyInnerProperties))
 	FTBCarryCameraFeel CarryCamera;
+	/** 外見BPごとの手元。キーは人間の外見BPまたはToyCatalogueの表示BP。 */
+	UPROPERTY(EditAnywhere, Category = "一人称")
+	TMap<TSoftClassPtr<AActor>, FTBFirstPersonHands> FirstPersonHands;
 };
 
 namespace TB
