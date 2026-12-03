@@ -1220,10 +1220,20 @@ bool FTBToyFallTest::RunTest(const FString&)
 		const FRotator StandingLook = Controller->GetControlRotation();
 		FMinimalViewInfo FallenView;
 		Toy->CalcCamera(.016f, FallenView);
-		TestTrue(TEXT("The fallen toy looks straight up"), FallenView.Rotation.Vector().Equals(FVector::UpVector, .001));
+		TestTrue(TEXT("The fallen toy looks at the ceiling, or at the floor when it lies face down"),
+		    FallenView.Rotation.Vector().Equals(Teddy ? FVector::DownVector : FVector::UpVector, .001));
 		const FVector BeforeStanding = Toy->GetActorLocation();
-		Toy->CrouchReleased(); Move->PerformMovement(.016f); Toy->Tick(.2f);
+		Toy->CrouchReleased(); Move->PerformMovement(.016f); Toy->Tick(.1f);
 		TestFalse(TEXT("Releasing the held action stands up"), Toy->IsToyFallen() || Move->bWantsToCrouch);
+		// 起き上がる途中の視点は、倒れたときの向きと元の向きのあいだを通る。
+		FMinimalViewInfo RisingView;
+		Toy->CalcCamera(.016f, RisingView);
+		const float FallenPitch = Teddy ? -90.f : 90.f;
+		const float Rising = RisingView.Rotation.Pitch;
+		TestTrue(TEXT("The view turns with the body while getting up"),
+		    (Rising - StandingLook.Pitch) * (FallenPitch - StandingLook.Pitch) > 0.f &&
+		    FMath::Abs(Rising - StandingLook.Pitch) > 10.f && FMath::Abs(FallenPitch - Rising) > 10.f);
+		Toy->Tick(.1f);
 		FMinimalViewInfo StandingView;
 		Toy->CalcCamera(.016f, StandingView);
 		TestTrue(TEXT("Standing restores the original look direction"), StandingView.Rotation.Equals(StandingLook, .01));
@@ -1258,6 +1268,11 @@ bool FTBToyFallTest::RunTest(const FString&)
 		Move->MoveAutonomous(0.f, .016f, FSavedMove_Character::FLAG_WantsToCrouch, FVector(1000, 0, 0));
 		TestFalse(TEXT("A frozen standing toy cannot start falling through compressed flags"), Toy->bIsCrouched || Move->bWantsToCrouch);
 		ThawAndLand();
+		// 倒れたまま人間側に移っても、人間の視点を倒れたままにしない。
+		ReplicateStance(true, false);
+		ProxyPlayer->Team = ETBTeam::Human; Proxy->RefreshToyPresentation();
+		TestEqual(TEXT("Switching to the human side clears the fallen view"), Proxy->GetFallenAlpha(), 0.f);
+		ProxyPlayer->Team = ETBTeam::Toy; Proxy->RefreshToyPresentation(); ReplicateStance(false, false);
 
 	}
 	Player->ToyState = ETBToyState::Boxed; Toy->ApplyState(); Move->SetMovementMode(MOVE_Walking);

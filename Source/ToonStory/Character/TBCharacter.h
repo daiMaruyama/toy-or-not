@@ -151,6 +151,10 @@ public:
 	bool CanAct(bool bAllowBoxed = false) const;
 	bool IsMovementLocked() const;
 	bool IsToyFallen() const;
+	// 倒れ具合（0で立ち、1で倒れきり）。視点をこれに合わせて回す。
+	virtual float GetFallenAlpha() const { return IsToyFallen() ? 1.f : 0.f; }
+	// 倒れきったときの視点のピッチ。仰向けなら真上、うつ伏せなら真下。
+	virtual float GetFallenViewPitch() const { return 90.f; }
 	bool IsPhysicsLocked() const;
 	// 見られ方。GazeStateは本人にだけ届くので、IsSeenとIsGazedはサーバーとおもちゃ本人のPCでだけ正しい。
 	// 視界に入っているが、凝視はされていない。
