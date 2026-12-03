@@ -121,11 +121,18 @@ void UTBGameUserSettings::SetSpeakerVolume(const FString& SpeakerKey, float Valu
 	else SpeakerVolumes.Add(SpeakerKey, FMath::Max(Value, 0.f));
 }
 
+void UTBGameUserSettings::SetPushToTalk(bool bEnabled)
+{
+	if (bPushToTalk == bEnabled) return;
+	bPushToTalk = bEnabled;
+	OnVoiceModeChanged.Broadcast();
+}
+
 void UTBGameUserSettings::ResetVolumes()
 {
 	MasterVolume = MusicVolume = EffectsVolume = VoiceVolume = -1.f;
 	SpeakerVolumes.Reset();
-	bPushToTalk = false;
+	SetPushToTalk(false);
 }
 
 void UTBGameUserSettings::ApplyVolumes(UTBAudioSubsystem& Audio) const

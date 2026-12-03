@@ -75,6 +75,7 @@ namespace
 
 void ATBController::PreClientTravel(const FString& PendingURL, ETravelType TravelType, bool bIsSeamlessTravel)
 {
+	TalkReleased();
 	Super::PreClientTravel(PendingURL, TravelType, bIsSeamlessTravel);
 	bPreparationTravelMask = true;
 	bPreparationTravelFailed = false;
@@ -104,7 +105,6 @@ void ATBController::PlayerTick(float DeltaTime)
 		return;
 	}
 	const auto* State = TB::GS(GetWorld());
-	UpdateVoiceTransmission();
 	const bool InLobby = State && State->Phase == ETBPhase::Lobby;
 	if (!State || State->Phase != ETBPhase::Playing || State->IsIgniting()) bLeaveMenuOpen = false;
 	UpdateChat();
@@ -535,6 +535,7 @@ void ATBController::UpdateMenuInput(bool ShowMenu, bool LobbyPointer)
 	const bool ShowPointer = ShowMenu || LobbyPointer;
 	if (!bInputModeInitialized || bLobbyInput != ShowMenu || bShowMouseCursor != ShowPointer)
 	{
+		if (ShowMenu) TalkReleased();
 		const bool WasMenuOpen = bLobbyInput;
 		bInputModeInitialized = true;
 		bLobbyInput = ShowMenu;
@@ -577,13 +578,32 @@ void ATBController::ClientEnableNetworkVoice_Implementation(bool bEnable)
 	UpdateVoiceTransmission();
 }
 
+void ATBController::TalkPressed()
+{
+	const auto* HUD = GetHUD<ATBHUD>();
+	if (bLobbyInput || IsChatOpen() || IsLeaveMenuOpen() || (HUD && HUD->IsChatBlocked()) ||
+	    !FSlateApplication::IsInitialized() || !FSlateApplication::Get().IsActive()) return;
+	bTalkKeyHeld = true;
+	UpdateVoiceTransmission();
+}
+
+void ATBController::TalkReleased()
+{
+	if (!bTalkKeyHeld) return;
+	bTalkKeyHeld = false;
+	UpdateVoiceTransmission();
+}
+
+void ATBController::FlushPressedKeys()
+{
+	Super::FlushPressedKeys();
+	TalkReleased();
+}
+
 void ATBController::UpdateVoiceTransmission()
 {
 	if (!bVoiceInitialized || !GetLocalPlayer()) return;
 	const auto* Settings = UTBGameUserSettings::Get();
-	const auto* HUD = GetHUD<ATBHUD>();
-	const bool bTalkKeyHeld = IsInputKeyDown(EKeys::V) && !IsChatOpen() && !IsLeaveMenuOpen() &&
-	    FSlateApplication::IsInitialized() && FSlateApplication::Get().IsActive() && !(HUD && HUD->IsChatBlocked());
 	const bool bTransmit = Settings && Settings->ShouldTransmitVoice(bOpenMicAllowed, bTalkKeyHeld);
 	if (!LastVoiceTransmission.IsSet() || LastVoiceTransmission.GetValue() != bTransmit)
 	{
@@ -610,7 +630,10 @@ void ATBController::BeginPlay()
 
 void ATBController::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (auto* Settings = UTBGameUserSettings::Get()) Settings->OnVoiceModeChanged.RemoveAll(this);
+	bTalkKeyHeld = false;
 	if (bVoiceInitialized && GetLocalPlayer()) StopTalking();
+	bVoiceInitialized = false;
 	if (GEngine) GEngine->OnTravelFailure().Remove(PreparationTravelFailureHandle);
 	ClearInputContexts();
 	Super::EndPlay(Reason);
@@ -660,6 +683,7 @@ void ATBController::SyncInputContexts()
 
 void ATBController::ClearInputContexts()
 {
+	TalkReleased();
 	if (auto* Input = AppliedContexts.IsEmpty() ? nullptr : ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
 	{
 		for (const auto& Context : AppliedContexts)
@@ -677,6 +701,9 @@ void ATBController::ReceivedPlayer()
 	if (IsLocalController())
 	{
 		UTBInputSettings::RegisterContexts(GetLocalPlayer());
+		if (auto* Settings = UTBGameUserSettings::Get(); Settings && !Settings->OnVoiceModeChanged.IsBoundToObject(this))
+			Settings->OnVoiceModeChanged.AddUObject(this, &ATBController::UpdateVoiceTransmission);
+		UpdateVoiceTransmission();
 	}
 }
 
@@ -689,6 +716,12 @@ void ATBController::SetupInputComponent()
 		return;
 	}
 	const auto* Settings = GetDefault<UTBInputSettings>();
+	if (const UInputAction* Talk = Settings->PushToTalkAction.LoadSynchronous())
+	{
+		Enhanced->BindAction(Talk, ETriggerEvent::Started, this, &ATBController::TalkPressed);
+		Enhanced->BindAction(Talk, ETriggerEvent::Completed, this, &ATBController::TalkReleased);
+		Enhanced->BindAction(Talk, ETriggerEvent::Canceled, this, &ATBController::TalkReleased);
+	}
 	if (const UInputAction* Menu = Settings->MenuAction.LoadSynchronous())
 	{
 		Enhanced->BindAction(Menu, ETriggerEvent::Started, this, &ATBController::ToggleLeaveMenu);

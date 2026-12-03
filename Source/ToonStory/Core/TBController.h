@@ -39,6 +39,7 @@ public:
 	virtual void PlayerTick(float DeltaTime) override;
 	virtual void TickActor(float DeltaTime, ELevelTick TickType, FActorTickFunction& ThisTickFunction) override;
 	virtual void SetupInputComponent() override;
+	virtual void FlushPressedKeys() override;
 	virtual void ReceivedPlayer() override;
 	virtual void ClientEnableNetworkVoice_Implementation(bool bEnable) override;
 	bool IsLeaveMenuOpen() const
@@ -193,7 +194,11 @@ private:
 	bool bLobbyInput = false;
 	bool bInputModeInitialized = false;
 	double NoticeExpires = 0;
+	friend class FTBPushToTalkInputTest;
+	void TalkPressed();
+	void TalkReleased();
 	void UpdateVoiceTransmission();
+	bool bTalkKeyHeld = false;
 	bool bVoiceInitialized = false;
 	bool bOpenMicAllowed = false;
 	TOptional<bool> LastVoiceTransmission;

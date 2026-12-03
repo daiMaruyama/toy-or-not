@@ -14,6 +14,7 @@ namespace TB::Keys
 	inline const FName MoveLeft(TEXT("Common_Move_Left"));
 	inline const FName MoveRight(TEXT("Common_Move_Right"));
 	inline const FName Jump(TEXT("Common_Jump"));
+	inline const FName PushToTalk(TEXT("Common_PushToTalk"));
 	inline const FName EmoteWave(TEXT("Common_EmoteWave"));
 	inline const FName EmoteCheer(TEXT("Common_EmoteCheer"));
 	inline const FName EmoteDance(TEXT("Common_EmoteDance"));

@@ -35,7 +35,8 @@ public:
 	void SetSpeakerVolume(const FString& SpeakerKey, float Value);
 	bool ShouldTransmitVoice(bool bOpenMicAllowed, bool bTalkKeyHeld) const { return (bOpenMicAllowed && !bPushToTalk) || bTalkKeyHeld; }
 	bool UsesPushToTalk() const { return bPushToTalk; }
-	void SetPushToTalk(bool bEnabled) { bPushToTalk = bEnabled; }
+	void SetPushToTalk(bool bEnabled);
+	FSimpleMulticastDelegate OnVoiceModeChanged;
 	void SetVolume(ETBVolume Kind, float Value);
 	// データの刻みで上げ下げする（Steps が正なら上げる）。
 	void StepVolume(ETBVolume Kind, int32 Steps);

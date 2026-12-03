@@ -249,10 +249,16 @@ bool FTBAudioEmptyAssetsTest::RunTest(const FString& Parameters)
 	Audio->TrackVoice(VoiceComponent, SpeakerA);
 	Audio->TrackVoice(SecondVoice, SpeakerB);
 	TestEqual(TEXT("Saved listener gain applies as a speaker starts talking"), VoiceComponent->VolumeMultiplier, .1f);
+	SecondVoice->SetVolumeMultiplier(.375f); // A targeted update must not rewrite another component.
 	Settings->SetSpeakerVolume(SpeakerA, 0.f);
-	Audio->SetVoiceVolume(.5f);
+	Audio->RefreshSpeakerVolume(SpeakerA);
 	TestEqual(TEXT("One speaker mutes live"), VoiceComponent->VolumeMultiplier, 0.f);
+	TestEqual(TEXT("Individual preview leaves other playback untouched"), SecondVoice->VolumeMultiplier, .375f);
+	Audio->SetVoiceVolume(.5f);
 	TestEqual(TEXT("Other speaker keeps master and voice gain"), SecondVoice->VolumeMultiplier, .25f);
+	Audio->UntrackVoice(VoiceComponent);
+	Audio->TrackVoice(VoiceComponent, SpeakerA);
+	TestEqual(TEXT("Next utterance starts with the saved mute"), VoiceComponent->VolumeMultiplier, 0.f);
 	Audio->UntrackVoice(VoiceComponent);
 	Audio->UntrackVoice(SecondVoice);
 	Settings->SetSpeakerVolume(SpeakerA, SavedA);

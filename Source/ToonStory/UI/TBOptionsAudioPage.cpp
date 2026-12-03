@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "Core/TBGameUserSettings.h"
+#include "Audio/TBAudioSubsystem.h"
+#include "Input/TBKeyLabels.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
@@ -31,8 +33,9 @@ void TBOptionsPages::BuildAudio(UTBOptionsMenu& Menu, UTBGameUserSettings& Setti
 	}
 
 	auto* Mode = Menu.AddRow(TBOptionsPage::Audio, TBText::Get(TEXT("Options.MicMode")), false);
-	Mode->Choices = [] { return TArray<FString>{TBText::String(TEXT("Options.OpenMic")), TBText::String(TEXT("Options.HoldToTalk"))}; };
-	Mode->Value = [S] { return TBText::String(S->UsesPushToTalk() ? TEXT("Options.HoldToTalk") : TEXT("Options.OpenMic")); };
+	auto TalkLabel = [M] { return TB::ExpandKeyTokens(M->GetOwningPlayer(), TBText::String(TEXT("Options.HoldToTalk"))); };
+	Mode->Choices = [TalkLabel] { return TArray<FString>{TBText::String(TEXT("Options.OpenMic")), TalkLabel()}; };
+	Mode->Value = [S, TalkLabel] { return S->UsesPushToTalk() ? TalkLabel() : TBText::String(TEXT("Options.OpenMic")); };
 	Mode->Select = [S](int32 Index) { S->SetPushToTalk(Index == 1); S->SaveSettings(); };
 
 	auto* PC = Menu.GetOwningPlayer();
@@ -51,7 +54,13 @@ void TBOptionsPages::BuildAudio(UTBOptionsMenu& Menu, UTBGameUserSettings& Setti
 		Row->Fill = [S, Id] { return S->GetSpeakerVolume(Id); };
 		const float Step = TB::ConfigData().Audio.Step;
 		BindSlider(*Row, 0.f, 1.f, Step,
-		    [S, Id, Step](float V) { S->SetSpeakerVolume(Id, TBSettings::Snap(V, 0.f, Step)); },
-		    [M, S] { S->PreviewVolumes(M->GetGameInstance()); }, [S] { S->SaveSettings(); });
+		    [M, S, Id, Step](float V)
+		    {
+			    const float Gain = FMath::Clamp(TBSettings::Snap(V, 0.f, Step), 0.f, 1.f);
+			    if (FMath::IsNearlyEqual(S->GetSpeakerVolume(Id), Gain)) return;
+			    S->SetSpeakerVolume(Id, Gain);
+			    if (auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(M->GetGameInstance()))
+				    Audio->RefreshSpeakerVolume(Id);
+		    }, nullptr, [S] { S->SaveSettings(); });
 	}
 }
