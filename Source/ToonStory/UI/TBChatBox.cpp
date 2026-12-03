@@ -184,6 +184,13 @@ void UTBChatBox::RefreshLines(const UTBChatLog& Log, double Now)
 	}
 	const double ShowSeconds = TB::Rules().Chat.ShowSeconds;
 	const auto& Lines = Log.GetLines();
+	// ログの板は、閉じている間は最後の行と一緒に出て一緒に薄れる。行が無ければ空の板は出さない。
+	const float BoardOpacity = bOpen ? 1.f
+	    : Lines.IsEmpty() ? 0.f : FMath::Clamp(float(ShowSeconds - (Now - Lines.Last().Time)), 0.f, 1.f);
+	if (LogFace->GetRenderOpacity() != BoardOpacity)
+	{
+		LogFace->SetRenderOpacity(BoardOpacity);
+	}
 	for (int32 Index = 0; Index < LineWidgets.Num() && Index < Lines.Num(); ++Index)
 	{
 		const float Opacity = bOpen ? 1.f : FMath::Clamp(float(ShowSeconds - (Now - Lines[Index].Time)), 0.f, 1.f);

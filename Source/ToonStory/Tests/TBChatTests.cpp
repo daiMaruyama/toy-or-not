@@ -26,6 +26,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/ScopeExit.h"
 
 // 改行と制御文字は空白に、前後は詰める。1回の文字数で切り、絵文字の途中では切らない。
@@ -295,9 +296,30 @@ bool FTBChatClosedEntryTest::RunTest(const FString& Parameters)
 	}
 	// 独立したログを使い、実際の部屋の履歴には触らない。
 	auto* Log = NewObject<UTBChatLog>(World->GetGameInstance());
+	const UWidget* Board = Box->WidgetTree->FindWidget(TEXT("LogFace"));
+	if (!TestNotNull(TEXT("Log board"), Board)) return false;
+	Box->RefreshLines(*Log, FPlatformTime::Seconds());
+	TestEqual(TEXT("Closed chat without lines shows no empty board"), Board->GetRenderOpacity(), 0.f);
 	Log->Add(TEXT("A"), TEXT("expired"), false);
-	Box->RefreshLines(*Log, Log->GetLines().Last().Time + TB::Rules().Chat.ShowSeconds + 5);
+	const double Sent = Log->GetLines().Last().Time;
+	const double ShowSeconds = TB::Rules().Chat.ShowSeconds;
+	// 閉じている間、板は最後の行と一緒に出て、一緒に薄れて消える。
+	Box->RefreshLines(*Log, Sent);
+	TestEqual(TEXT("A new line brings the board"), Board->GetRenderOpacity(), 1.f);
+	Box->RefreshLines(*Log, Sent + ShowSeconds - .5);
+	TestEqual(TEXT("The board fades with the last line"), Board->GetRenderOpacity(), .5f, .01f);
+	Box->RefreshLines(*Log, Sent + ShowSeconds + 5);
+	TestEqual(TEXT("The board leaves with the last line"), Board->GetRenderOpacity(), 0.f);
 	TestEqual(TEXT("The opener survives message fading"), Entry->GetVisibility(), ESlateVisibility::Visible);
+	// 開いている間は、行が消えた後でも板を出して履歴を見せる。
+	Box->SetOpen(true);
+	Box->RefreshLines(*Log, Sent + ShowSeconds + 5);
+	TestEqual(TEXT("Open chat always shows the board"), Board->GetRenderOpacity(), 1.f);
+	Box->SetOpen(false);
+	// 結果画面の小さい入り口では板を出さない。
+	Box->SetResultsLayout(true);
+	TestEqual(TEXT("Compact results chat hides the board"), Board->GetVisibility(), ESlateVisibility::Collapsed);
+	Box->SetResultsLayout(false);
 	return true;
 }
 
