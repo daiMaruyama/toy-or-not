@@ -7,6 +7,7 @@
 #include "Components/Button.h"
 #include "Components/HorizontalBox.h"
 #include "Components/PanelWidget.h"
+#include "Components/RichTextBlock.h"
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "UI/TBChatBox.h"
@@ -20,6 +21,7 @@
 #include "Core/TBLobbySettings.h"
 #include "Core/TBPlayerState.h"
 #include "Data/TBRuleData.h"
+#include "Engine/DataTable.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -132,6 +134,26 @@ bool FTBChatNoticeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// 名前と本文の記号は書式として読まれないよう置き換え、名前だけを Name のスタイルで囲む。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBChatLineMarkupTest, "ToonStory.Chat.LineMarkup",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBChatLineMarkupTest::RunTest(const FString& Parameters)
+{
+	const FString OldLanguage = TBText::GetLanguage();
+	ON_SCOPE_EXIT { TBText::SetLanguage(OldLanguage); };
+	// 区切りは文言の表から読む。英語の後ろの空白も CSV から消えずに届く。
+	if (!TestTrue(TEXT("Switch to English"), TBText::SetLanguage(TEXT("en")))) return false;
+	TestEqual(TEXT("English separator keeps its space"), UTBChatLine::LineMarkup(TEXT("Bear"), TEXT("hi")), FString(TEXT("<Name>Bear</>: hi")));
+	if (!TestTrue(TEXT("Switch to Japanese"), TBText::SetLanguage(TEXT("ja")))) return false;
+	TestEqual(TEXT("Plain line"), UTBChatLine::LineMarkup(TEXT("くま"), TEXT("よろしく")), FString(TEXT("<Name>くま</>：よろしく")));
+	TestEqual(TEXT("Markup characters are escaped"), UTBChatLine::LineMarkup(TEXT("<Name>A&B"), TEXT("x<y> \"z\" &lt;")),
+	          FString(TEXT("<Name>&lt;Name&gt;A&amp;B</>：x&lt;y&gt; &quot;z&quot; &amp;lt;")));
+	TestEqual(TEXT("A closing tag in the name stays text"), UTBChatLine::LineMarkup(TEXT("A</>B"), TEXT("c")),
+	          FString(TEXT("<Name>A&lt;/&gt;B</>：c")));
+	TestEqual(TEXT("No name, body only"), UTBChatLine::LineMarkup(FString(), TEXT("<b>")), FString(TEXT("&lt;b&gt;")));
+	return true;
+}
+
 // 入った本人には「入室しました」が1回だけ、ほかの人には名前つきの入室が届く。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBChatJoinNoticeTest, "ToonStory.Chat.JoinNotice",
                                  EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
@@ -194,6 +216,18 @@ bool FTBChatFadeLayoutTest::RunTest(const FString& Parameters)
 		if (Cast<UTBChatLine>(Widget)) Rows.Add(Widget);
 	});
 	TestEqual(TEXT("Both lines built"), Rows.Num(), 2);
+	// 発言の行は「名前：本文」を1つの RichText で出す。名前の列で切れたり、本文の列から折り返したりしない。
+	if (const auto* Line = Rows.IsEmpty() ? nullptr : Cast<UTBChatLine>(Rows[0]))
+	{
+		const auto* Rich = Cast<URichTextBlock>(Line->WidgetTree->FindWidget(TEXT("LineText")));
+		if (TestNotNull(TEXT("A chat line is one rich text"), Rich))
+		{
+			TestEqual(TEXT("The rich text holds the name and the body"), Rich->GetText().ToString(), UTBChatLine::LineMarkup(TEXT("A"), TEXT("one")));
+			TestTrue(TEXT("The rich text wraps"), Rich->GetAutoWrapText());
+			const UDataTable* Styles = Rich->GetTextStyleSet();
+			TestTrue(TEXT("The style table colours the name"), Styles && Styles->FindRow<FRichTextStyleRow>(TEXT("Name"), TEXT("Chat")));
+		}
+	}
 	for (UWidget* Row : Rows)
 	{
 		TestEqual(TEXT("Shown line is visible"), Row->GetVisibility(), ESlateVisibility::HitTestInvisible);
