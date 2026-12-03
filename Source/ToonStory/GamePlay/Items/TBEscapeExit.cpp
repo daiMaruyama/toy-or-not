@@ -116,6 +116,9 @@ void ATBEscapeExit::Tick(float DeltaSeconds)
 	ATBEscapeVehicle* Passing = nullptr;
 	if (HasAuthority())
 	{
+		// 扉が開く前に車が出口を抜けても、乗員がいれば通過を取りこぼさない。
+		Passing = Escaping ? VehicleAwaitingFlap.Get() : nullptr;
+		if (Passing && Passing->Passengers.IsEmpty()) Passing = nullptr;
 		bool Open = false;
 		if (Escaping || (Hinged && Match && Match->bVehicleEscapeResult))
 		{
@@ -133,6 +136,8 @@ void ATBEscapeExit::Tick(float DeltaSeconds)
 				if (!Passing && Escaping && ExitArea->IsOverlappingActor(*It)) Passing = *It;
 			}
 		}
+		VehicleAwaitingFlap = Hinged ? Passing : nullptr;
+		Open |= VehicleAwaitingFlap.IsValid();
 		if (bFlapOpen != Open)
 		{
 			bFlapOpen = Open;

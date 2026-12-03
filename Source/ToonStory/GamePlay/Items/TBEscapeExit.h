@@ -6,6 +6,7 @@
 class UBoxComponent;
 class USceneComponent;
 class UStaticMeshComponent;
+class ATBEscapeVehicle;
 
 /** レベル担当者が車両の出口に設置する領域。 */
 UCLASS(Blueprintable)
@@ -44,5 +45,6 @@ private:
 	UPROPERTY(Replicated)
 	bool bFlapOpen = false;
 	float FlapAngle = 0.f;
+	TWeakObjectPtr<ATBEscapeVehicle> VehicleAwaitingFlap;
 	void RefreshAppearance();
 };
