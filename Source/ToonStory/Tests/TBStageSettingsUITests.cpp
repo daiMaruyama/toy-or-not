@@ -3,6 +3,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Components/Image.h"
 #include "Core/TBController.h"
 #include "Core/TBGameMode.h"
 #include "Core/TBGameState.h"
@@ -11,11 +12,40 @@
 #include "Data/TBRuleData.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "UI/TBHUD.h"
+#include "UI/TBHudLobby.h"
+#include "UI/TBHudStagePicker.h"
 #include "UI/TBOptionsMenu.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBStageCatalogStartupTest, "ToonStory.Stages.TitleCatalog",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTBStageCatalogStartupTest::RunTest(const FString& Parameters)
+{
+	bool bAtTitle = false;
+	for (const auto& Context : GEngine->GetWorldContexts())
+	{
+		if (Context.WorldType == EWorldType::Game && Context.World() &&
+			Context.World()->GetOutermost()->GetName() == TEXT("/Game/Maps/Title")) bAtTitle = true;
+	}
+	if (!TestTrue(TEXT("Launch a fresh game at the title"), bAtTitle)) return false;
+	for (int32 Id = TBLobbySettings::DemoStageId; Id != TBLobbySettings::RandomStageId;
+		Id = TBLobbySettings::AdjacentStage(Id, 1))
+	{
+		const TCHAR* Map = TBLobbySettings::StagePath(Id);
+		TestNull(FString::Printf(TEXT("Title leaves %s unloaded"), Map), FindPackage(nullptr, Map));
+		if (Id == TBLobbySettings::DemoStageId || Id == TBLobbySettings::HouseStageId) continue;
+		const auto Preview = TBLobbySettings::StagePreview(Id).ToSoftObjectPath();
+		TestNull(FString::Printf(TEXT("Catalog leaves %s unloaded"), *Preview.GetAssetName()),
+			FindPackage(nullptr, *Preview.GetLongPackageName()));
+	}
+	return true;
+}
 
 class FStageSettingsDraftChecks : public FAutomationTestBase
 {
@@ -223,7 +253,8 @@ void FStageSettingsDraftChecks::CheckDraft(UWorld* World)
 		HUD->NotifyHitBoxClick(TEXT("DraftNextStage"));
 		HUD->NotifyHitBoxClick(TEXT("SaveStage"));
 		TestEqual(TEXT("Room selection saves its catalog ID"), State->SelectedStage, Id);
-		TestNotNull(TEXT("Room selection has a preview"), TBLobbySettings::StagePreview(Id));
+		TestTrue(TEXT("Room selection has a preview package"),
+			FPackageName::DoesPackageExist(TBLobbySettings::StagePreview(Id).ToSoftObjectPath().GetLongPackageName()));
 		HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
 	}
 	HUD->NotifyHitBoxClick(TEXT("DraftNextStage"));
@@ -333,5 +364,38 @@ void FStageSettingsDraftChecks::CheckDraft(UWorld* World)
 	HUD->NotifyHitBoxClick(TEXT("SaveStage"));
 	TestEqual(TEXT("A stale increase click at capacity cannot add a human NPC"), State->Settings.NPCHumans, 0);
 	TestEqual(TEXT("A stale increase click at capacity cannot replace toy NPCs"), State->Settings.NPCToys, FullNPCs.NPCToys);
+
+	// Two views may request different textures before the previous request completes.
+	TStrongObjectPtr<UTBHudLobby> Lobby(UTBHudLobby::Create(PC));
+	TStrongObjectPtr<UTBHudStagePicker> Picker(UTBHudStagePicker::Create(PC));
+	if (!TestNotNull(TEXT("Lobby preview widget"), Lobby.Get()) || !TestNotNull(TEXT("Picker preview widget"), Picker.Get())) return;
+	const int32 First = TBLobbySettings::AdjacentStage(TBLobbySettings::HouseStageId, 1);
+	const int32 Last = TBLobbySettings::AdjacentStage(TBLobbySettings::RandomStageId, -1);
+	FTBHudLobbyView LobbyView;
+	FTBHudStageView PickerView;
+	const int32 Random = TBLobbySettings::RandomStageId;
+	const TPair<int32, int32> Selections[] = {{First, Last}, {Random, Random}, {Last, First}};
+	for (const auto& [LobbyStage, PickerStage] : Selections)
+	{
+		LobbyView.Stage = LobbyStage;
+		PickerView.Stage = PickerStage;
+		Lobby->Show(HUD, LobbyView);
+		Picker->Show(HUD, PickerView);
+	}
+	UImage* LobbyImage = Cast<UImage>(Lobby->GetWidgetFromName(TEXT("PreviewDemoImage")));
+	UImage* PickerImage = Cast<UImage>(Picker->GetWidgetFromName(TEXT("PreviewDemoImage")));
+	if (!TestNotNull(TEXT("Lobby image"), LobbyImage) || !TestNotNull(TEXT("Picker image"), PickerImage)) return;
+	ADD_LATENT_AUTOMATION_COMMAND(FUntilCommand([Lobby, Picker, LobbyImage, PickerImage, First, Last]()
+	{
+		const auto LobbyTexture = TBLobbySettings::StagePreview(Last);
+		const auto PickerTexture = TBLobbySettings::StagePreview(First);
+		return LobbyTexture.IsValid() && PickerTexture.IsValid() &&
+			LobbyImage->GetBrush().GetResourceObject() == LobbyTexture.Get() &&
+			PickerImage->GetBrush().GetResourceObject() == PickerTexture.Get();
+	}, [this]()
+	{
+		AddError(TEXT("Rapid selection did not show the final texture in both views"));
+		return true;
+	}, 10.f));
 }
 #endif

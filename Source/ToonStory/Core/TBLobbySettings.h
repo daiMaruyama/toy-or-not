@@ -42,7 +42,7 @@ namespace TBLobbySettings
 	int32 StagePageCount();
 	int32 StagePage(int32 Index);
 	int32 AdjacentStage(int32 Index, int32 Direction);
-	UTexture2D* StagePreview(int32 Index);
+	TSoftObjectPtr<UTexture2D> StagePreview(int32 Index);
 	FString StageDisplayName(int32 Index);
 	bool IsStageAvailable(int32 Index);
 	// Called after the host/readiness checks; arrival reuses the cached random destination.

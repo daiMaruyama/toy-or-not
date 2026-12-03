@@ -95,13 +95,13 @@ int32 TBLobbySettings::AdjacentStage(int32 Index, int32 Direction)
 	const int32 Page = (StagePage(Index) - 1 + FMath::Sign(Direction) + Count) % Count;
 	return Page == Count - 1 ? RandomStageId : Stages[Page].Id;
 }
-UTexture2D* TBLobbySettings::StagePreview(int32 Index)
+TSoftObjectPtr<UTexture2D> TBLobbySettings::StagePreview(int32 Index)
 {
-	if (Index == RandomStageId) return nullptr;
+	if (Index == RandomStageId) return {};
 	const FString Suffix = FString(FindStage(Index)->NameKey).RightChop(6);
 	const FString Asset = TEXT("T_UI_StagePreview_") + Suffix;
 	const FString Path = TEXT("/Game/UI/Designer/Imported/") + Asset + TEXT(".") + Asset;
-	return LoadObject<UTexture2D>(nullptr, *Path);
+	return TSoftObjectPtr<UTexture2D>(FSoftObjectPath(Path));
 }
 bool TBLobbySettings::IsStageAvailable(int32 Index)
 {

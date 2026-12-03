@@ -101,8 +101,11 @@ void UTBHudLobby::Show(ATBHUD* InOwner, const FTBHudLobbyView& View)
 	SetLobbyShown(NamePlate, !View.PlayerName.IsEmpty());
 	if (!bShownOnce || Shown.PlayerName != View.PlayerName) SetLobbyText(NameText, View.PlayerName);
 	const bool bShowStagePreview = View.Stage != TBLobbySettings::HouseStageId && View.Stage != TBLobbySettings::RandomStageId;
-	if (bShowStagePreview && PreviewDemoImage && (!bShownOnce || Shown.Stage != View.Stage))
-		PreviewDemoImage->SetBrushFromTexture(TBLobbySettings::StagePreview(View.Stage));
+	if (PreviewDemoImage && (!bShownOnce || Shown.Stage != View.Stage))
+	{
+		if (bShowStagePreview) PreviewDemoImage->SetBrushFromSoftTexture(TBLobbySettings::StagePreview(View.Stage));
+		else PreviewDemoImage->SetBrushFromTexture(nullptr);
+	}
 	SetLobbyShown(PreviewDemo, bShowStagePreview);
 	SetLobbyShown(PreviewHouse, View.Stage == TBLobbySettings::HouseStageId);
 	SetLobbyShown(PreviewRandom, View.Stage == TBLobbySettings::RandomStageId);

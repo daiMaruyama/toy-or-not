@@ -131,8 +131,11 @@ void UTBHudStagePicker::Show(ATBHUD* InOwner, const FTBHudStageView& View)
 	SetPickerEnabled(MoreNPCToysButton, View.bHost && View.bCanAddNPC);
 	SetPickerShown(NPCFullHint, !View.bNPCOn && !View.bCanAddNPC);
 	const bool bShowStagePreview = View.Stage != TBLobbySettings::HouseStageId && View.Stage != TBLobbySettings::RandomStageId;
-	if (bShowStagePreview && PreviewDemoImage && (!bShownOnce || Shown.Stage != View.Stage))
-		PreviewDemoImage->SetBrushFromTexture(TBLobbySettings::StagePreview(View.Stage));
+	if (PreviewDemoImage && (!bShownOnce || Shown.Stage != View.Stage))
+	{
+		if (bShowStagePreview) PreviewDemoImage->SetBrushFromSoftTexture(TBLobbySettings::StagePreview(View.Stage));
+		else PreviewDemoImage->SetBrushFromTexture(nullptr);
+	}
 	SetPickerShown(PreviewDemo, bShowStagePreview);
 	SetPickerShown(PreviewHouse, View.Stage == TBLobbySettings::HouseStageId);
 	SetPickerShown(PreviewRandom, View.Stage == TBLobbySettings::RandomStageId);

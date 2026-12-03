@@ -25,7 +25,8 @@ void UTBMovement::ApplyImpactPhysicsForces(const FHitResult& Impact, const FVect
 	}
 	// Small props use a modest server-authoritative push instead of the default
 	// character force, which is tuned for much heavier physics objects.
-	if (!CharacterOwner || !CharacterOwner->HasAuthority() || !Part->IsSimulatingPhysics()) return;
+	if (!CharacterOwner || !CharacterOwner->HasAuthority() || !Part->IsSimulatingPhysics() ||
+	    Part->ComponentHasTag(TEXT("TBHandPushProp"))) return;
 	const FVector Direction = FVector(ImpactVelocity.X, ImpactVelocity.Y, 0).GetSafeNormal();
 	const auto* Pawn = Cast<ATBCharacter>(CharacterOwner);
 	if (!Pawn) return;
@@ -44,7 +45,9 @@ void UTBMovement::ApplyImpactPhysicsForces(const FHitResult& Impact, const FVect
 		}
 		if (PushedPropsThisFrame.Contains(Part)) return;
 		PushedPropsThisFrame.Add(Part);
-		Part->AddImpulseAtLocation(Direction * Part->GetMass() * DeltaSpeed, Impact.ImpactPoint);
+		float Impulse = Part->GetMass() * DeltaSpeed;
+		if (Part->ComponentHasTag(TEXT("TBBumpProp"))) Impulse = FMath::Min(Impulse, bHuman ? 70.f : 9.f);
+		Part->AddImpulseAtLocation(Direction * Impulse, Impact.ImpactPoint);
 	}
 }
 
