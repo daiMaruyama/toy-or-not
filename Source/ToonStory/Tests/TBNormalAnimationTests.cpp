@@ -1269,9 +1269,29 @@ bool FTBToyFallTest::RunTest(const FString&)
 	Toy->CrouchPressed(); Move->Crouch(false);
 	State->Phase = ETBPhase::Results; State->Winner = ETBWinner::Toys; State->bVehicleEscapeResult = false;
 	Toy->ApplyState(); Toy->Tick(.2f);
-	TestTrue(TEXT("A fallen winner without a vehicle stands up and can celebrate in Results"),
-	    !Toy->bIsCrouched && !Move->bWantsToCrouch && !Toy->IsMovementLocked() &&
-	    Move->GetMaxSpeed() > 0 && Toy->EmoteGameplayEligible());
+	TestTrue(TEXT("Winning while holding Ctrl preserves the fallen pose"), Toy->IsToyFallen());
+	Toy->CrouchReleased(); Move->UnCrouch(false); Toy->Tick(.25f);
+	TestTrue(TEXT("Releasing Ctrl lets the winner move and emote again"),
+	    !Toy->IsToyFallen() && !Toy->IsMovementLocked() && Move->GetMaxSpeed() > 0 && Toy->EmoteGameplayEligible());
+	Move->SetMovementMode(MOVE_Walking);
+	Toy->CrouchPressed();
+	TestTrue(TEXT("A fresh Ctrl press is accepted in the celebration"), Move->bWantsToCrouch);
+	Move->Crouch(false); Toy->Tick(.25f); Toy->Tick(.25f);
+	TestTrue(TEXT("Result updates retain the winner's visible fallen pose"),
+	    Toy->IsToyFallen() && !Toy->ToyVisual->GetRelativeRotation().IsNearlyZero(.01));
+	State->bVehicleEscapeResult = true;
+	State->EscapedPlayers.Add(Player);
+	Toy->ApplyState(); Move->SetMovementMode(MOVE_Walking);
+	Toy->CrouchReleased(); Move->UnCrouch(false);
+	Toy->CrouchPressed();
+	TestTrue(TEXT("A vehicle escape winner can fall after disembarking"), Move->bWantsToCrouch);
+	State->EscapedPlayers.RemoveSingleSwap(Player); Toy->ApplyState();
+	Toy->CrouchPressed();
+	TestFalse(TEXT("A toy spectating the vehicle escape stays upright"), Move->bWantsToCrouch || Toy->IsToyFallen());
+	State->Winner = ETBWinner::Humans; Toy->ApplyState();
+	Toy->CrouchPressed();
+	TestFalse(TEXT("Spectating toys cannot fall during the other team's celebration"),
+	    Move->bWantsToCrouch || Toy->IsToyFallen());
 	State->Phase = ETBPhase::Playing; State->Winner = OriginalWinner; State->bVehicleEscapeResult = OriginalVehicleResult;
 	Toy->ApplyState();
 	Toy->CrouchPressed(); Move->Crouch(false);

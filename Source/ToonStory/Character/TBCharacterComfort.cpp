@@ -55,7 +55,8 @@ bool ATBCharacter::IsToyFallen() const
 
 void ATBCharacter::CrouchPressed()
 {
-	if (TBPS() && TBPS()->Team == ETBTeam::Toy && CanAct(/*bAllowBoxed=*/true) && !IsPhysicsLocked() && !IsGazeFrozen())
+	if (TBPS() && TBPS()->Team == ETBTeam::Toy &&
+	    (CanAct(/*bAllowBoxed=*/true) || IsCelebrating()) && !IsPhysicsLocked() && !IsGazeFrozen())
 	{
 		// Reuse the held crouch request, including Completed/Canceled and network prediction.
 		if ((!Controller || !Controller->IsMoveInputIgnored()) && GetCharacterMovement()->IsMovingOnGround()) Crouch();
@@ -103,8 +104,8 @@ void ATBCharacter::ApplyComfortMovement(bool Toy)
 	Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
 	// The toy capsule stays unchanged: lying down is a presentation pose, not a smaller hit target.
 	Movement->SetCrouchedHalfHeight(Toy ? TBCharacterGeometry::ToyHalfHeight : TBCharacterGeometry::HumanCrouchedHalfHeight);
-	// Results winners can move and celebrate even without a vehicle; clear their last fall.
-	if (Toy && (IsPhysicsLocked() || IsCelebrating()) && (HasAuthority() || IsLocallyControlled()) &&
+	// Clear a held pose when the toy is taken out of play. Winners still control their stance.
+	if (Toy && IsPhysicsLocked() && (HasAuthority() || IsLocallyControlled()) &&
 	    (bIsCrouched || Movement->bWantsToCrouch))
 	{
 		UnCrouch();
