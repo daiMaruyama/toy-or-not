@@ -17,6 +17,8 @@ public:
 	ATBToyCharacter(const FObjectInitializer& Init);
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual float GetFallenAlpha() const override { return FallenAngle / 90.f; }
+	virtual float GetFallenViewPitch() const override;
 
 	// 表示専用BPの候補。ゲーム処理や独自の通信同期は持たせない。
 	UPROPERTY(EditDefaultsOnly, Category = "Toy")
