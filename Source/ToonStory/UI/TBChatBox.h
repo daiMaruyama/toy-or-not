@@ -100,7 +100,6 @@ private:
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UScrollBox> Scroll;
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UVerticalBox> LineBox;
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UEditableText> Input;
-	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> EmptyLog;
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UButton> SendChatButton;
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> SendCaption;
 	// 入り口。閉じているとき（結果画面では小さい方）に出る。

@@ -38,6 +38,7 @@ namespace
 		{TEXT("Lights off"), TEXT("Notice.LightsOff")},
 		{TEXT("部屋が見つかりませんでした。"), TEXT("Notice.NoRooms")},
 		{TEXT("ホストによって部屋から退出しました。"), TEXT("Notice.Kicked")},
+		{TEXT("ルームに入室しました。"), TEXT("Lobby.Joined")},
 		{TEXT("ホストが退出したため、部屋が解散しました。"), TEXT("Notice.RoomClosed")},
 		{TEXT("ロビーマップの読み込みに失敗しました。"), TEXT("Notice.LobbyLoadFailed")},
 		{TEXT("別のマップ移動が処理中です。"), TEXT("Notice.TravelBusy")},

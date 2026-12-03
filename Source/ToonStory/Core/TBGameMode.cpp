@@ -432,7 +432,7 @@ void ATBGameMode::PostLogin(APlayerController* PlayerController)
 	Super::PostLogin(PlayerController);
 	SyncLobbyCounts();
 	// シームレストラベルでステージを移ったときはPostLoginを通らないので、部屋に入ったときだけ出る。
-	TB::Chat::BroadcastNotice(GetWorld(), ETBChatNotice::Joined, TB::Chat::DisplayName(PlayerController->PlayerState));
+	TB::Chat::AnnounceJoin(GetWorld(), PlayerController);
 	if (auto* ToyCharacter = Cast<ATBCharacter>(PlayerController->GetPawn()))
 	{
 		ToyCharacter->ApplyState();
