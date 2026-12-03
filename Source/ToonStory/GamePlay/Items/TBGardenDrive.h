@@ -14,18 +14,18 @@ public:
 	static constexpr float GateCut = .8f;
 	static constexpr float ParkTime = 3.5f;
 	static constexpr float FreeTime = 5.f;
+	static constexpr float DismountWindow = .85f;
+	static float GateFlash(float Seconds);
+	static float CameraFieldOfView(float Seconds);
 
 	FTransform RoadPose(float Elapsed) const;
 	FTransform CameraPose(float Elapsed) const;
 	FTransform GuestSpot(int32 Index) const;
+	bool HasStage() const;
+	bool IsStageVisible() const;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 private:
-	UPROPERTY()
-	TObjectPtr<class UStaticMesh> Cube;
-	UPROPERTY()
-	TObjectPtr<class UStaticMesh> Sphere;
-	UPROPERTY()
-	TObjectPtr<class UStaticMesh> Flower;
-	UPROPERTY()
-	TObjectPtr<class UMaterialInterface> Paint;
+	UPROPERTY(Transient)
+	TObjectPtr<class ULevelStreamingDynamic> Stage;
 };

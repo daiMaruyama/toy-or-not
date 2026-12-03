@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBHUD.h"
+#include "Data/TBCinematicShots.h"
 #include "UI/TBGameViewportClient.h"
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPlayers.h"
@@ -181,28 +182,30 @@ void ATBHUD::PostRender()
 void ATBHUD::DrawTidySparkles(const ATBGameState& State)
 {
 	// Points on the moulding, furniture and floor in the original 960 x 540 corner view.
-	struct FGlint { float Peak, X, Y, Radius; };
+	// Peak is a fraction of the camera pan, so each glint stays on its beat when the pan is retimed.
+	struct FGlint { float PanProgress, X, Y, Radius; };
 	static constexpr FGlint Glints[] = {
-		{0.64f, 27, 102, 17}, {0.95f, 187, 174, 33}, {1.06f, 225, 361, 22}, {1.18f, 80, 313, 14},
-		{1.57f, 269, 98, 22}, {1.72f, 325, 402, 36}, {1.85f, 177, 446, 14}, {2.14f, 355, 119, 19},
-		{2.42f, 305, 322, 18}, {2.65f, 371, 442, 29}, {2.87f, 462, 171, 25}, {3.04f, 612, 382, 31},
-		{3.18f, 340, 466, 16}, {3.49f, 644, 221, 23}, {3.72f, 553, 430, 23}, {3.93f, 696, 163, 27},
-		{4.16f, 658, 307, 15}, {4.42f, 745, 196, 31}, {4.57f, 687, 426, 20}, {4.91f, 814, 140, 22},
-		{5.10f, 883, 296, 37}, {5.21f, 750, 354, 18}, {5.53f, 944, 212, 25}, {5.76f, 864, 274, 21},
-		{5.93f, 951, 402, 16},
+		{0.073950f, 27, 102, 17}, {0.126050f, 187, 174, 33}, {0.144538f, 225, 361, 22}, {0.164706f, 80, 313, 14},
+		{0.230252f, 269, 98, 22}, {0.255462f, 325, 402, 36}, {0.277311f, 177, 446, 14}, {0.326050f, 355, 119, 19},
+		{0.373109f, 305, 322, 18}, {0.411765f, 371, 442, 29}, {0.448739f, 462, 171, 25}, {0.477311f, 612, 382, 31},
+		{0.500840f, 340, 466, 16}, {0.552941f, 644, 221, 23}, {0.591597f, 553, 430, 23}, {0.626891f, 696, 163, 27},
+		{0.665546f, 658, 307, 15}, {0.709244f, 745, 196, 31}, {0.734454f, 687, 426, 20}, {0.791597f, 814, 140, 22},
+		{0.823529f, 883, 296, 37}, {0.842017f, 750, 354, 18}, {0.895798f, 944, 212, 25}, {0.934454f, 864, 274, 21},
+		{0.963025f, 951, 402, 16},
 	};
 	const float Time = State.ResultElapsed();
-	if (Time > 6.15f) return;
-	const FRotationMatrix Axes(FVector(-331, 497, -166).Rotation());
-	const FVector Corner(280, -402, 237);
+	using namespace TB::TidyShot;
+	if (Time > PanEnd) return;
+	const FRotationMatrix Axes(ScanDirection.Rotation());
 	const float Focal = 480.f / FMath::Tan(FMath::DegreesToRadians(41.f));
 	TArray<FCanvasUVTri> Triangles;
 	for (const FGlint& Glint : Glints)
 	{
-		const float Delta = (Time - Glint.Peak) / .48f;
+		const float Peak = FMath::Lerp(PanStart, PanEnd, Glint.PanProgress);
+		const float Delta = (Time - Peak) / .48f;
 		if (FMath::Abs(Delta) >= 1.f) continue;
 		const FVector Ray = Axes.TransformVector(FVector(1, (Glint.X - 480) / Focal, (270 - Glint.Y) / Focal));
-		const FVector Pixel = Project(State.ResultShot.TransformPosition(Corner + Ray * 600));
+		const FVector Pixel = Project(State.ResultShot.TransformPosition(Corner + Ray * AimDistance));
 		if (Pixel.Z <= 0) continue;
 		const float Alpha = .5f + .5f * FMath::Cos(PI * Delta);
 		const float Radius = Glint.Radius * (.35f + .65f * Alpha) * Canvas->ClipX / 1280.f;
@@ -238,12 +241,13 @@ void ATBHUD::DrawHUD()
 	{
 		return;
 	}
+	if (PC->IsShowingEntranceApproach()) return;
 	if (State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::PictureBook && !State->IsResultRevealed())
 	{
-		DrawPictureBook(State->ResultElapsed());
+		DrawPictureBook(*State);
 		return;
 	}
-	BookPicture = nullptr;
+	ClearPictureBook();
 	if (State->Phase != ETBPhase::Lobby || State->bTravelPending)
 	{
 		bLobbySettingsOpen = false;
@@ -301,15 +305,6 @@ void ATBHUD::DrawHUD()
 	{
 		if (State->ResultStyle == ETBResultStyle::TidyRoom && !State->IsResultRevealed())
 			DrawTidySparkles(*State);
-		else if (State->ResultStyle == ETBResultStyle::TidyRoom && TidyFreeTime &&
-		         !State->bTravelPending && State->LobbyReturnError.IsEmpty())
-		{
-			const int32 Seconds = FMath::Clamp(FMath::CeilToInt(State->EndTime - State->GetServerWorldTimeSeconds()), 0, 10);
-			const int32 Cell = Seconds + (TBText::GetLanguage() == TEXT("en") ? 11 : 0);
-			const float Width = FMath::Min(Canvas->ClipX * .83f, Canvas->ClipY * .76f);
-			DrawTexture(TidyFreeTime, (Canvas->ClipX - Width) * .5f, Canvas->ClipY * .018f, Width, Width / 8.f,
-			    (Cell % 2) * .5f, (Cell / 2) / 16.f, .5f, 1.f / 16.f);
-		}
 		else
 			DrawResults(*State);
 	}

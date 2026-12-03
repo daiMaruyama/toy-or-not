@@ -2,16 +2,13 @@
 #include "Components/PointLightComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/PostProcessComponent.h"
-#include "Components/StaticMeshComponent.h"
-#include "Engine/StaticMesh.h"
-#include "Materials/MaterialInstanceDynamic.h"
-#include "UObject/ConstructorHelpers.h"
+#include "Engine/LevelStreamingDynamic.h"
 
 namespace
 {
 	FVector RoadPoint(double T)
 	{
-		return FVector(-470. + 800. * T, -135. + 235. * T * T, 0.);
+		return FVector(-470. + 800. * T, 5. + 95. * T * T, 0.);
 	}
 }
 
@@ -38,19 +35,41 @@ ATBGardenDrive::ATBGardenDrive()
 	Exposure->Settings.AutoExposureBias = .5f;
 	Exposure->Settings.bOverride_MotionBlurAmount = true;
 	Exposure->Settings.MotionBlurAmount = 0.f;
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Block(TEXT("/Engine/BasicShapes/Cube"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Ball(TEXT("/Engine/BasicShapes/Sphere"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Color(TEXT("/Engine/BasicShapes/BasicShapeMaterial"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> GardenFlower(TEXT("/Game/Plants/SM_Amaryllis_01"));
-	Flower = GardenFlower.Object;
-	Cube = Block.Object;
-	Sphere = Ball.Object;
-	Paint = Color.Object;
+	// Like the toy box, keep the walkable enclosure authoritative even while scenery is streaming.
+	auto AddBoundary = [this](FName Name, FVector Center, FVector Extent)
+	{
+		auto* Wall = CreateDefaultSubobject<UBoxComponent>(Name);
+		Wall->SetupAttachment(RootComponent);
+		Wall->InitBoxExtent(Extent);
+		Wall->SetRelativeLocation(Center);
+		Wall->SetCollisionProfileName(TEXT("BlockAll"));
+		Wall->SetGenerateOverlapEvents(false);
+	};
+	AddBoundary(TEXT("DeckFloor"), {0,0,-12}, {724,413,12});
+	AddBoundary(TEXT("WestEdge"), {-718,0,340}, {6,413,345});
+	AddBoundary(TEXT("EastEdge"), {718,0,340}, {6,413,345});
+	AddBoundary(TEXT("BackEdge"), {0,-387,340}, {724,6,345});
+	AddBoundary(TEXT("FrontEdge"), {0,405,340}, {724,6,345});
+	auto CelebrationEdge = [this](FName Name, FVector Location, FVector Extent)
+	{
+		auto* Edge = CreateDefaultSubobject<UBoxComponent>(Name);
+		Edge->SetupAttachment(RootComponent);
+		Edge->SetRelativeLocation(Location);
+		Edge->InitBoxExtent(Extent);
+		Edge->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		Edge->SetCollisionResponseToAllChannels(ECR_Ignore);
+		Edge->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+		Edge->SetGenerateOverlapEvents(false);
+	};
+	CelebrationEdge(TEXT("PlantBedLeft"), {163,85,260}, {4,127,267});
+	CelebrationEdge(TEXT("PlantBedRight"), {466,85,260}, {4,127,267});
+	CelebrationEdge(TEXT("PlantBedBack"), {315,-39,260}, {155,4,267});
+	CelebrationEdge(TEXT("DeckLip"), {315,208,260}, {155,4,267});
 	auto* Sun = CreateDefaultSubobject<UPointLightComponent>(TEXT("GardenDaylight"));
 	Sun->SetupAttachment(RootComponent);
 	Sun->SetRelativeLocation(FVector(120, 50, 620));
 	Sun->SetIntensityUnits(ELightUnits::Candelas);
-	Sun->SetIntensity(85.f);
+	Sun->SetIntensity(145.f);
 	Sun->SetAttenuationRadius(2200.f);
 	Sun->SetLightColor(FLinearColor(1.f, .91f, .75f));
 	Sun->SetCastShadows(true);
@@ -59,104 +78,67 @@ ATBGardenDrive::ATBGardenDrive()
 FTransform ATBGardenDrive::RoadPose(float Elapsed) const
 {
 	const float T = FMath::SmoothStep(GateCut, ParkTime, Elapsed);
-	const FVector Forward(800., 470. * T, 0.);
+	const FVector Forward(800., 190. * T, 0.);
 	return FTransform(Forward.Rotation(), RoadPoint(T)) * GetActorTransform();
+}
+
+float ATBGardenDrive::GateFlash(float Seconds)
+{
+	return FMath::SmoothStep(GateCut - .34f, GateCut, Seconds) * (1.f - FMath::SmoothStep(GateCut, GateCut + .25f, Seconds));
+}
+
+float ATBGardenDrive::CameraFieldOfView(float Seconds)
+{
+	return FMath::Lerp(90.f, 54.f, FMath::SmoothStep(ParkTime - 1.f, FreeTime, Seconds));
 }
 
 FTransform ATBGardenDrive::CameraPose(float Elapsed) const
 {
 	const FTransform Pose = RoadPose(Elapsed);
-	const float Bend = FMath::SmoothStep(GateCut, ParkTime, Elapsed);
-	const float Arrival = FMath::SmoothStep(ParkTime - .9f, ParkTime + .15f, Elapsed);
-	const FVector Offset = FMath::Lerp(FVector(130, 140, 68), FVector(-56, 170, 57), Bend)
-	    + Arrival * FVector(-62, 64, 47);
-	const FVector Camera = Pose.GetLocation() + GetActorRotation().RotateVector(Offset);
-	// The full-size House car unloads towards the camera. Frame its passenger side as it stops.
-	const FVector Aim = Pose.TransformPosition(FVector(0, 32 * Arrival, 21));
-	return FTransform((Aim - Camera).Rotation(), Camera);
+	// Pace the front wheel along the curb, then let the car pull ahead into the wide shot.
+	const float Dolly = FMath::SmoothStep(GateCut, ParkTime - .55f, Elapsed);
+	const FVector TrackingOffset = FMath::Lerp(FVector(62, 52, 10), FVector(-38, 69, 16), Dolly);
+	const FVector TrackingEye = Pose.TransformPosition(TrackingOffset);
+	const FVector TrackingAim = Pose.TransformPosition(FVector(3, -2, 8));
+	const FVector WideEye = GetActorTransform().TransformPosition(FVector(316, 359, 83));
+	const FVector Crossing = GetActorTransform().TransformPosition(FVector(315, 70, 13));
+	const float Stop = FMath::SmoothStep(ParkTime - .85f, ParkTime, Elapsed);
+	const float Landing = FMath::SmoothStep(ParkTime, FreeTime, Elapsed);
+	const FVector CloseEye = GetActorTransform().TransformPosition(FVector(317, 235, 42));
+	const FVector Toys = GetActorTransform().TransformPosition(FVector(321, 113, 12));
+	const FVector Eye = FMath::Lerp(FMath::Lerp(TrackingEye, WideEye, Stop), CloseEye, Landing);
+	const FVector Aim = FMath::Lerp(FMath::Lerp(TrackingAim, Crossing, Stop), Toys, Landing);
+	return FTransform((Aim - Eye).Rotation(), Eye);
 }
 
 FTransform ATBGardenDrive::GuestSpot(int32 Index) const
 {
-	const FVector Local(-280. + 82. * (Index / 6), -215. + 80. * (Index % 6), 1.);
+	const FVector Local(210. + 62. * (Index % 4), 6. + 58. * (Index / 4), 1.);
 	return FTransform(GetActorQuat(), GetActorTransform().TransformPosition(Local));
 }
 
 void ATBGardenDrive::BeginPlay()
 {
 	Super::BeginPlay();
-	const auto MakePaint = [this](FLinearColor Color)
-	{
-		auto* Material = UMaterialInstanceDynamic::Create(Paint, this);
-		if (Material) Material->SetVectorParameterValue(TEXT("Color"), Color);
-		return Material;
-	};
-	auto* Grass = MakePaint(FLinearColor(.27f, .53f, .22f));
-	auto* Leaf = MakePaint(FLinearColor(.12f, .36f, .20f));
-	auto* Wood = MakePaint(FLinearColor(.69f, .45f, .24f));
-	auto* Path = MakePaint(FLinearColor(.80f, .63f, .43f));
-	auto* White = MakePaint(FLinearColor(.90f, .81f, .62f));
-	auto* Sky = MakePaint(FLinearColor(.36f, .69f, .84f));
-	auto* Roof = MakePaint(FLinearColor(.56f, .19f, .12f));
-	const auto Part = [this](UStaticMesh* Mesh, UMaterialInterface* Material, FVector Center, FVector Size,
-	                         bool bSolid = false, FRotator Rotation = FRotator::ZeroRotator)
-	{
-		auto* Piece = NewObject<UStaticMeshComponent>(this);
-		Piece->SetupAttachment(RootComponent);
-		Piece->SetStaticMesh(Mesh);
-		Piece->SetMaterial(0, Material);
-		Piece->SetCollisionProfileName(bSolid ? TEXT("BlockAll") : TEXT("NoCollision"));
-		Piece->SetGenerateOverlapEvents(false);
-		Piece->SetCanEverAffectNavigation(false);
-		Piece->SetRelativeTransform(FTransform(Rotation, Center, Size / 100.));
-		Piece->RegisterComponent();
-	};
-	Part(Cube, Grass, FVector(0, 0, -10), FVector(1600, 1100, 20), true);
-	for (int32 I = -1; I < 15; ++I)
-	{
-		const FVector A = RoadPoint(I / 12.), B = RoadPoint((I + 1) / 12.);
-		Part(Cube, Path, (A + B) * .5, FVector((B - A).Size() + 3., 149., 1.), false, (B - A).Rotation());
-	}
-	for (int32 I = 0; I < 9; ++I)
-	{
-		const FVector Edge = RoadPoint(.56 + I * .08) + FVector(0, -82, 3);
-		Part(Cube, White, Edge, FVector(66, 10, 7), false, FRotator(0, 22 + 2 * I, 0));
-	}
-	if (Flower)
-	{
-		const FBox Bounds = Flower->GetBoundingBox();
-		for (int32 I = 0; I < 10; ++I)
-		{
-			const double Scale = (48. + (I % 3) * 9.) / FMath::Max(1., Bounds.GetSize().Z);
-			const FVector Base = RoadPoint(.49 + I * .073) + FVector(-20., -128. - 21. * (I % 2), 0.);
-			auto* Plant = NewObject<UStaticMeshComponent>(this);
-			Plant->SetupAttachment(RootComponent);
-			Plant->SetStaticMesh(Flower);
-			Plant->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Plant->SetCanEverAffectNavigation(false);
-			Plant->SetRelativeTransform(FTransform(FRotator(0, 53. * I, 0), Base - FVector(0, 0, Bounds.Min.Z * Scale), FVector(Scale)));
-			Plant->RegisterComponent();
-		}
-	}
-	// Painted garden walls enclose the full movement area, including human jumps.
-	for (const float Side : {-1.f, 1.f})
-	{
-		Part(Cube, Sky, FVector(0, 550 * Side, 340), FVector(1620, 16, 700), true);
-		Part(Cube, Sky, FVector(800 * Side, 0, 340), FVector(16, 1100, 700), true);
-		Part(Cube, White, FVector(0, 498 * Side, 49), FVector(1580, 8, 12));
-		for (int32 I = -9; I <= 9; ++I)
-			Part(Cube, White, FVector(I * 80, 500 * Side, 42), FVector(24, 12, 84));
-		for (int32 I = -2; I <= 2; ++I)
-			Part(Sphere, Leaf, FVector(I * 270 + 37, Side * 423, 42), FVector(190, 110, 100));
-	}
-	Part(Cube, White, FVector(-650, -130, 120), FVector(175, 360, 240), true);
-	Part(Cube, Roof, FVector(-650, -130, 249), FVector(211, 394, 20));
-	Part(Cube, Wood, FVector(-558, -135, 75), FVector(10, 110, 150));
-	for (const float Y : {-235.f, -35.f})
-		Part(Cube, Sky, FVector(-558, Y, 132), FVector(9, 61, 65));
-	for (const FVector Trunk : {FVector(530, -260, 77), FVector(-380, 310, 77)})
-	{
-		Part(Cube, Wood, Trunk, FVector(38, 38, 154), true);
-		Part(Sphere, Leaf, Trunk + FVector(0, 0, 126), FVector(200, 175, 207));
-	}
+	bool bSuccess = false;
+	// The same package name on server and clients is required for network level visibility.
+	Stage = ULevelStreamingDynamic::LoadLevelInstance(this, TEXT("/Game/Maps/GardenExit/TB_FrontWalkExit"),
+	    GetActorLocation(), GetActorRotation(), bSuccess, TEXT("TB_GardenExit_Instance"));
+	if (!bSuccess) UE_LOG(LogTemp, Warning, TEXT("Could not load the garden exit stage"));
+}
+
+bool ATBGardenDrive::HasStage() const
+{
+	return IsValid(Stage);
+}
+
+bool ATBGardenDrive::IsStageVisible() const
+{
+	return HasStage() && Stage->IsLevelVisible();
+}
+
+void ATBGardenDrive::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (Stage) Stage->SetIsRequestingUnloadAndRemoval(true);
+	Super::EndPlay(Reason);
 }

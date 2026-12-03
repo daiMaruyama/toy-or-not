@@ -1377,6 +1377,9 @@ bool ATBGameMode::StartEscapePhase()
 	const float Configured = TB::Rules().Match.EscapeMinimumRemainingSeconds;
 	const float Minimum = FMath::IsFinite(Configured) ? FMath::Max(0.f, Configured) : 30.f;
 	Match->EndTime = FMath::Max(Match->EndTime, Match->GetServerWorldTimeSeconds() + Minimum);
+	// Preload the small front walk while the ignition plays. Earlier rounds need no exterior.
+	TActorIterator<ATBEscapeExit> Gate(GetWorld());
+	if (Gate) PrepareGarden(*Gate);
 	Match->Ignition.Vehicle = *Vehicle;
 	Match->Ignition.StartsAt = Match->GetServerWorldTimeSeconds();
 	for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
@@ -1460,6 +1463,13 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort, ETBRe
 }
 
 // 決着の理由とステージに合わせて演出を選ぶ。
+void ATBGameMode::PrepareGarden(ATBEscapeExit* Gate)
+{
+	if (!IsValid(Gate) || GardenStage.IsValid()) return;
+	const FVector Origin = Gate->GetActorLocation() + FVector(0, 0, 12000);
+	GardenStage = GetWorld()->SpawnActor<ATBGardenDrive>(Origin, FRotator(0, Gate->GetActorRotation().Yaw, 0));
+}
+
 void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 {
 	auto* State = TB::GS(GetWorld());
@@ -1489,11 +1499,12 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 			State->ResultStyle = ETBResultStyle::Car;
 			State->ResultShot = ResultExit->ResultCamera->GetComponentTransform();
 			State->ResultShot.SetScale3D(FVector::OneVector);
-			// Both production gates stand against walls. Cut to a walkable exterior above the room.
-			const FVector GardenOrigin = ResultExit->GetActorLocation() + FVector(0, 0, 12000);
-			State->ResultGarden = GetWorld()->SpawnActor<ATBGardenDrive>(GardenOrigin, FRotator(0, ResultExit->GetActorRotation().Yaw, 0));
+			PrepareGarden(ResultExit.Get());
+			State->ResultGarden = GardenStage.IsValid() && GardenStage->HasStage() ? GardenStage.Get() : nullptr;
 			if (State->ResultGarden) State->ResultStyle = ETBResultStyle::GardenDrive;
-			ResultVehicle->StartResultDrive(ResultExit->ResultPassPoint(), State->ResultStartTime,
+			FVector GatePass = ResultExit->ResultPassPoint();
+			if (State->ResultGarden) GatePass.Z = ResultVehicle->GetActorLocation().Z;
+			ResultVehicle->StartResultDrive(GatePass, State->ResultStartTime,
 			                                State->ResultGarden ? ATBGardenDrive::GateCut : Feel.CoverSeconds);
 		}
 	}
@@ -1501,7 +1512,7 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 	{
 		State->ResultStyle = Style;
 		// The authored house frames the carpet. Other rooms frame their first human on the floor.
-		FVector Center(46, 290, 23);
+		FVector Center = TB::TidyShot::HouseFloorMark;
 		if (!GetWorld()->GetMapName().Contains(TEXT("TB_StylizedHouse")))
 			for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
 				if (It->IsHuman())
@@ -1582,7 +1593,7 @@ void ATBGameMode::PlaceResults()
 		int32 Guest = 0;
 		for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
 		{
-			if (!It->TBPS() || It->TBPS()->Team == ETBTeam::None || It->EscapeVehicle) continue;
+			if (!State->EscapedInVehicle(It->TBPS()) || It->EscapeVehicle) continue;
 			const FTransform Spot = State->ResultGarden->GuestSpot(Guest++);
 			const FVector Feet = Spot.GetLocation() + FVector(0, 0, It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
 			It->TeleportTo(Feet, Spot.Rotator());
@@ -1623,7 +1634,7 @@ void ATBGameMode::DismountGardenPassengers()
 	while (!ResultVehicle->Passengers.IsEmpty())
 	{
 		const int32 Done = Total - ResultVehicle->Passengers.Num();
-		const float Due = ATBGardenDrive::ParkTime + .85f * Done / FMath::Max(1, Total);
+		const float Due = ATBGardenDrive::ParkTime + ATBGardenDrive::DismountWindow * Done / FMath::Max(1, Total);
 		if (State->ResultElapsed() < Due) break;
 		auto* Toy = ResultVehicle->Passengers.Last().Get();
 		if (!IsValid(Toy) || !ResultVehicle->Leave(Toy))
@@ -1635,7 +1646,7 @@ void ATBGameMode::DismountGardenPassengers()
 			{
 				if (!IsValid(Rider)) continue;
 				const int32 Slot = State->EscapedPlayers.IndexOfByKey(Rider->TBPS());
-				const FVector Offset(245., -210. + 48. * (FMath::Max(0, Slot) % 8), Rider->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
+				const FVector Offset(202. + 61. * (FMath::Max(0, Slot) % 4), 156. - 39. * (FMath::Max(0, Slot) / 4), Rider->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
 				Rider->TeleportTo(State->ResultGarden->GetActorTransform().TransformPosition(Offset), ResultVehicle->GetActorRotation());
 			}
 			break;
@@ -1659,7 +1670,6 @@ void ATBGameMode::ClearResultPresentation()
 		State->ResultStyle = ETBResultStyle::None;
 		State->ResultStartTime = 0;
 		State->ResultShot = FTransform::Identity;
-		if (State->ResultGarden) State->ResultGarden->Destroy();
 		State->ResultGarden = nullptr;
 	}
 	bResultPlaced = true;

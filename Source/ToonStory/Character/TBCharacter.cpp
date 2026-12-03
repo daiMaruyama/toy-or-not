@@ -540,11 +540,8 @@ bool ATBCharacter::IsCelebrating() const
 {
 	const auto* State = TB::GS(GetWorld());
 	const auto* Info = TBPS();
-	if (State && Info && State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::TidyRoom)
-		return Info->Team == ETBTeam::Human && State->IsResultRevealed();
-	if (State && Info && State->Phase == ETBPhase::Results && (State->ResultStyle == ETBResultStyle::GardenDrive ||
-	    State->ResultStyle == ETBResultStyle::PictureBook))
-		return Info->Team != ETBTeam::None && State->IsResultRevealed();
+	if (State && (State->ResultStyle == ETBResultStyle::GardenDrive ||
+	    State->ResultStyle == ETBResultStyle::PictureBook || State->ResultStyle == ETBResultStyle::TidyRoom) && !State->IsResultRevealed()) return false;
 	return State && Info && State->Phase == ETBPhase::Results &&
 	    ((State->Winner == ETBWinner::Humans && Info->Team == ETBTeam::Human) ||
 	     (State->Winner == ETBWinner::Toys && Info->Team == ETBTeam::Toy &&
@@ -576,7 +573,8 @@ bool ATBCharacter::IsPhysicsLocked() const
 	if (MatchInfo && MatchInfo->IsPreparing() && (!ToyPlayerInfo || ToyPlayerInfo->Team != ETBTeam::Toy)) return true;
 	if (MatchInfo && (MatchInfo->Phase == ETBPhase::Results || MatchInfo->Phase == ETBPhase::Aborted))
 	{
-		if (MatchInfo->ResultStyle == ETBResultStyle::GardenDrive && ToyPlayerInfo && ToyPlayerInfo->Team != ETBTeam::None)
+		if (MatchInfo->ResultStyle == ETBResultStyle::GardenDrive && !MatchInfo->IsResultRevealed() &&
+		    ToyPlayerInfo && ToyPlayerInfo->Team == ETBTeam::Toy && MatchInfo->EscapedInVehicle(ToyPlayerInfo))
 			return MatchInfo->ResultElapsed() < ATBGardenDrive::ParkTime;
 		return !IsCelebrating();
 	}

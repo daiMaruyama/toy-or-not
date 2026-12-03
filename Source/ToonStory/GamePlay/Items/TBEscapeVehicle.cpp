@@ -83,6 +83,7 @@ void ATBEscapeVehicle::BeginPlay()
 	Super::BeginPlay();
 	LoadedData = VehicleData.LoadSynchronous();
 	StartTransform = GetActorTransform();
+	if (bOutdoorScale) OnRep_OutdoorScale();
 	ParkedMeshLocation = Mesh->GetRelativeLocation();
 	ShotCenter = GetActorTransform().InverseTransformPosition(Mesh->Bounds.Origin);
 	BoardingArea->OnComponentBeginOverlap.AddDynamic(this, &ATBEscapeVehicle::OnBoardingOverlap);
@@ -214,8 +215,9 @@ void ATBEscapeVehicle::Tick(float DeltaSeconds)
 		const double Elapsed = Match ? Match->GetServerWorldTimeSeconds() - ResultStart : ResultCover;
 		if (Match && Match->ResultGarden && Elapsed >= ATBGardenDrive::GateCut)
 		{
+			if (HasAuthority()) EnterOutdoorScale();
 			const FTransform Pose = Match->ResultGarden->RoadPose(Elapsed);
-			SetActorLocationAndRotation(Pose.GetLocation() + FVector(0, 0, Collision->GetScaledBoxExtent().Z + 1.),
+			SetActorLocationAndRotation(Pose.GetLocation() + FVector(0, 0, Collision->GetScaledBoxExtent().Z),
 			                           Pose.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
 			return;
 		}
@@ -254,10 +256,29 @@ void ATBEscapeVehicle::StartResultDrive(const FVector& To, double StartTime, flo
 	ForceNetUpdate();
 }
 
+void ATBEscapeVehicle::OnRep_OutdoorScale()
+{
+	if (!HasActorBegunPlay() && !IsActorBeginningPlay()) return;
+	constexpr double OutdoorLengthCm = 27.5;
+	const UStaticMesh* Model = Mesh->GetStaticMesh();
+	const double ModelLength = Model ? (Model->GetBoundingBox().GetSize() * Mesh->GetRelativeScale3D().GetAbs()).GetMax()
+	                                 : 2. * Collision->GetUnscaledBoxExtent().X;
+	SetActorScale3D(bOutdoorScale ? FVector(OutdoorLengthCm / FMath::Max(1., ModelLength)) : StartTransform.GetScale3D());
+}
+
+void ATBEscapeVehicle::EnterOutdoorScale()
+{
+	if (bOutdoorScale) return;
+	bOutdoorScale = true;
+	OnRep_OutdoorScale();
+	ForceNetUpdate();
+}
+
 void ATBEscapeVehicle::ParkForResults(const FTransform& Where, bool bReleasePassengers)
 {
 	if (!HasAuthority()) return;
 	ResultStart = -1;
+	if (const auto* State = TB::GS(GetWorld()); State && State->ResultGarden) EnterOutdoorScale();
 	// 床の高さに、車の当たり判定の半分だけ浮かせて置く。
 	const FVector Ground = Where.GetLocation() + FVector(0, 0, Collision->GetScaledBoxExtent().Z);
 	SetActorLocationAndRotation(Ground, Where.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
@@ -272,6 +293,7 @@ void ATBEscapeVehicle::ResetRound()
 	if (!HasAuthority()) return;
 	ResultStart = -1;
 	ReleasePassengers();
+	bOutdoorScale = false;
 	SetActorTransform(StartTransform, false, nullptr, ETeleportType::TeleportPhysics);
 	DriveInput = FVector2D::ZeroVector;
 	LastInputAt = 0;
@@ -317,4 +339,5 @@ void ATBEscapeVehicle::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ATBEscapeVehicle, ResultTo);
 	DOREPLIFETIME(ATBEscapeVehicle, ResultStart);
 	DOREPLIFETIME(ATBEscapeVehicle, ResultCover);
+	DOREPLIFETIME(ATBEscapeVehicle, bOutdoorScale);
 }

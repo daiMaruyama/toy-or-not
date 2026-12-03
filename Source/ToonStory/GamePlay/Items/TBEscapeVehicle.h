@@ -54,6 +54,12 @@ private:
 	FVector2D DriveInput = FVector2D::ZeroVector;
 	double LastInputAt = 0;
 	FTransform StartTransform;
+	// Only the exterior uses a common physical size across gameplay maps.
+	UPROPERTY(ReplicatedUsing=OnRep_OutdoorScale)
+	bool bOutdoorScale = false;
+	UFUNCTION()
+	void OnRep_OutdoorScale();
+	void EnterOutdoorScale();
 	// The shot and the decorative lamps share an origin at the parked mesh's center.
 	FVector ParkedMeshLocation;
 	FVector ShotCenter;

@@ -160,8 +160,10 @@ private:
 	bool bPreparationStartMask = false;
 	bool bPreparationBlack = false;
 	bool bEntranceApproach = false;
-	TWeakObjectPtr<class ACameraActor> EntranceCamera;
-	double NextEntranceFootstep = 0;
+	TWeakObjectPtr<class ATBHumanEntrance> ApproachEntrance;
+	TWeakObjectPtr<class ATBEntranceCamera> EntranceCamera;
+	TWeakObjectPtr<class UAudioComponent> EntranceFoley;
+	void UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents) override;
 	bool bPreparationTravelFailed = false;
 	uint32 PreparationStartRound = 0;
 	FDelegateHandle PreparationTravelFailureHandle;

@@ -14,6 +14,7 @@ class TOONSTORY_API ATBHUD : public AHUD
 public:
 	ATBHUD();
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void PostRender() override;
 	virtual void DrawHUD() override;
 	virtual void NotifyHitBoxClick(FName BoxName) override;
@@ -25,6 +26,9 @@ public:
 	virtual void NotifyHitBoxBeginCursorOver(FName BoxName) override;
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FTBPictureBookReview;
+#endif
 	bool bConfirmingLeave = false;
 	// ポーズ（WBP_HudPause）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawPause();
@@ -74,11 +78,15 @@ private:
 	// 結果画面（WBP_HudResults）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawResults(const class ATBGameState& MatchState);
 	void DrawTidySparkles(const ATBGameState& State);
+	void ClearPictureBook();
+	void DrawPictureBook(const ATBGameState& State);
+	void SelectBookPhoto(double StartTime, class FRenderTarget* Target, FIntRect View);
+	double BookPhotoStartTime = -1.;
 	UPROPERTY()
-	TObjectPtr<class UTexture2D> TidyFreeTime;
-	void DrawPictureBook(float Elapsed);
+	TObjectPtr<class UTexture2D> DefaultBookPhoto;
 	UPROPERTY(Transient)
 	TObjectPtr<class UTexture2D> BookPicture;
+	TWeakObjectPtr<class ATBBookCamera> BookCamera;
 	class UTBHudResults* EnsureResultsWidget();
 	UPROPERTY(Transient)
 	TObjectPtr<class UTBHudResults> ResultsWidget;

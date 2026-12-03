@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBController.h"
+#include "Data/TBCinematicShots.h"
 #include "Character/TBCharacter.h"
 #include "Algo/AllOf.h"
 #include "Audio/TBAudioEvents.h"
@@ -10,6 +11,7 @@
 #include "Core/TBGameMode.h"
 #include "Core/TBLobbySettings.h"
 #include "GamePlay/TBHumanEntrance.h"
+#include "GamePlay/TBEntranceCamera.h"
 #include "GamePlay/TBBoxLid.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
 #include "GamePlay/Items/TBGardenDrive.h"
@@ -78,7 +80,8 @@ void ATBController::PreClientTravel(const FString& PendingURL, ETravelType Trave
 	Super::PreClientTravel(PendingURL, TravelType, bIsSeamlessTravel);
 	bPreparationTravelMask = true;
 	bPreparationTravelFailed = false;
-	NextEntranceFootstep = 0;
+	if (EntranceFoley.IsValid()) EntranceFoley->Stop();
+	EntranceFoley.Reset();
 	if (!UTBLoadingScreenSubsystem::IsClosingOverDeparture(GetWorld()))
 	{
 		bPreparationBlack = true;
@@ -200,7 +203,7 @@ void ATBController::UpdateResultView()
 	}
 	if (!UpdateResultPresentation(*State)) return;
 	ATBCharacter* Target = nullptr;
-	if ((State->ResultStyle == ETBResultStyle::GardenDrive || State->ResultStyle == ETBResultStyle::PictureBook) && !IsSpectatingResults())
+	if (State->ResultStyle == ETBResultStyle::PictureBook && !IsSpectatingResults())
 		Target = GetPawn<ATBCharacter>();
 	else if (IsSpectatingResults())
 	{
@@ -242,23 +245,25 @@ bool ATBController::UpdateResultPresentation(const ATBGameState& State)
 	const ETBResultStyle Style = State.ResultStyle;
 	if (Style == ETBResultStyle::TidyRoom)
 	{
-		const double Time = State.ResultElapsed();
-		const double Return = FMath::SmoothStep(6.15, double(ATBGameState::TidyRoomSeconds), Time);
-		const FVector Corner(280, -402, 237);
-		FRotator Scan = FVector(-331, 497, -166).Rotation();
-		Scan.Yaw += FMath::Lerp(-20., 21., FMath::SmoothStep(.2, 6.15, Time));
-		const FVector Eye = FMath::Lerp(Corner, FVector(189, -398, 152), Return);
-		const FVector Look = FMath::Lerp(Corner + Scan.Vector() * 600., FVector(-26, -60, 54), Return);
+		using namespace TB::TidyShot;
+		const bool Revealed = State.IsResultRevealed();
+		if (Revealed && bResultRevealed && ResultCamera.IsValid() && GetViewTarget() == ResultCamera.Get()) return false;
+		const float Time = State.ResultElapsed();
+		const float Return = FMath::SmoothStep(PanEnd, FreeTimeStart, Time);
+		FRotator Scan = ScanDirection.Rotation();
+		Scan.Yaw += FMath::Lerp(StartYaw, EndYaw, FMath::SmoothStep(PanStart, PanEnd, Time));
+		const FVector Eye = FMath::Lerp(Corner, FreeTimeEye, Return);
+		const FVector Look = FMath::Lerp(Corner + Scan.Vector() * AimDistance, FreeTimeAim, Return);
 		const FTransform Pose = FTransform((Look - Eye).Rotation(), Eye) * State.ResultShot;
 		if (!ResultCamera.IsValid()) ResultCamera = GetWorld()->SpawnActor<ACameraActor>();
 		if (ResultCamera.IsValid())
 		{
 			ResultCamera->SetActorTransform(Pose);
-			ResultCamera->GetCameraComponent()->SetFieldOfView(FMath::Lerp(75., 68., Return));
+			ResultCamera->GetCameraComponent()->SetFieldOfView(FMath::Lerp(PanFOV, FreeTimeFOV, Return));
 			if (GetViewTarget() != ResultCamera.Get()) SetViewTarget(ResultCamera.Get());
-			if (!bResultRevealed && State.IsResultRevealed()) SetControlRotation(FRotator(0, Pose.Rotator().Yaw, 0));
+			if (!bResultRevealed && Revealed) SetControlRotation(FRotator(0, Pose.Rotator().Yaw, 0));
 		}
-		bResultRevealed = State.IsResultRevealed();
+		bResultRevealed = Revealed && ResultCamera.IsValid();
 		return false;
 	}
 	if (Style == ETBResultStyle::PictureBook)
@@ -271,17 +276,28 @@ bool ATBController::UpdateResultPresentation(const ATBGameState& State)
 	{
 		const float Seconds = State.ResultElapsed();
 		bResultRevealed = State.IsResultRevealed();
-		if (bResultRevealed)
+		// Keep the last playable view until daylight covers the cut through the gate.
+		const float Gate = ATBGardenDrive::GateCut;
+		const float Light = ATBGardenDrive::GateFlash(Seconds);
+		if (PlayerCameraManager && Light > 0.f)
 		{
-			if (ResultCamera.IsValid()) { ResultCamera->Destroy(); ResultCamera.Reset(); bResultCut = true; }
-			return true;
+			PlayerCameraManager->SetManualCameraFade(Light, FLinearColor(.94f, .88f, .72f), false);
+			bResultFade = true;
 		}
+		else if (PlayerCameraManager && bResultFade)
+		{
+			PlayerCameraManager->StopCameraFade();
+			bResultFade = false;
+		}
+		if (Seconds < Gate) return false;
 		if (!ResultCamera.IsValid()) ResultCamera = GetWorld()->SpawnActor<ACameraActor>();
 		if (ResultCamera.IsValid())
 		{
-			const FTransform Shot = State.ResultGarden && Seconds >= ATBGardenDrive::GateCut ?
+			const FTransform Shot = State.ResultGarden && State.ResultGarden->IsStageVisible() && Seconds >= ATBGardenDrive::GateCut ?
 				State.ResultGarden->CameraPose(Seconds) : State.ResultShot;
 			ResultCamera->SetActorTransform(Shot);
+			ResultCamera->GetCameraComponent()->FieldOfView = ATBGardenDrive::CameraFieldOfView(Seconds);
+			if (bResultRevealed) SetControlRotation(FRotator(0, Shot.Rotator().Yaw, 0));
 			if (GetViewTarget() != ResultCamera.Get()) SetViewTarget(ResultCamera.Get());
 		}
 		return false;
@@ -456,6 +472,21 @@ bool ATBController::ShouldHidePreparationView() const
 }
 
 // 切替はサーバーで確定して届くので、自分の状態を見てから演出を出す。
+void ATBController::UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents)
+{
+	Super::UpdateHiddenComponents(ViewLocation, HiddenComponents);
+	if (!bEntranceApproach) return;
+	if (EntranceCamera.IsValid()) EntranceCamera->HideOriginalDoor(HiddenComponents);
+	for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
+	{
+		const auto* Info = It->TBPS();
+		if (!Info || Info->Team != ETBTeam::Human) continue;
+		TInlineComponentArray<UPrimitiveComponent*> Parts;
+		It->GetComponents(Parts, true);
+		for (const auto* Part : Parts) HiddenComponents.Add(Part->GetPrimitiveSceneId());
+	}
+}
+
 void ATBController::UpdateScreenTransition()
 {
 	const auto* State = TB::GS(GetWorld());
@@ -471,34 +502,56 @@ void ATBController::UpdateScreenTransition()
 		    PreparationViewTeam == Info->Team && PreparationViewRound == State->HidePreparation.Round &&
 		    (!bPreparationStartMask || PreparationStartRound == State->HidePreparation.Round))
 		{
-			if (const auto* Entrance = ATBHumanEntrance::Find(GetWorld()))
+			if (!ApproachEntrance.IsValid()) ApproachEntrance = ATBHumanEntrance::Find(GetWorld());
+			if (const auto* Entrance = ApproachEntrance.Get())
 			{
 				FVector Location; FRotator Rotation;
-				if (Entrance->CameraPose(State->HideProgress(), Location, Rotation))
+				using namespace TB::EntranceShot;
+				const float Seconds = Time(State->HideProgress());
+				// Let the door close first. The remaining preparation time belongs to this player's own eyes.
+				const float Blend = FMath::SmoothStep(HandoffStart, AuthoredSeconds, Seconds);
+				if (GetPawn() && Entrance->CameraPose(FMath::SmoothStep(ApproachStart, ApproachEnd, Seconds), Location, Rotation))
 				{
-					if (!EntranceCamera.IsValid()) EntranceCamera = GetWorld()->SpawnActor<ACameraActor>();
+					if (!EntranceCamera.IsValid())
+					{
+						EntranceCamera = GetWorld()->SpawnActor<ATBEntranceCamera>();
+						if (EntranceCamera.IsValid()) EntranceCamera->Stage(*Entrance);
+					}
 					if (EntranceCamera.IsValid())
 					{
-						EntranceCamera->SetActorLocationAndRotation(Location, Rotation);
-						SetViewTarget(EntranceCamera.Get());
+						float FOV;
+						EntranceCamera->Pose(Seconds, Location, Rotation, FOV);
+						FMinimalViewInfo Eyes;
+						GetPawn()->CalcCamera(0.f, Eyes);
+						EntranceCamera->SetActorLocationAndRotation(FMath::Lerp(Location, Eyes.Location, Blend),
+						    FQuat::Slerp(Rotation.Quaternion(), Eyes.Rotation.Quaternion(), Blend));
+						EntranceCamera->GetCameraComponent()->SetFieldOfView(FMath::Lerp(FOV, Eyes.FOV, Blend));
+						if (GetViewTarget() != EntranceCamera.Get()) SetViewTarget(EntranceCamera.Get());
 						bEntranceApproach = true;
 						TBScreen::HoldBlack(this, false);
-						if (GetWorld()->GetTimeSeconds() >= NextEntranceFootstep)
+						if (!WasApproach && Seconds < PeekEnd)
 						{
-							NextEntranceFootstep = GetWorld()->GetTimeSeconds() + Entrance->FootstepIntervalSeconds;
-							if (auto* Audio = GetGameInstance()->GetSubsystem<UTBAudioSubsystem>())
-								Audio->PlaySoundEvent(ETBSoundEvent::HumanFootstep);
+							const auto* Audio = GetGameInstance()->GetSubsystem<UTBAudioSubsystem>();
+							const float Volume = Audio ? Audio->GetMasterVolume() * Audio->GetEffectsVolume() : 1.f;
+							if (auto* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/UI/Endings/Entrance/S_HumanPeek.S_HumanPeek")))
+							{
+								const double PreparationSeconds = State->HidePreparation.EndsAt - State->HidePreparation.StartsAt;
+								const float SourceRate = RecordedPeekSeconds / PeekEnd;
+								const float Pitch = SourceRate * AuthoredSeconds / FMath::Max(.1, PreparationSeconds);
+								EntranceFoley = UGameplayStatics::SpawnSound2D(this, Sound, Volume, Pitch, Seconds * SourceRate);
+							}
 						}
 						return;
 					}
 				}
 			}
 		}
-		TBScreen::HoldBlack(this, true); // Reapply to a replacement camera manager after travel.
-		return;
 	}
 	if (WasApproach)
 	{
+		ApproachEntrance.Reset();
+		if (EntranceFoley.IsValid()) EntranceFoley->Stop();
+		EntranceFoley.Reset();
 		if (GetPawn()) SetViewTarget(GetPawn());
 		if (State && State->Phase == ETBPhase::Playing && !State->IsPreparing())
 			if (const auto* Entrance = ATBHumanEntrance::Find(GetWorld()); Entrance && Entrance->DoorSound)
@@ -509,6 +562,11 @@ void ATBController::UpdateScreenTransition()
 			}
 		if (EntranceCamera.IsValid()) EntranceCamera->Destroy();
 		EntranceCamera.Reset();
+	}
+	if (Hold)
+	{
+		TBScreen::HoldBlack(this, true);
+		return;
 	}
 	if (bPreparationBlack)
 	{
@@ -634,6 +692,8 @@ void ATBController::BeginPlay()
 void ATBController::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (GEngine) GEngine->OnTravelFailure().Remove(PreparationTravelFailureHandle);
+	if (EntranceFoley.IsValid()) EntranceFoley->Stop();
+	if (EntranceCamera.IsValid()) EntranceCamera->Destroy();
 	ClearInputContexts();
 	Super::EndPlay(Reason);
 }
