@@ -72,7 +72,6 @@ void UTBChatBox::NativeOnInitialized()
 
 void UTBChatBox::ApplyTexts()
 {
-	EmptyLog->SetText(TBText::Get(TEXT("Lobby.Joined")));
 	Input->SetHintText(TBText::Get(TEXT("Root.Chat.Placeholder")));
 	SendCaption->SetText(TBText::Get(TEXT("Root.Chat.Send")));
 	OpenCaption->SetText(TBText::Get(TEXT("Root.Chat.EnterPrompt")));
@@ -185,8 +184,6 @@ void UTBChatBox::RefreshLines(const UTBChatLog& Log, double Now)
 	}
 	const double ShowSeconds = TB::Rules().Chat.ShowSeconds;
 	const auto& Lines = Log.GetLines();
-	EmptyLog->SetVisibility(!bResults && (Lines.IsEmpty() || (!bOpen && Now - Lines.Last().Time >= ShowSeconds))
-	    ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	for (int32 Index = 0; Index < LineWidgets.Num() && Index < Lines.Num(); ++Index)
 	{
 		const float Opacity = bOpen ? 1.f : FMath::Clamp(float(ShowSeconds - (Now - Lines[Index].Time)), 0.f, 1.f);

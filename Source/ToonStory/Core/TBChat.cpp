@@ -63,6 +63,8 @@ FString TB::Chat::NoticeText(ETBChatNotice Kind, const FString& Name)
 		return Name + TEXT("があそびにきた！");
 	case ETBChatNotice::Kicked:
 		return Name + TEXT("はホストにおうちへ帰された");
+	case ETBChatNotice::SelfJoined:
+		return TEXT("ルームに入室しました。");
 	default:
 		return Name + TEXT("がかえっていった");
 	}
@@ -80,6 +82,19 @@ void TB::Chat::BroadcastNotice(UWorld* World, ETBChatNotice Kind, const FString&
 		{
 			PC->ClientReceiveChatNotice(Kind, Name);
 		}
+	}
+}
+
+void TB::Chat::AnnounceJoin(UWorld* World, APlayerController* Joined)
+{
+	if (!Joined)
+	{
+		return;
+	}
+	BroadcastNotice(World, ETBChatNotice::Joined, DisplayName(Joined->PlayerState), Joined);
+	if (auto* PC = Cast<ATBController>(Joined))
+	{
+		PC->ClientReceiveChatNotice(ETBChatNotice::SelfJoined, FString());
 	}
 }
 

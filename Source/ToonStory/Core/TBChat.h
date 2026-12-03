@@ -7,6 +7,7 @@
 #include "TBChat.generated.h"
 
 class AController;
+class APlayerController;
 class APlayerState;
 
 /** 部屋の出入りのお知らせ。ログに名前なしの1行で出す */
@@ -15,7 +16,9 @@ enum class ETBChatNotice : uint8
 {
 	Joined,
 	Left,
-	Kicked
+	Kicked,
+	// 入った本人にだけ出す。名前は使わない。
+	SelfJoined
 };
 
 /** ロビーと結果画面のチャット。遊んでいる最中は声だけにする（声は敵にも聞こえるのが駆け引きなので）。数値はTB::Rules().Chat。 */
@@ -45,8 +48,10 @@ namespace TB::Chat
 	TOONSTORY_API FString NoticeText(ETBChatNotice Kind, const FString& Name);
 	/** 受け取った側で呼ぶ。SenderNetIdは送った人のUniqueNetIdの文字列（SteamならSteamID）。 */
 	TOONSTORY_API FString Filter(const UWorld* World, const FString& Text, const FString& SenderNetId);
-	/** サーバーで呼ぶ。Except（抜けた本人）以外の全員に配る。 */
+	/** サーバーで呼ぶ。Except（出入りした本人）以外の全員に配る。 */
 	void BroadcastNotice(UWorld* World, ETBChatNotice Kind, const FString& Name, const AController* Except = nullptr);
+	/** サーバーで、部屋に入った人について呼ぶ。ほかの人には名前つきの入室、本人には「入室しました」を出す。 */
+	TOONSTORY_API void AnnounceJoin(UWorld* World, APlayerController* Joined);
 }
 
 struct FTBChatLine

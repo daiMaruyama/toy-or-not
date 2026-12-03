@@ -125,6 +125,49 @@ bool FTBChatNoticeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Joined"), TB::Chat::NoticeText(ETBChatNotice::Joined, TEXT("A")), FString(TEXT("Aがあそびにきた！")));
 	TestEqual(TEXT("Left"), TB::Chat::NoticeText(ETBChatNotice::Left, TEXT("A")), FString(TEXT("Aがかえっていった")));
 	TestEqual(TEXT("Kicked"), TB::Chat::NoticeText(ETBChatNotice::Kicked, TEXT("A")), FString(TEXT("Aはホストにおうちへ帰された")));
+	// 本人向けは名前を使わず、表示の言語に合わせて出す。
+	TestEqual(TEXT("Self joined ignores the name"), TB::Chat::NoticeText(ETBChatNotice::SelfJoined, TEXT("A")), FString(TEXT("ルームに入室しました。")));
+	TestEqual(TEXT("Self joined is translated"), TBText::TranslateNotice(TB::Chat::NoticeText(ETBChatNotice::SelfJoined, FString())),
+	          TBText::String(TEXT("Lobby.Joined")));
+	return true;
+}
+
+// 入った本人には「入室しました」が1回だけ、ほかの人には名前つきの入室が届く。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBChatJoinNoticeTest, "ToonStory.Chat.JoinNotice",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBChatJoinNoticeTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = nullptr;
+	for (const auto& Context : GEngine->GetWorldContexts())
+		if (Context.WorldType == EWorldType::Game) World = Context.World();
+	if (!World || World->GetNetMode() != NM_Standalone || !World->GetFirstPlayerController())
+	{
+		AddError(TEXT("Needs a standalone world with a local player"));
+		return false;
+	}
+	auto* Log = World->GetGameInstance()->GetSubsystem<UTBChatLog>();
+	if (!Log) return false;
+	int32 Others = 0;
+	for (auto It = World->GetPlayerControllerIterator(); It; ++It)
+		if (Cast<ATBController>(It->Get())) ++Others;
+	auto* Newcomer = World->SpawnActor<ATBController>();
+	if (!Newcomer || !Newcomer->PlayerState) return false;
+	ON_SCOPE_EXIT { Newcomer->Destroy(); };
+	Newcomer->PlayerState->SetPlayerName(TEXT("Newcomer"));
+	const int32 Before = Log->GetLines().Num();
+	TB::Chat::AnnounceJoin(World, Newcomer);
+	// スタンドアロンでは全員のお知らせが同じ履歴に入る。ほかの人の数だけ名前つき、本人の分が1行。
+	const auto& Lines = Log->GetLines();
+	int32 Named = 0, Self = 0;
+	for (int32 Index = Before; Index < Lines.Num(); ++Index)
+	{
+		Named += Lines[Index].Text == TB::Chat::NoticeText(ETBChatNotice::Joined, TEXT("Newcomer"));
+		Self += Lines[Index].Text == TB::Chat::NoticeText(ETBChatNotice::SelfJoined, FString());
+		TestTrue(TEXT("Join lines are notices"), Lines[Index].bNotice);
+	}
+	TestEqual(TEXT("Everyone else hears the named join"), Named, Others);
+	TestEqual(TEXT("The newcomer gets one self join line"), Self, 1);
+	TestEqual(TEXT("No other join lines"), Lines.Num() - Before, Others + 1);
 	return true;
 }
 
