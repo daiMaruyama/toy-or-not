@@ -3,6 +3,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Engine/Font.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Math/RandomStream.h"
 #include "MediaPlayer.h"
 #include "MediaTexture.h"
@@ -10,6 +11,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/SLeafWidget.h"
 
+class SViewport;
 class UTexture2D;
 
 enum class ETBLoadingBackdrop { Illustrations, NativeMovie, ViewportMovie };
@@ -35,6 +37,11 @@ public:
 	void ShowNativePoster() { bShowNativePoster.Store(true); }
 	void SetViewportPoster(UTexture2D* Texture);
 	void SetMovieVisible(bool bVisible, double MovieStartedAt = 0.);
+	// 読み込みの終わりに、MoviePlayerが最後に出した位置へ先にSeekしておく。引き継いだらそこから続け、
+	// その位置の絵が出るまでは動画を出さない（先頭のコマや、壁時計で先へ飛んだコマを見せない）。
+	void PrepareResume(double Seconds);
+	// MoviePlayerがいま出している絵を写し取る。引き継いで続きの絵が届くまで、暗い下地の代わりに出す。
+	void HoldNativeFrame(const STBLoadingScreen& Native);
 	virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
 #if WITH_DEV_AUTOMATION_TESTS
 	UMediaPlayer* GetPlaybackForReview() const { return Player.Get(); }
@@ -46,6 +53,10 @@ public:
 	{
 		ShownAt = FPlatformTime::Seconds();
 		Exit = 0.f;
+		ArrivalCloseAt.Store(0.);
+		LastClosePaint = 0.;
+		ArrivalClosed.Store(0.f);
+		bResumedFromLoad = false;
 		ToyEndsAt = -1.0;
 		bHoldClosed = false;
 		bPaintedClosed = false;
@@ -77,6 +88,14 @@ public:
 	}
 	// 消え具合。0で出ている、0.5で真っ黒、1で消えきる（下のゲーム画面が明けて見える）。
 	void SetExit(float Value);
+	// 新しいマップに着いたら、出口の幕を閉じはじめる。閉じきったら、SetExitが開きはじめるまで閉じたまま待つ。
+	void BeginArrivalClose(double StartedAt) { ArrivalCloseAt.Store(StartedAt); }
+	// 着いたときの幕の閉じ具合。0〜0.5（SetExitと同じ目盛り）。
+	float GetArrivalClosed() const { return ArrivalClosed.Load(); }
+	void ContinueArrivalClose(const STBLoadingScreen& Other)
+	{
+		ArrivalClosed.Store(FMath::Max(GetArrivalClosed(), Other.GetArrivalClosed()));
+	}
 	float GetExit() const { return Exit; }
 	// おもちゃが箱の陰に隠れきって、次が顔を出す前の間か。ここで消せば、走る途中で切れない。
 	bool IsToyHidden() const;
@@ -89,27 +108,43 @@ public:
 	virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(1280, 720); }
 
 private:
+	// MoviePlayerは動画の最初の絵が出るまで黒い下地を見せる。その間は出発時と同じポスターで覆う。
+	bool IsWaitingForNativeFrame() const;
+	mutable TWeakPtr<SViewport> NativeViewport;
+	mutable bool bNativeFrameShown = false;
 	bool bHoldClosed = false;
 	mutable bool bPaintedClosed = false;
 	// Each renderer owns its frame clock. Only the drawn fraction crosses the MoviePlayer handoff.
 	mutable double LastRevealPaint = 0.;
 	mutable TAtomic<float> FilmReveal{0.f};
+	mutable double LastClosePaint = 0.;
+	mutable TAtomic<float> ArrivalClosed{0.f};
 	int32 Edition = 0;
 	ETBLoadingBackdrop Backdrop = ETBLoadingBackdrop::Illustrations;
 	TAtomic<bool> bShowNativePoster{false};
 	bool bStartMovieWhenReady = false;
 	bool bViewportMovieVisible = false;
 	double ResumeMovieFrom = 0.;
+	// PrepareResumeの行き先（秒）。負なら頼んでいない。その絵が出るまでは動画を出さない。
+	double PreparedResumeAt = -1.;
+	double PreparedVisibleAt = 0.;
+	int32 PreparedReadyTicks = 0;
+	// 次に出すときは、先にSeekした位置から続ける（壁時計で合わせ直さない）。
+	bool bResumePrepared = false;
+	// 読み込みの終わりから続けて出している間。ポスターへは戻さない。
+	bool bResumedFromLoad = false;
 	TStrongObjectPtr<UMediaPlayer> Player;
 	TStrongObjectPtr<UMediaTexture> Film;
 	TStrongObjectPtr<UTexture2D> Poster;
-	FSlateBrush FilmBrush, PosterBrush;
+	TStrongObjectPtr<UTextureRenderTarget2D> HeldFrame;
+	FSlateBrush FilmBrush, PosterBrush, HeldBrush;
 	FVector2f StatusSize = FVector2f::ZeroVector;
 	TArray<TStrongObjectPtr<UTexture2D>> Textures;
 	TArray<FSlateBrush> Brushes;
 	TStrongObjectPtr<UFont> Font;
 	FText Status;
 	float Exit = 0.f;
+	TAtomic<double> ArrivalCloseAt{0.};
 	double ShownAt = 0;
 	double Started = 0;
 	// 暗転を始めたあと、おもちゃの周期を止める Elapsed。負なら止めない。

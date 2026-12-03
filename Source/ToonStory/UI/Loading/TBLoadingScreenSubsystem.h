@@ -9,6 +9,7 @@
 #include "TBLoadingScreenSubsystem.generated.h"
 
 class STBLoadingScreen;
+struct FStreamableHandle;
 class SWidget;
 class UGameViewportClient;
 class UNetDriver;
@@ -68,6 +69,13 @@ private:
 	bool ShouldCoverSeamless() const;
 	// 画面にいるキャラが、みんな人間かおもちゃの見た目になったか。
 	static bool AppearancesReady(UWorld* World);
+	// マップを読み直して着いたあと、部屋にいる全員のキャラがそろい、そのフレームが重くないか。
+	bool ArrivalReady(UWorld* World, float DeltaTime);
+	// 着いた直後に、ほかの参加者のキャラとHUDが同期で読むもの。誰が来ても使う分だけ先に読み、ロビーで落ち着いたら放す。
+	// 人の見た目は部屋にいる顔ぶれで変わるので読まない。
+	void BeginArrivalPreload();
+	void ReleaseArrivalPreload();
+	TSharedPtr<FStreamableHandle> ArrivalPreload;
 
 	// MoviePlayer に渡す絵と、ゲーム画面にかぶせる絵。同じ部品を2か所に付けないよう分ける。
 	TSharedPtr<STBLoadingScreen> MovieScreen;
@@ -87,6 +95,8 @@ private:
 	// マップを読み直していて、読み終わったあと自分のキャラを待っているか。
 	bool bHardLoad = false;
 	double LoadedAt = 0;
+	// マップを読み終えて、出口の幕を閉じはじめた時刻。0は閉じはじめていない。
+	double ArrivalCloseAt = 0;
 	// Wall time shared by native playback and its game-viewport handoff. Zero outside a real travel.
 	double TravelShownAt = 0;
 	double ExitBeganAt = 0;

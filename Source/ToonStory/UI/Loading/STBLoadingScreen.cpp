@@ -6,6 +6,10 @@
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "RenderingThread.h"
+#include "Slate/SlateTextures.h"
+#include "TextureResource.h"
 #include "FileMediaSource.h"
 #include "Fonts/FontMeasure.h"
 #include "Fonts/SlateFontInfo.h"
@@ -14,6 +18,7 @@
 #include "Rendering/DrawElements.h"
 #include "Rendering/SlateRenderer.h"
 #include "Styling/CoreStyle.h"
+#include "Widgets/SViewport.h"
 
 namespace
 {
@@ -128,12 +133,79 @@ void STBLoadingScreen::SetMovieVisible(bool bVisible, double MovieStartedAt)
 {
 	bViewportMovieVisible = bVisible;
 	bStartMovieWhenReady = bVisible;
-	ResumeMovieFrom = MovieStartedAt;
+	// 先にSeekしてあるなら、壁時計では合わせ直さない（MoviePlayerが止まっていた分だけ先へ飛ぶため）。
+	ResumeMovieFrom = bResumePrepared ? 0. : MovieStartedAt;
+	if (bVisible) bResumePrepared = false;
+	PreparedVisibleAt = bVisible && PreparedResumeAt >= 0. ? FPlatformTime::Seconds() : 0.;
 	if (!bVisible && Player.IsValid() && Player->IsPlaying()) Player->Pause();
+}
+
+void STBLoadingScreen::PrepareResume(double Seconds)
+{
+	if (!Player.IsValid() || !Player->IsReady()) return;
+	const double Duration = Player->GetDuration().GetTotalSeconds();
+	if (Duration <= 0.) return;
+	PreparedResumeAt = FMath::Fmod(FMath::Max(Seconds, 0.), Duration);
+	bResumePrepared = true;
+	bResumedFromLoad = true;
+	// MoviePlayerが止まってから引き継ぐまでの間にも1フレーム描かれる。そのコマが出せるようになり次第、ポスターではなくこれを出す。
+	bViewportMovieVisible = true;
+	if (Player->IsPlaying()) Player->Pause();
+	Player->Seek(FTimespan::FromSeconds(PreparedResumeAt));
+}
+
+void STBLoadingScreen::HoldNativeFrame(const STBLoadingScreen& Native)
+{
+	check(IsInGameThread() && Backdrop == ETBLoadingBackdrop::ViewportMovie);
+	const TSharedPtr<SViewport> Viewport = Native.NativeViewport.Pin();
+	TSharedPtr<ISlateViewport> Interface = Viewport ? Viewport->GetViewportInterface().Pin() : nullptr;
+	const FIntPoint Size = Interface ? Interface->GetSize() : FIntPoint::ZeroValue;
+	if (Size.X <= 2 || Size.Y <= 2) return;
+	auto* Target = NewObject<UTextureRenderTarget2D>();
+	// 動画の絵はsRGBのまま入っているので、そのまま写してsRGBとして読ませる。
+	Target->InitCustomFormat(Size.X, Size.Y, PF_B8G8R8A8, false);
+	// 写せなかったときは、いつもの暗い下地と同じ色で埋めておく。
+	Target->ClearColor = FLinearColor::FromSRGBColor(FColor(35, 30, 24));
+	Target->UpdateResourceImmediate(true);
+	HeldFrame.Reset(Target);
+	HeldBrush.SetResourceObject(Target);
+	FTextureRenderTargetResource* Resource = Target->GameThread_GetRenderTargetResource();
+	// MoviePlayerの絵は描画スレッドで差し替わるので、写すのも描画スレッドで行う。
+	ENQUEUE_RENDER_COMMAND(TBHoldNativeFrame)([Interface, Resource](FRHICommandListImmediate& RHICmdList)
+	{
+		FSlateShaderResource* Source = Interface->GetViewportRenderTargetTexture();
+		FRHITexture* From = Source && Source->GetType() == ESlateShaderResource::NativeTexture
+		                        ? static_cast<FSlateTexture2DRHIRef*>(Source)->GetTypedResource().GetReference()
+		                        : nullptr;
+		FRHITexture* To = Resource ? Resource->GetRenderTargetTexture().GetReference() : nullptr;
+		const bool bCopy = From && To && From->GetDesc().Extent == To->GetDesc().Extent && From->GetDesc().Format == To->GetDesc().Format;
+		if (!bCopy) return;
+		RHICmdList.Transition({FRHITransitionInfo(From, ERHIAccess::Unknown, ERHIAccess::CopySrc),
+		                       FRHITransitionInfo(To, ERHIAccess::Unknown, ERHIAccess::CopyDest)});
+		RHICmdList.CopyTexture(From, To, FRHICopyTextureInfo());
+		RHICmdList.Transition({FRHITransitionInfo(From, ERHIAccess::CopySrc, ERHIAccess::SRVMask),
+		                       FRHITransitionInfo(To, ERHIAccess::CopyDest, ERHIAccess::SRVMask)});
+	});
 }
 
 void STBLoadingScreen::Tick(const FGeometry&, double, float)
 {
+	// 先にSeekした位置の絵が出たら、動画を出してよい。行き先より手前の絵（先頭など）は出さない。
+	if (PreparedResumeAt >= 0. && Player.IsValid())
+	{
+		const double Shown = Player->GetDisplayTime().GetTotalSeconds();
+		// 絵が届かないときでも、引き継いでから0.5秒で待つのをやめる。
+		const bool bGaveUp = PreparedVisibleAt > 0. && FPlatformTime::Seconds() - PreparedVisibleAt > .5;
+		// 再生位置が行き先になっても、テクスチャの中身が替わるのは描画の後になる。数フレーム待ってから出す。
+		PreparedReadyTicks = Shown >= PreparedResumeAt - .05 && Shown <= PreparedResumeAt + 1. ? PreparedReadyTicks + 1 : 0;
+		if (PreparedReadyTicks >= 3 || bGaveUp)
+		{
+			PreparedReadyTicks = 0;
+			PreparedResumeAt = -1.;
+			PreparedVisibleAt = 0.;
+		}
+	}
+	if (HeldFrame.IsValid() && PreparedResumeAt < 0. && Film.IsValid() && Film->GetWidth() > 2 && Film->GetHeight() > 2) HeldFrame.Reset();
 	if (!bStartMovieWhenReady || !Player.IsValid() || !Player->IsReady()) return;
 	if (ResumeMovieFrom > 0.)
 	{
@@ -151,6 +223,32 @@ void STBLoadingScreen::SetStatus(const FText& Text)
 	Status = Text;
 	if (Backdrop != ETBLoadingBackdrop::Illustrations && Font.IsValid())
 		StatusSize = FVector2f(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Status, FSlateFontInfo(Font.Get(), 23)));
+}
+
+bool STBLoadingScreen::IsWaitingForNativeFrame() const
+{
+	if (Backdrop != ETBLoadingBackdrop::NativeMovie || bNativeFrameShown) return false;
+	TSharedPtr<SViewport> Viewport = NativeViewport.Pin();
+	if (!Viewport)
+	{
+		// 動画を映すSViewportは、この絵と同じSOverlayの別の枠にある。
+		TFunction<TSharedPtr<SViewport>(const TSharedRef<SWidget>&)> Find = [&](const TSharedRef<SWidget>& Widget) -> TSharedPtr<SViewport>
+		{
+			if (Widget->GetType() == TEXT("SViewport")) return StaticCastSharedRef<SViewport>(Widget);
+			FChildren* Children = Widget->GetChildren();
+			for (int32 Index = 0; Children && Index < Children->Num(); ++Index)
+				if (TSharedPtr<SViewport> Found = Find(Children->GetChildAt(Index))) return Found;
+			return nullptr;
+		};
+		TSharedPtr<SWidget> Parent = GetParentWidget();
+		for (int32 Depth = 0; Parent && !Viewport && Depth < 4; ++Depth, Parent = Parent->GetParentWidget())
+			Viewport = Find(Parent.ToSharedRef());
+		if (!Viewport) return false;
+		NativeViewport = Viewport;
+	}
+	const TSharedPtr<ISlateViewport> Interface = Viewport->GetViewportInterface().Pin();
+	bNativeFrameShown = Interface && Interface->GetViewportRenderTargetTexture();
+	return !bNativeFrameShown;
 }
 
 bool STBLoadingScreen::IsToyHidden() const
@@ -186,12 +284,24 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
                                 FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle&, bool) const
 {
 	const auto* Settings = GetDefault<UTBLoadingScreenSettings>();
+	const double Now = FPlatformTime::Seconds();
+	// 着いたときの幕は、最後に描いた位置から進める。画面が止まっても、明けたときに閉じきった位置へ飛ばない。
+	const double Closing = ArrivalCloseAt.Load();
+	float ShownExit = Exit;
+	if (Closing > 0.)
+	{
+		const double Duration = Settings->FadeOutSeconds * .5;
+		const double Step = LastClosePaint > 0. ? FMath::Clamp(Now - LastClosePaint, 0., Duration / 6.) : 0.;
+		LastClosePaint = Now;
+		const float Closed = Duration > 0. ? FMath::Min(.5f, GetArrivalClosed() + float(Step / Duration) * .5f) : .5f;
+		ArrivalClosed.Store(Closed);
+		ShownExit = FMath::Max(Exit, Closed);
+	}
 	const FVector2f Size = FVector2f(Geometry.GetLocalSize());
 	const float W = Size.X, H = Size.Y;
-	if (W <= 0 || H <= 0 || Exit >= 1.f) return Layer;
+	if (W <= 0 || H <= 0 || ShownExit >= 1.f) return Layer;
 	const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
 	// Full coverage at the midpoint hides the switch between the film and the world.
-	const double Now = FPlatformTime::Seconds();
 	float In = Settings->FadeInSeconds > 0.f
 	                     ? FMath::Clamp(float(Now - ShownAt) / Settings->FadeInSeconds, 0.f, 1.f)
 	                     : 1.f;
@@ -200,7 +310,7 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 		bPaintedClosed = true;
 		return PaintStageCurtain(Out, Geometry, Layer, 0.f);
 	}
-	if (In >= .5f && Exit <= 0.f && Backdrop != ETBLoadingBackdrop::Illustrations)
+	if (In >= .5f && ShownExit <= 0.f && Backdrop != ETBLoadingBackdrop::Illustrations)
 	{
 		const double Duration = Settings->FadeInSeconds * .5;
 		// The game thread can stall for a whole opening during travel. Resume at the last
@@ -217,22 +327,22 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 		FSlateDrawElement::MakeBox(Out, At, Geometry.ToPaintGeometry(FVector2f(Width, Height),
 			FSlateLayoutTransform(FVector2f(X, Y))), White, ESlateDrawEffect::None, Color);
 	};
-	if (Backdrop == ETBLoadingBackdrop::ViewportMovie && Exit <= 0.f && In < .5f)
+	if (Backdrop == ETBLoadingBackdrop::ViewportMovie && ShownExit <= 0.f && In < .5f)
 	{
 		return PaintStageCurtain(Out, Geometry, Layer, W * (FMath::SmoothStep(0.f, .5f, In) - 1.f));
 	}
 	// 幕は左から右へ閉じ、開くときは来た左へ戻る。
 	auto Curtain = [&](int32 At) -> int32
 	{
-		if (Exit > 0.f && Exit < .5f)
-			return PaintStageCurtain(Out, Geometry, At, W * (FMath::SmoothStep(0.f, .5f, Exit) - 1.f));
-		if (Exit >= .5f)
-			return PaintStageCurtain(Out, Geometry, At, -W * FMath::SmoothStep(.5f, 1.f, Exit));
+		if (ShownExit > 0.f && ShownExit < .5f)
+			return PaintStageCurtain(Out, Geometry, At, W * (FMath::SmoothStep(0.f, .5f, ShownExit) - 1.f));
+		if (ShownExit >= .5f)
+			return PaintStageCurtain(Out, Geometry, At, -W * FMath::SmoothStep(.5f, 1.f, ShownExit));
 		if (In < 1.f)
 			return PaintStageCurtain(Out, Geometry, At, -W * FMath::SmoothStep(.5f, 1.f, In));
 		return At;
 	};
-	if (Exit >= .5f)
+	if (ShownExit >= .5f)
 	{
 		return Curtain(Layer);
 	}
@@ -244,12 +354,18 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 	{
 		// During a blocking map load the native movie viewport paints underneath this widget.
 		// The game viewport displays the matching still until the first frame has decoded.
-		if (Backdrop == ETBLoadingBackdrop::ViewportMovie || bShowNativePoster.Load())
+		const bool bNativePoster = bShowNativePoster.Load();
+		// MoviePlayerの絵待ちの間は、出発のときと同じポスターを出す。
+		const bool bNativeWaiting = IsWaitingForNativeFrame();
+		if (Backdrop == ETBLoadingBackdrop::ViewportMovie || bNativePoster || bNativeWaiting)
 		{
 			FSlateDrawElement::MakeBox(Out, Layer++, Geometry.ToPaintGeometry(), White, ESlateDrawEffect::None,
 			                           FLinearColor::FromSRGBColor(FColor(35, 30, 24)));
-			const FSlateBrush* Frame = Poster.IsValid() ? &PosterBrush : nullptr;
-			if (bViewportMovieVisible && Film.IsValid() && Film->GetWidth() > 2 && Film->GetHeight() > 2) Frame = &FilmBrush;
+			// 先にSeekしたコマを待つ間は、ポスターに戻さず、MoviePlayerから写した絵を出す。
+			// 引き継いだあとは、Seekの直後にテクスチャが空になってもポスターには戻さない（動画の途中から静止画へ戻って見える）。
+			const FSlateBrush* Frame = Poster.IsValid() && PreparedResumeAt < 0. && !bResumedFromLoad ? &PosterBrush : nullptr;
+			if (bViewportMovieVisible && PreparedResumeAt < 0. && Film.IsValid() && Film->GetWidth() > 2 && Film->GetHeight() > 2) Frame = &FilmBrush;
+			else if (bViewportMovieVisible && HeldFrame.IsValid()) Frame = &HeldBrush;
 			if (Frame)
 			{
 				const FVector2f FilmSize(1280 * S, 720 * S);
