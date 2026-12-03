@@ -58,7 +58,7 @@ bool FTBTravelRecovery::RunTest(const FString&)
 	TBLobbySettings::ResolveStageForStart(World);
 	const int32 DrawnStage = Pending->ResolvedStage;
 	TestTrue(TEXT("Random draws only a retained playable stage"),
-	    DrawnStage == TBLobbySettings::DemoStageId || DrawnStage == TBLobbySettings::HouseStageId);
+	    TBLobbySettings::IsPlayableStageId(DrawnStage));
 	for (int32 Repeat = 0; Repeat < 32; ++Repeat) TBLobbySettings::ResolveStageForStart(World);
 	TestEqual(TEXT("Repeated start resolution cannot redraw this round"), Pending->ResolvedStage, DrawnStage);
 	TestEqual(TEXT("Drawing a stage preserves the Random preference"), State->SelectedStage, TBLobbySettings::RandomStageId);

@@ -41,6 +41,6 @@ void UTBHudPauseCard::Apply()
 		if (!bResting) continue;
 		if (UWidget* Back = Find(S, TEXT("BackGroup"))) Back->SetRenderTransformAngle(Tilt);
 		if (UWidget* Layer = Find(S, TEXT("LayerGroup"))) Layer->SetRenderTransformAngle(Tilt);
-		if (auto* Face = Cast<UBorder>(Find(S, TEXT("CardFace")))) Face->SetBrushColor(FaceColor);
+		if (auto* CardFace = Cast<UBorder>(Find(S, TEXT("CardFace")))) CardFace->SetBrushColor(FaceColor);
 	}
 }

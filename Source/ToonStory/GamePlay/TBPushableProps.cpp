@@ -29,7 +29,9 @@ bool TBPushableProps::TryEnable(AStaticMeshActor& Prop)
 	    Prop.GetClass() != AStaticMeshActor::StaticClass()) return false;
 	// Shared storage-room displays and gameplay Blueprints remain authored scenery.
 	const FString Level = Prop.GetLevel()->GetOutermost()->GetName();
-	if (!Level.EndsWith(TEXT("TB_StylizedHouse")) && !Level.EndsWith(TEXT("TB_ToyWorldDemoExpanded"))) return false;
+	const bool bResidentialProp = Part->ComponentHasTag(TEXT("TBPushable")) &&
+	    (Level.EndsWith(TEXT("TB_MapleHouse")) || Level.EndsWith(TEXT("TB_CornerFlat")) || Level.EndsWith(TEXT("TB_MapleAttic")));
+	if (!bResidentialProp && !Level.EndsWith(TEXT("TB_StylizedHouse")) && !Level.EndsWith(TEXT("TB_ToyWorldDemoExpanded"))) return false;
 	const UStaticMesh* Mesh = Part->GetStaticMesh();
 	if (!Mesh) return false;
 	static const TSet<FString> KitchenNames = {

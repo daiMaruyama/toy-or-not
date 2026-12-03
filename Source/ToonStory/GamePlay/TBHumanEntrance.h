@@ -34,12 +34,19 @@ public:
 	FTransform ClosedDoorTransform;
 	UPROPERTY(EditAnywhere, Category = "Entrance")
 	FTransform OpenDoorTransform;
+	/** Half-size of the enclosed space below a floor hatch, centred on Root. */
+	UPROPERTY(EditInstanceOnly, Category = "Entrance", meta = (Units = "cm", ClampMin = "0"))
+	FVector StairwellExtent = FVector::ZeroVector;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	void SetPreparing(bool Closed);
 	bool Validate(int32 Capacity, FString& Error) const;
 	bool ValidateGroup(int32 Capacity, FString& Error) const;
 	bool CameraPose(float Alpha, FVector& Location, FRotator& Rotation) const;
 	static ATBHumanEntrance* Find(const UWorld* World);
 private:
+	bool IsStairwellClear() const;
+	UPROPERTY(Replicated)
+	bool bHatchSecured = false;
 	bool bDoorApplied = false;
 	bool bDoorClosed = false;
 };

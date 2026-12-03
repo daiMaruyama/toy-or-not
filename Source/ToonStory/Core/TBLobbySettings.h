@@ -5,6 +5,7 @@
 #include "TBLobbySettings.generated.h"
 class ATBController;
 class ATBGameMode;
+class UTexture2D;
 
 // Server-only handoff between the dedicated lobby and a selected match map.
 UCLASS()
@@ -37,6 +38,11 @@ namespace TBLobbySettings
 	inline constexpr int32 DemoStageId = 1;
 	inline constexpr int32 HouseStageId = 3;
 	const TCHAR* StagePath(int32 Index);
+	bool IsPlayableStageId(int32 Index);
+	int32 StagePageCount();
+	int32 StagePage(int32 Index);
+	int32 AdjacentStage(int32 Index, int32 Direction);
+	UTexture2D* StagePreview(int32 Index);
 	FString StageDisplayName(int32 Index);
 	bool IsStageAvailable(int32 Index);
 	// Called after the host/readiness checks; arrival reuses the cached random destination.

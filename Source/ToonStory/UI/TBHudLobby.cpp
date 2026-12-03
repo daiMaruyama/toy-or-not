@@ -3,6 +3,7 @@
 #include "UI/TBHudLobby.h"
 #include "ToonStory.h"
 #include "Components/Button.h"
+#include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Core/TBLobbySettings.h"
 #include "GameFramework/PlayerController.h"
@@ -99,7 +100,10 @@ void UTBHudLobby::Show(ATBHUD* InOwner, const FTBHudLobbyView& View)
 
 	SetLobbyShown(NamePlate, !View.PlayerName.IsEmpty());
 	if (!bShownOnce || Shown.PlayerName != View.PlayerName) SetLobbyText(NameText, View.PlayerName);
-	SetLobbyShown(PreviewDemo, View.Stage != TBLobbySettings::HouseStageId && View.Stage != TBLobbySettings::RandomStageId);
+	const bool bShowStagePreview = View.Stage != TBLobbySettings::HouseStageId && View.Stage != TBLobbySettings::RandomStageId;
+	if (bShowStagePreview && PreviewDemoImage && (!bShownOnce || Shown.Stage != View.Stage))
+		PreviewDemoImage->SetBrushFromTexture(TBLobbySettings::StagePreview(View.Stage));
+	SetLobbyShown(PreviewDemo, bShowStagePreview);
 	SetLobbyShown(PreviewHouse, View.Stage == TBLobbySettings::HouseStageId);
 	SetLobbyShown(PreviewRandom, View.Stage == TBLobbySettings::RandomStageId);
 	if (!bShownOnce || Shown.StageName != View.StageName) SetLobbyText(StageNameText, View.StageName);

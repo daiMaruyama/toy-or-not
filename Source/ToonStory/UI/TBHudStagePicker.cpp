@@ -3,6 +3,7 @@
 #include "UI/TBHudStagePicker.h"
 #include "ToonStory.h"
 #include "Components/Button.h"
+#include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Core/TBLobbySettings.h"
 #include "GameFramework/PlayerController.h"
@@ -129,7 +130,10 @@ void UTBHudStagePicker::Show(ATBHUD* InOwner, const FTBHudStageView& View)
 	SetPickerEnabled(FewerNPCToysButton, View.bHost && View.NPCToys > 0);
 	SetPickerEnabled(MoreNPCToysButton, View.bHost && View.bCanAddNPC);
 	SetPickerShown(NPCFullHint, !View.bNPCOn && !View.bCanAddNPC);
-	SetPickerShown(PreviewDemo, View.Stage != TBLobbySettings::HouseStageId && View.Stage != TBLobbySettings::RandomStageId);
+	const bool bShowStagePreview = View.Stage != TBLobbySettings::HouseStageId && View.Stage != TBLobbySettings::RandomStageId;
+	if (bShowStagePreview && PreviewDemoImage && (!bShownOnce || Shown.Stage != View.Stage))
+		PreviewDemoImage->SetBrushFromTexture(TBLobbySettings::StagePreview(View.Stage));
+	SetPickerShown(PreviewDemo, bShowStagePreview);
 	SetPickerShown(PreviewHouse, View.Stage == TBLobbySettings::HouseStageId);
 	SetPickerShown(PreviewRandom, View.Stage == TBLobbySettings::RandomStageId);
 	if (!bShownOnce || Shown.StageName != View.StageName) StageNameText->SetText(FText::FromString(View.StageName));

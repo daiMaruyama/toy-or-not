@@ -217,9 +217,18 @@ void FStageSettingsDraftChecks::CheckDraft(UWorld* World)
 	    TBLobbySettings::StageItemCount(TBLobbySettings::HouseStageId));
 	EditorClosed(TEXT("Clamped save also returns directly to the lobby"));
 	HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
-	HUD->NotifyHitBoxClick(TEXT("DraftNextStage")); // House -> Random.
+	for (int32 Id = TBLobbySettings::AdjacentStage(TBLobbySettings::HouseStageId, 1);
+	     Id != TBLobbySettings::RandomStageId; Id = TBLobbySettings::AdjacentStage(Id, 1))
+	{
+		HUD->NotifyHitBoxClick(TEXT("DraftNextStage"));
+		HUD->NotifyHitBoxClick(TEXT("SaveStage"));
+		TestEqual(TEXT("Room selection saves its catalog ID"), State->SelectedStage, Id);
+		TestNotNull(TEXT("Room selection has a preview"), TBLobbySettings::StagePreview(Id));
+		HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
+	}
+	HUD->NotifyHitBoxClick(TEXT("DraftNextStage"));
 	HUD->NotifyHitBoxClick(TEXT("SaveStage"));
-	TestEqual(TEXT("Third stage choice saves Random"), State->SelectedStage, TBLobbySettings::RandomStageId);
+	TestEqual(TEXT("Final stage choice saves Random"), State->SelectedStage, TBLobbySettings::RandomStageId);
 	TestEqual(TEXT("Random preference is retained for travel"), Pending->SelectedStage, TBLobbySettings::RandomStageId);
 	TestEqual(TEXT("Saving Random does not draw a destination"), Pending->ResolvedStage, INDEX_NONE);
 	TestEqual(TEXT("Random collection target fits every candidate"), TBLobbySettings::AvailableItems(World), 8);

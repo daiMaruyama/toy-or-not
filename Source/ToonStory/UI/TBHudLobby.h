@@ -9,6 +9,7 @@ class ATBHUD;
 class APlayerController;
 class UTBTitleChoice;
 class UTextBlock;
+class UImage;
 
 // ロビーに出す中身。HUD が毎フレーム集めて渡す。
 struct FTBHudLobbyView
@@ -102,6 +103,8 @@ private:
 	TObjectPtr<UTextBlock> StageLabel;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UWidget> PreviewDemo;
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UImage> PreviewDemoImage;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UWidget> PreviewHouse;
 	UPROPERTY(Transient, meta = (BindWidget))
