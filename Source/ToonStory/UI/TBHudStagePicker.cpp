@@ -113,6 +113,10 @@ void UTBHudStagePicker::Show(ATBHUD* InOwner, const FTBHudStageView& View)
 	// 押せないときは、ボタンごとカーソルに反応させない。
 	SetPickerShown(this, true, View.bInteractive ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::HitTestInvisible);
 	if (!bShownOnce || Shown.Time != View.Time) TimeValue->SetText(FText::FromString(View.Time));
+	for (UTBTitleChoice* Button : {LessTimeButton.Get(), MoreTimeButton.Get(), FewerItemsButton.Get(), MoreItemsButton.Get(),
+	         FewerNPCHumansButton.Get(), MoreNPCHumansButton.Get(), FewerNPCToysButton.Get(), MoreNPCToysButton.Get(),
+	         PreviousStageButton.Get(), NextStageButton.Get()})
+		SetPickerShown(Button, View.bHost, ESlateVisibility::Visible);
 	SetPickerEnabled(LessTimeButton, View.bHost && View.bLessTime);
 	SetPickerEnabled(MoreTimeButton, View.bHost && View.bMoreTime);
 	if (!bShownOnce || Shown.Batteries != View.Batteries) BatteriesValue->SetText(FText::FromString(View.Batteries));
@@ -121,7 +125,13 @@ void UTBHudStagePicker::Show(ATBHUD* InOwner, const FTBHudStageView& View)
 	SetPickerChosen(HumanButton, HumanChosenButton, View.Preferred == 1, View.bTeamEnabled);
 	SetPickerChosen(ToyButton, ToyChosenButton, View.Preferred == 2, View.bTeamEnabled);
 	SetPickerChosen(EitherButton, EitherChosenButton, View.Preferred == 0, View.bTeamEnabled);
-	SetPickerChosen(NPCOffButton, NPCOnButton, View.bNPCOn, View.bHost && View.bNPCToggleEnabled);
+	SetPickerShown(NPCOffButton, View.bHost && !View.bNPCOn, ESlateVisibility::Visible);
+	SetPickerShown(NPCOnButton, View.bHost && View.bNPCOn, ESlateVisibility::Visible);
+	SetPickerEnabled(NPCOffButton, View.bNPCToggleEnabled);
+	SetPickerEnabled(NPCOnButton, View.bNPCToggleEnabled);
+	if (!bShownOnce || Shown.bHost != View.bHost || Shown.bNPCOn != View.bNPCOn)
+		NPCLabel->SetText(View.bHost ? TBText::Get(TEXT("Stage.NPCs")) : FText::Format(
+		    TBText::Get(TEXT("Stage.NPCReadOnly")), TBText::Get(View.bNPCOn ? TEXT("Options.On") : TEXT("Options.Off"))));
 	SetPickerShown(NPCRows, View.bNPCOn);
 	if (!bShownOnce || Shown.NPCHumans != View.NPCHumans) NPCHumansValue->SetText(FText::AsNumber(View.NPCHumans));
 	if (!bShownOnce || Shown.NPCToys != View.NPCToys) NPCToysValue->SetText(FText::AsNumber(View.NPCToys));
@@ -129,7 +139,7 @@ void UTBHudStagePicker::Show(ATBHUD* InOwner, const FTBHudStageView& View)
 	SetPickerEnabled(MoreNPCHumansButton, View.bHost && View.bCanAddNPC);
 	SetPickerEnabled(FewerNPCToysButton, View.bHost && View.NPCToys > 0);
 	SetPickerEnabled(MoreNPCToysButton, View.bHost && View.bCanAddNPC);
-	SetPickerShown(NPCFullHint, !View.bNPCOn && !View.bCanAddNPC);
+	SetPickerShown(NPCFullHint, View.bHost && !View.bNPCOn && !View.bCanAddNPC);
 	const bool bShowStagePreview = View.Stage != TBLobbySettings::HouseStageId && View.Stage != TBLobbySettings::RandomStageId;
 	if (PreviewDemoImage && (!bShownOnce || Shown.Stage != View.Stage))
 	{

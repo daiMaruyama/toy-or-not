@@ -7,6 +7,7 @@
 #include "TBGameUserSettings.generated.h"
 
 class UGameInstance;
+class APlayerState;
 class UTBAudioSubsystem;
 
 /** プレイヤーが選んだ設定を、PC・ユーザーごとに保存する。範囲と初期値は UTBConfigData から読む。
@@ -29,6 +30,13 @@ public:
 
 	// 音
 	float GetVolume(ETBVolume Kind) const;
+	static FString VoicePlayerKey(const APlayerState* Speaker);
+	float GetSpeakerVolume(const FString& SpeakerKey) const;
+	void SetSpeakerVolume(const FString& SpeakerKey, float Value);
+	bool ShouldTransmitVoice(bool bOpenMicAllowed, bool bTalkKeyHeld) const { return (bOpenMicAllowed && !bPushToTalk) || bTalkKeyHeld; }
+	bool UsesPushToTalk() const { return bPushToTalk; }
+	void SetPushToTalk(bool bEnabled);
+	FSimpleMulticastDelegate OnVoiceModeChanged;
 	void SetVolume(ETBVolume Kind, float Value);
 	// データの刻みで上げ下げする（Steps が正なら上げる）。
 	void StepVolume(ETBVolume Kind, int32 Steps);
@@ -95,6 +103,10 @@ private:
 	float EffectsVolume = -1.f;
 	UPROPERTY(Config)
 	float VoiceVolume = -1.f;
+	UPROPERTY(Config)
+	TMap<FString, float> SpeakerVolumes;
+	UPROPERTY(Config)
+	bool bPushToTalk = false;
 	UPROPERTY(Config)
 	int32 QualityPreset = -1;
 	UPROPERTY(Config)

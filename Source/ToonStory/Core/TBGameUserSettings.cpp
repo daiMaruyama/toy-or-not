@@ -3,6 +3,7 @@
 #include "Core/TBGameUserSettings.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Engine/Engine.h"
+#include "GameFramework/PlayerState.h"
 #include "Engine/GameInstance.h"
 #include "HAL/IConsoleManager.h"
 #include "RenderUtils.h"
@@ -100,9 +101,38 @@ void UTBGameUserSettings::StepVolume(ETBVolume Kind, int32 Steps)
 	SetVolume(Kind, TBSettings::StepFrom(GetVolume(Kind), 0.f, TB::ConfigData().Audio.Step, Steps));
 }
 
+FString UTBGameUserSettings::VoicePlayerKey(const APlayerState* Speaker)
+{
+	if (!Speaker || !Speaker->GetUniqueId().IsValid()) return {};
+	const auto& Id = Speaker->GetUniqueId();
+	return Id.GetType().ToString() + TEXT(":") + Id.ToString();
+}
+
+float UTBGameUserSettings::GetSpeakerVolume(const FString& SpeakerKey) const
+{
+	const float* Gain = SpeakerVolumes.Find(SpeakerKey);
+	return Gain && FMath::IsFinite(*Gain) ? FMath::Clamp(*Gain, 0.f, 1.f) : 1.f;
+}
+
+void UTBGameUserSettings::SetSpeakerVolume(const FString& SpeakerKey, float Value)
+{
+	if (SpeakerKey.IsEmpty() || !FMath::IsFinite(Value)) return;
+	if (Value >= 1.f) SpeakerVolumes.Remove(SpeakerKey);
+	else SpeakerVolumes.Add(SpeakerKey, FMath::Max(Value, 0.f));
+}
+
+void UTBGameUserSettings::SetPushToTalk(bool bEnabled)
+{
+	if (bPushToTalk == bEnabled) return;
+	bPushToTalk = bEnabled;
+	OnVoiceModeChanged.Broadcast();
+}
+
 void UTBGameUserSettings::ResetVolumes()
 {
 	MasterVolume = MusicVolume = EffectsVolume = VoiceVolume = -1.f;
+	SpeakerVolumes.Reset();
+	SetPushToTalk(false);
 }
 
 void UTBGameUserSettings::ApplyVolumes(UTBAudioSubsystem& Audio) const

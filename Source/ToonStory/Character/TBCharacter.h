@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Data/TBTypes.h"
+#include "Data/TBCharacterData.h"
 #include "TBCharacter.generated.h"
 
 struct FInputActionValue;
@@ -91,6 +92,7 @@ public:
 	TObjectPtr<UCameraComponent> CarryCamera;
 	// 速さ・ジャンプ・段差・担がれカメラの値はマスターデータ（TB::CharacterData()）にある。
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
+	virtual void EndViewTarget(APlayerController* PC) override;
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UStaticMeshComponent> Body;
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Appearance")
@@ -147,9 +149,13 @@ public:
 	UFUNCTION()
 	void OnEmoteVisualEndPlay(AActor* Visual, EEndPlayReason::Type Reason);
 	FVector GetCarryGripLocation() const;
-	bool CanAct() const;
+	bool CanAct(bool bAllowBoxed = false) const;
 	bool IsMovementLocked() const;
 	bool IsToyFallen() const;
+	// 倒れ具合（0で立ち、1で倒れきり）。視点をこれに合わせて回す。
+	virtual float GetFallenAlpha() const { return IsToyFallen() ? 1.f : 0.f; }
+	// 倒れきったときの視点のピッチ。仰向けなら真上、うつ伏せなら真下。
+	virtual float GetFallenViewPitch() const { return 90.f; }
 	bool IsPhysicsLocked() const;
 	// 見られ方。GazeStateは本人にだけ届くので、IsSeenとIsGazedはサーバーとおもちゃ本人のPCでだけ正しい。
 	// 視界に入っているが、凝視はされていない。
@@ -266,6 +272,38 @@ private:
 	void JumpPressed();
 	void JumpReleased();
 	void UpdateCarryCamera();
+	void UpdateFirstPersonHands(FMinimalViewInfo& View, float DeltaTime);
+	void HideFirstPersonHands();
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> HandViewMesh;
+	TWeakObjectPtr<UClass> HandLook;
+	FTransform HandCameraOffset = FTransform::Identity;
+	FTBFirstPersonHandTuning HandTuning;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> RightHandViewMesh;
+	void AnimateFirstPersonHands(FMinimalViewInfo& View, float DeltaTime, bool bRigid);
+	enum class EHandAction : uint8 { None, Reach, Release, Push, Taunt };
+	void StartHandAction(EHandAction Action);
+	EHandAction HandAction = EHandAction::None;
+	double HandActionStart = -10.;
+	bool bLocalHoldingInteract = false;
+	struct FHandMotion
+	{
+		float Phase = 0.f;
+		float Stride = 0.f;
+		float Exposure[2]{};
+		float GripBlend = 0.f;
+		float Run = 0.f;
+		float Landing = 0.f;
+		float FallSpeed = 0.f;
+		bool bAirborne = false;
+		bool bInitialized = false;
+		FRotator LastView = FRotator::ZeroRotator;
+		FVector2D LookLag = FVector2D::ZeroVector;
+		FVector Translation[2]{};
+		FRotator Rotation[2]{};
+		uint64 Frame = MAX_uint64;
+	} HandMotion;
 	TWeakObjectPtr<ATBEscapeVehicle> DrivingCameraVehicle;
 	FVector LastDrivingCameraOrigin = FVector::ZeroVector;
 	FVector DrivingCameraOffset = FVector::ZeroVector;

@@ -18,6 +18,7 @@
 #include "Core/TBSession.h"
 #include "Core/TBChat.h"
 #include "Core/TBGameHelpers.h"
+#include "Core/TBGameUserSettings.h"
 #include "Data/TBRuleData.h"
 #include "UI/TBChatBox.h"
 #include "UI/TBHUD.h"
@@ -74,6 +75,7 @@ namespace
 
 void ATBController::PreClientTravel(const FString& PendingURL, ETravelType TravelType, bool bIsSeamlessTravel)
 {
+	TalkReleased();
 	Super::PreClientTravel(PendingURL, TravelType, bIsSeamlessTravel);
 	bPreparationTravelMask = true;
 	bPreparationTravelFailed = false;
@@ -533,6 +535,7 @@ void ATBController::UpdateMenuInput(bool ShowMenu, bool LobbyPointer)
 	const bool ShowPointer = ShowMenu || LobbyPointer;
 	if (!bInputModeInitialized || bLobbyInput != ShowMenu || bShowMouseCursor != ShowPointer)
 	{
+		if (ShowMenu) TalkReleased();
 		const bool WasMenuOpen = bLobbyInput;
 		bInputModeInitialized = true;
 		bLobbyInput = ShowMenu;
@@ -566,6 +569,49 @@ void ATBController::ApplyMenuInputMode()
 	}
 }
 
+void ATBController::ClientEnableNetworkVoice_Implementation(bool bEnable)
+{
+	bVoiceInitialized = true;
+	bOpenMicAllowed = bEnable;
+	// Session registration may already have started the OSS microphone.
+	LastVoiceTransmission.Reset();
+	UpdateVoiceTransmission();
+}
+
+void ATBController::TalkPressed()
+{
+	const auto* HUD = GetHUD<ATBHUD>();
+	if (bLobbyInput || IsChatOpen() || IsLeaveMenuOpen() || (HUD && HUD->IsChatBlocked()) ||
+	    !FSlateApplication::IsInitialized() || !FSlateApplication::Get().IsActive()) return;
+	bTalkKeyHeld = true;
+	UpdateVoiceTransmission();
+}
+
+void ATBController::TalkReleased()
+{
+	if (!bTalkKeyHeld) return;
+	bTalkKeyHeld = false;
+	UpdateVoiceTransmission();
+}
+
+void ATBController::FlushPressedKeys()
+{
+	Super::FlushPressedKeys();
+	TalkReleased();
+}
+
+void ATBController::UpdateVoiceTransmission()
+{
+	if (!bVoiceInitialized || !GetLocalPlayer()) return;
+	const auto* Settings = UTBGameUserSettings::Get();
+	const bool bTransmit = Settings && Settings->ShouldTransmitVoice(bOpenMicAllowed, bTalkKeyHeld);
+	if (!LastVoiceTransmission.IsSet() || LastVoiceTransmission.GetValue() != bTransmit)
+	{
+		ToggleSpeaking(bTransmit);
+		LastVoiceTransmission = bTransmit;
+	}
+}
+
 void ATBController::BeginPlay()
 {
 	Super::BeginPlay();
@@ -584,6 +630,10 @@ void ATBController::BeginPlay()
 
 void ATBController::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (auto* Settings = UTBGameUserSettings::Get()) Settings->OnVoiceModeChanged.RemoveAll(this);
+	bTalkKeyHeld = false;
+	if (bVoiceInitialized && GetLocalPlayer()) StopTalking();
+	bVoiceInitialized = false;
 	if (GEngine) GEngine->OnTravelFailure().Remove(PreparationTravelFailureHandle);
 	ClearInputContexts();
 	Super::EndPlay(Reason);
@@ -633,6 +683,7 @@ void ATBController::SyncInputContexts()
 
 void ATBController::ClearInputContexts()
 {
+	TalkReleased();
 	if (auto* Input = AppliedContexts.IsEmpty() ? nullptr : ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
 	{
 		for (const auto& Context : AppliedContexts)
@@ -650,6 +701,9 @@ void ATBController::ReceivedPlayer()
 	if (IsLocalController())
 	{
 		UTBInputSettings::RegisterContexts(GetLocalPlayer());
+		if (auto* Settings = UTBGameUserSettings::Get(); Settings && !Settings->OnVoiceModeChanged.IsBoundToObject(this))
+			Settings->OnVoiceModeChanged.AddUObject(this, &ATBController::UpdateVoiceTransmission);
+		UpdateVoiceTransmission();
 	}
 }
 
@@ -662,6 +716,12 @@ void ATBController::SetupInputComponent()
 		return;
 	}
 	const auto* Settings = GetDefault<UTBInputSettings>();
+	if (const UInputAction* Talk = Settings->PushToTalkAction.LoadSynchronous())
+	{
+		Enhanced->BindAction(Talk, ETriggerEvent::Started, this, &ATBController::TalkPressed);
+		Enhanced->BindAction(Talk, ETriggerEvent::Completed, this, &ATBController::TalkReleased);
+		Enhanced->BindAction(Talk, ETriggerEvent::Canceled, this, &ATBController::TalkReleased);
+	}
 	if (const UInputAction* Menu = Settings->MenuAction.LoadSynchronous())
 	{
 		Enhanced->BindAction(Menu, ETriggerEvent::Started, this, &ATBController::ToggleLeaveMenu);

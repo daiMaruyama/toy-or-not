@@ -45,7 +45,7 @@ public:
 	UTBOptionRow* AddRow(int32 PageIndex, const FText& Label, bool bBar);
 	void AddNote(int32 PageIndex, const FText& Text);
 	// キー設定の見出しと行。行は割り当てを毎回引き直す。
-	void AddHeading(int32 PageIndex, const FText& Text);
+	UTBOptionLabel* AddHeading(int32 PageIndex, const FText& Text);
 	UTBKeyRow* AddKeyRow(int32 PageIndex, const FText& Label, FName MappingName);
 	const TArray<TObjectPtr<UTBKeyRow>>& GetKeyRows() const
 	{
@@ -112,6 +112,12 @@ private:
 	bool bBuilt = false;
 	void RefreshLocalizedText();
 	void RefreshRows();
+	void RefreshSpeakerRows();
+	float SpeakerRefreshElapsed = 0.f;
+	UPROPERTY(Transient)
+	TMap<FString, TObjectPtr<UTBOptionRow>> SpeakerRows;
+	UPROPERTY(Transient)
+	TObjectPtr<UTBOptionLabel> SpeakerHeading;
 	void ApplyKeyPrompt(const TB::FKeyPrompt& Prompt, const FKey& Key);
 	void CancelKeyCapture(bool bBack = true);
 	// お知らせを閉じて、キーを待つ状態に戻る。

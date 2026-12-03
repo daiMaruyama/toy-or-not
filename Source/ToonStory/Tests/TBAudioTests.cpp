@@ -7,10 +7,18 @@
 #include "Audio/TBAudioSubsystem.h"
 #include "Audio/TBCharacterAudioComponent.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Misc/ScopeExit.h"
+#include "OnlineSubsystemTypes.h"
+#include "UI/TBOptionRow.h"
+#include "UI/TBOptionsMenu.h"
 #include "Character/TBCharacter.h"
 #include "Data/TBCharacterData.h"
 #include "GamePlay/TBDummyToy.h"
 #include "Core/TBGameMode.h"
+#include "Core/TBGameUserSettings.h"
 #include "Core/TBGameState.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBTitleGameMode.h"
@@ -237,7 +245,44 @@ bool FTBAudioEmptyAssetsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Removing the voice restores its original gain"), VoiceComponent->VolumeMultiplier, .8f);
 	Audio->SetVoiceVolume(1.f);
 	TestEqual(TEXT("Removed voice is no longer controlled"), VoiceComponent->VolumeMultiplier, .8f);
+	auto* Settings = UTBGameUserSettings::Get();
+	if (!TestNotNull(TEXT("Local voice preferences"), Settings)) return false;
+	const FString SpeakerA = TEXT("Test:SpeakerA"), SpeakerB = TEXT("Test:SpeakerB");
+	const float SavedA = Settings->GetSpeakerVolume(SpeakerA), SavedB = Settings->GetSpeakerVolume(SpeakerB);
+	auto* SecondVoice = NewObject<UAudioComponent>(World);
+	Settings->SetSpeakerVolume(SpeakerA, .25f);
+	Settings->SetSpeakerVolume(SpeakerB, 1.f);
+	Audio->SetMasterVolume(.5f);
+	Audio->TrackVoice(VoiceComponent, SpeakerA);
+	Audio->TrackVoice(SecondVoice, SpeakerB);
+	TestEqual(TEXT("Saved listener gain applies as a speaker starts talking"), VoiceComponent->VolumeMultiplier, .1f);
+	SecondVoice->SetVolumeMultiplier(.375f); // A targeted update must not rewrite another component.
+	Settings->SetSpeakerVolume(SpeakerA, 0.f);
+	Audio->RefreshSpeakerVolume(SpeakerA);
+	TestEqual(TEXT("One speaker mutes live"), VoiceComponent->VolumeMultiplier, 0.f);
+	TestEqual(TEXT("Individual preview leaves other playback untouched"), SecondVoice->VolumeMultiplier, .375f);
+	Audio->SetVoiceVolume(.5f);
+	TestEqual(TEXT("Other speaker keeps master and voice gain"), SecondVoice->VolumeMultiplier, .25f);
+	Audio->UntrackVoice(VoiceComponent);
+	Audio->TrackVoice(VoiceComponent, SpeakerA);
+	TestEqual(TEXT("Next utterance starts with the saved mute"), VoiceComponent->VolumeMultiplier, 0.f);
+	Audio->UntrackVoice(VoiceComponent);
+	Audio->UntrackVoice(SecondVoice);
+	Settings->SetSpeakerVolume(SpeakerA, SavedA);
+	Settings->SetSpeakerVolume(SpeakerB, SavedB);
 	VoiceComponent->DestroyComponent();
+	SecondVoice->DestroyComponent();
+
+	const bool bSavedPTT = Settings->UsesPushToTalk();
+	Settings->SetPushToTalk(true);
+	TestFalse(TEXT("PTT stays silent when the key is up"), Settings->ShouldTransmitVoice(true, false));
+	TestTrue(TEXT("PTT sends while the key is down"), Settings->ShouldTransmitVoice(true, true));
+	TestFalse(TEXT("Releasing the talk key stops sending"), Settings->ShouldTransmitVoice(true, false));
+	Settings->SetPushToTalk(false);
+	TestTrue(TEXT("Open mic sends without the key"), Settings->ShouldTransmitVoice(true, false));
+	TestFalse(TEXT("A PTT-only server requires the key even for open mic"), Settings->ShouldTransmitVoice(false, false));
+	TestTrue(TEXT("A PTT-only server allows a held talk key"), Settings->ShouldTransmitVoice(false, true));
+	Settings->SetPushToTalk(bSavedPTT);
 	return !HasAnyErrors();
 }
 
@@ -697,5 +742,56 @@ bool FTBDummyStoreAudioTest::RunTest(const FString& Parameters)
 	Human->TBPS()->Team = OldTeam;
 	State->Phase = OldPhase;
 	return !HasAnyErrors();
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBSpeakerRosterTest, "ToonStory.Audio.SpeakerRoster",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBSpeakerRosterTest::RunTest(const FString&)
+{
+	auto* World = FindAudioTestWorld();
+	auto* State = World ? World->GetGameState() : nullptr;
+	auto* Menu = State ? UTBOptionsMenu::Create(World->GetFirstPlayerController()) : nullptr;
+	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
+	auto* Page = Cast<UVerticalBox>(Menu->WidgetTree->FindWidget(TEXT("PageAudio")));
+	if (!TestNotNull(TEXT("Sound settings page"), Page)) return false;
+	const auto Slate = Menu->TakeWidget();
+	auto TickMenu = [&] { Slate->Tick(FGeometry(), FPlatformTime::Seconds(), .6f); };
+	auto FindSpeaker = [&](const TCHAR* Name) -> UTBOptionRow*
+	{
+		for (UWidget* Child : Page->GetAllChildren())
+		{
+			auto* Row = Cast<UTBOptionRow>(Child);
+			auto* Label = Row ? Cast<UTextBlock>(Row->WidgetTree->FindWidget(TEXT("OptionLabel"))) : nullptr;
+			if (Label && Label->GetText().ToString() == Name) return Row;
+		}
+		return nullptr;
+	};
+	const int32 InitialRows = Page->GetChildrenCount();
+	auto* First = World->SpawnActor<ATBPlayerState>();
+	auto* Second = World->SpawnActor<ATBPlayerState>();
+	ON_SCOPE_EXIT { if (First) First->Destroy(); if (Second) Second->Destroy(); };
+	if (!First || !Second) return false;
+	First->SetPlayerName(TEXT("Roster A"));
+	const FUniqueNetIdRef FirstId = FUniqueNetIdString::Create(TEXT("roster-a"), FName(TEXT("NULL")));
+	First->SetUniqueId(FUniqueNetIdRepl(FirstId));
+	Second->SetPlayerName(TEXT("Roster B"));
+	TickMenu();
+	auto* FirstRow = FindSpeaker(TEXT("Roster A"));
+	TestNotNull(TEXT("Join updates the open page"), FirstRow);
+	TestNull(TEXT("Wait for the replicated online ID"), FindSpeaker(TEXT("Roster B")));
+	const FUniqueNetIdRef SecondId = FUniqueNetIdString::Create(TEXT("roster-b"), FName(TEXT("NULL")));
+	Second->SetUniqueId(FUniqueNetIdRepl(SecondId));
+	TickMenu();
+	TestNotNull(TEXT("Delayed ID creates a row"), FindSpeaker(TEXT("Roster B")));
+	TestTrue(TEXT("Existing slider is preserved"), FirstRow && FirstRow == FindSpeaker(TEXT("Roster A")));
+	First->SetPlayerName(TEXT("Renamed A"));
+	TickMenu();
+	TestTrue(TEXT("Replicated name updates the same slider"), FirstRow && FirstRow == FindSpeaker(TEXT("Renamed A")));
+	State->RemovePlayerState(First);
+	TickMenu();
+	TestNull(TEXT("Departure removes the slider"), FindSpeaker(TEXT("Renamed A")));
+	State->RemovePlayerState(Second);
+	TickMenu();
+	TestEqual(TEXT("Removing the last guest restores the original list"), Page->GetChildrenCount(), InitialRows);
+	return true;
 }
 #endif
