@@ -117,6 +117,40 @@ bool FTBToyPushTest::RunTest(const FString&)
 	};
 	auto* BlockedProp = HumanContact(Start + FVector(0, 600, 0), true);
 	auto* ExposedProp = HumanContact(Start + FVector(0, 800, 0), false);
+	// Use the same mass for each pair to isolate team strength from the authored mass.
+	TArray<UBoxComponent*> RoomProps;
+	for (const bool bHuman : {false, true})
+	{
+		const FVector Lane = Start + FVector(0, bHuman ? 1600 : 1200, 0);
+		auto* Pawn = MakeToy(Lane);
+		if (bHuman) { Pawn->TBPS()->Team = ETBTeam::Human; Pawn->ApplyState(); }
+		auto* Movement = CastChecked<UTBMovement>(Pawn->GetCharacterMovement());
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			auto* Part = MakeBox(Lane + FVector(32, Index * 70, 0), true);
+			Part->ComponentTags.Add(Index == 2 ? TEXT("TBBumpProp") : TEXT("TBHandPushProp"));
+			Part->SetMassOverrideInKg(NAME_None, Index == 2 ? .28f : 2.4f);
+			Part->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+			Part->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore);
+			FHitResult Hit(Part->GetOwner(), Part, Part->Bounds.Origin, -FVector::ForwardVector);
+			Movement->ApplyImpactPhysicsForces(Hit, FVector(500,0,0), FVector(160,0,0));
+			Fixtures.Remove(Part->GetOwner());
+			RoomProps.Add(Part);
+		}
+		TestTrue(TEXT("Intentional push reaches the heavy prop"), Pawn->TryPush());
+	}
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.2f));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, RoomProps]()
+	{
+		TestTrue(TEXT("Both teams can push deliberately, with a stronger human push"),
+			RoomProps[0]->GetPhysicsLinearVelocity().X > 1 && RoomProps[3]->GetPhysicsLinearVelocity().X > RoomProps[0]->GetPhysicsLinearVelocity().X);
+		TestTrue(TEXT("Brushing a hand-push prop leaves it still for either team"),
+			RoomProps[1]->GetPhysicsLinearVelocity().IsNearlyZero() && RoomProps[4]->GetPhysicsLinearVelocity().IsNearlyZero());
+		TestTrue(TEXT("Light props respond to both teams, more strongly to the human"),
+			RoomProps[2]->GetPhysicsLinearVelocity().X > 1 && RoomProps[5]->GetPhysicsLinearVelocity().X > RoomProps[2]->GetPhysicsLinearVelocity().X);
+		for (auto* Part : RoomProps) Part->GetOwner()->Destroy();
+		return true;
+	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.2f));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, BlockedProp, ExposedProp]()
 	{

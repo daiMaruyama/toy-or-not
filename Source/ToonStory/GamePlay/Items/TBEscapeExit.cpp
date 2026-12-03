@@ -10,6 +10,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
+#include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
 
 ATBEscapeExit::ATBEscapeExit()
@@ -26,6 +27,12 @@ ATBEscapeExit::ATBEscapeExit()
 	Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Marker->SetGenerateOverlapEvents(false);
 	Marker->SetCanEverAffectNavigation(false);
+	DoorFlap = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("DoorFlap"));
+	DoorFlap->SetupAttachment(ExitArea);
+	DoorFlap->SetMobility(EComponentMobility::Movable);
+	DoorFlap->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	DoorFlap->SetGenerateOverlapEvents(false);
+	DoorFlap->SetCanEverAffectNavigation(false);
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Gate(TEXT("/Game/ToyWorld/Meshes/SM_Central_Gates.SM_Central_Gates"));
 	if (Gate.Succeeded())
 	{
@@ -72,7 +79,8 @@ void ATBEscapeExit::RefreshAppearance()
 		const FVector Center = Rotation.RotateVector(Bounds.GetCenter() * Scale);
 		Marker->SetRelativeRotation(Rotation);
 		Marker->SetRelativeScale3D(FVector(Scale));
-		Marker->SetRelativeLocation(FVector(-Center.X, -Center.Y, -Extent.Z - Bounds.Min.Z * Scale));
+		const float DepthOffset = DoorFlap && DoorFlap->GetStaticMesh() ? 0.f : -Center.X;
+		Marker->SetRelativeLocation(FVector(DepthOffset, -Center.Y, -Extent.Z - Bounds.Min.Z * Scale));
 	}
 }
 
@@ -81,7 +89,8 @@ FVector ATBEscapeExit::ResultPassPoint() const
 	// カメラの横を抜けきったところ。門の中心線の上、床の高さ。
 	const FTransform Gate = ExitArea->GetComponentTransform();
 	const FVector Local = Gate.InverseTransformPosition(ResultCamera->GetComponentLocation());
-	return Gate.TransformPosition(FVector(Local.X + 120, 0, -ExitArea->GetUnscaledBoxExtent().Z));
+	const double PassX = DoorFlap->GetStaticMesh() ? FMath::Max(Local.X + 120., 100.) : Local.X + 120.;
+	return Gate.TransformPosition(FVector(PassX, 0, -ExitArea->GetUnscaledBoxExtent().Z));
 }
 
 FTransform ATBEscapeExit::LineupSpot(int32 Index, int32 Count) const
@@ -101,16 +110,57 @@ FTransform ATBEscapeExit::ParkSpot() const
 void ATBEscapeExit::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	if (!HasAuthority()) return;
 	auto* Match = TB::GS(GetWorld());
-	if (!Match || !Match->bEscapePhase || Match->Phase != ETBPhase::Playing || Match->Remaining() <= 0.f) return;
-	for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It; ++It)
+	const bool Hinged = DoorFlap->GetStaticMesh() != nullptr;
+	const bool Escaping = Match && Match->bEscapePhase && Match->Phase == ETBPhase::Playing && Match->Remaining() > 0.f;
+	ATBEscapeVehicle* Passing = nullptr;
+	if (HasAuthority())
 	{
-		if (It->Passengers.IsEmpty() || !ExitArea->IsOverlappingActor(*It)) continue;
-		for (ATBCharacter* Toy : It->Passengers)
-			if (IsValid(Toy) && Toy->TBPS()) Match->EscapedPlayers.AddUnique(Toy->TBPS());
-		Match->bVehicleEscapeResult = true;
-		if (auto* Mode = GetWorld()->GetAuthGameMode<ATBGameMode>()) Mode->Finish(ETBWinner::Toys, TEXT("乗り物で脱出！"));
-		return;
+		// 扉が開く前に車が出口を抜けても、乗員がいれば通過を取りこぼさない。
+		Passing = Escaping ? VehicleAwaitingFlap.Get() : nullptr;
+		if (Passing && Passing->Passengers.IsEmpty()) Passing = nullptr;
+		bool Open = false;
+		if (Escaping || (Hinged && Match && Match->bVehicleEscapeResult))
+		{
+			for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It; ++It)
+			{
+				if (It->Passengers.IsEmpty() || (!Escaping && !It->IsResultDriving())) continue;
+				if (Hinged)
+				{
+					const FVector Local = ExitArea->GetComponentTransform().InverseTransformPosition(It->GetActorLocation());
+					const FVector Extent = ExitArea->GetUnscaledBoxExtent();
+					// Hold the flap up from the approach until the rear wheels have cleared the door.
+					Open |= Local.X >= -170.f && Local.X <= 65.f &&
+					    FMath::Abs(Local.Y) < Extent.Y + 25.f && FMath::Abs(Local.Z) < Extent.Z + 18.f;
+				}
+				if (!Passing && Escaping && ExitArea->IsOverlappingActor(*It)) Passing = *It;
+			}
+		}
+		VehicleAwaitingFlap = Hinged ? Passing : nullptr;
+		Open |= VehicleAwaitingFlap.IsValid();
+		if (bFlapOpen != Open)
+		{
+			bFlapOpen = Open;
+			ForceNetUpdate();
+		}
 	}
+	if (Hinged)
+	{
+		constexpr float Raised = 83.f;
+		const float Next = FMath::FInterpConstantTo(FlapAngle, bFlapOpen ? Raised : 0.f, DeltaSeconds, 200.f);
+		if (FlapAngle != Next) DoorFlap->SetRelativeRotation(FRotator(-Next, 0, 0));
+		FlapAngle = Next;
+		if (FlapAngle < Raised - 3.f) return;
+	}
+	if (!Passing) return;
+	for (ATBCharacter* Toy : Passing->Passengers)
+		if (IsValid(Toy) && Toy->TBPS()) Match->EscapedPlayers.AddUnique(Toy->TBPS());
+	Match->bVehicleEscapeResult = true;
+	if (auto* Mode = GetWorld()->GetAuthGameMode<ATBGameMode>()) Mode->Finish(ETBWinner::Toys, TEXT("乗り物で脱出！"));
+}
+
+void ATBEscapeExit::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ATBEscapeExit, bFlapOpen);
 }

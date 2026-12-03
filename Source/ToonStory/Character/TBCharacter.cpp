@@ -1233,7 +1233,7 @@ void ATBCharacter::ServerInteract_Implementation()
 			UTBAudioEvents::Emit(this, ETBSoundEvent::Capture, ClosestToy->TBPS(), ClosestToy->GetActorLocation());
 			UTBAudioEvents::Emit(this, ETBSoundEvent::TeamNotice, ClosestToy->TBPS(), FVector::ZeroVector);
 		}
-		else
+		else if (!TryPush())
 		{
 			TB::Notice(this, TEXT("No toy in reach."));
 		}
@@ -1315,26 +1315,29 @@ void ATBCharacter::RequestPush()
 
 void ATBCharacter::ServerPush_Implementation()
 {
-	TryPush();
+	if (!IsHuman()) TryPush();
 }
 
 bool ATBCharacter::TryPush()
 {
-	if (!HasAuthority() || !CanAct() || TBPS()->Team != ETBTeam::Toy) return false;
+	if (!HasAuthority() || !CanAct()) return false;
+	const bool bHuman = IsHuman();
+	if (!bHuman && TBPS()->Team != ETBTeam::Toy) return false;
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (Now - LastPushTime < .45) return false;
 	LastPushTime = Now;
 
 	const FVector Start = GetActorLocation();
 	const FVector Forward = FRotator(0, GetControlRotation().Yaw, 0).Vector();
-	constexpr float Reach = 42.f;
+	const float Reach = bHuman ? 78.f : 42.f;
 	FCollisionObjectQueryParams Types(ECC_PhysicsBody);
 	Types.AddObjectTypesToQuery(ECC_WorldDynamic);
 	Types.AddObjectTypesToQuery(ECC_GameTraceChannel1);
 	TArray<FHitResult> Contacts;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(TBToyPush), false, this);
-	GetWorld()->SweepMultiByObjectType(Contacts, Start, Start + Forward * Reach, FQuat::Identity,
-	    Types, FCollisionShape::MakeSphere(12.f), Query);
+	const FCollisionShape Shape = bHuman ? FCollisionShape::MakeCapsule(18.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight())
+	                                   : FCollisionShape::MakeSphere(12.f);
+	GetWorld()->SweepMultiByObjectType(Contacts, Start, Start + Forward * Reach, FQuat::Identity, Types, Shape, Query);
 	for (const FHitResult& Hit : Contacts)
 	{
 		auto* Part = Hit.GetComponent();
@@ -1342,9 +1345,10 @@ bool ATBCharacter::TryPush()
 		if (!Part) continue;
 		if (Ally)
 		{
-			if (Part != Ally->GetCapsuleComponent() || !Ally->CanAct() || Ally->TBPS()->Team != ETBTeam::Toy) continue;
+			if (bHuman || Part != Ally->GetCapsuleComponent() || !Ally->CanAct() || Ally->TBPS()->Team != ETBTeam::Toy) continue;
 		}
 		else if (!Part->ComponentHasTag(TEXT("TBPushable")) || !Part->IsSimulatingPhysics()) continue;
+		if (bHuman && !Part->ComponentHasTag(TEXT("TBHandPushProp"))) continue;
 
 		if (FVector::DotProduct(Forward, Part->Bounds.Origin - Start) <= 0.f) continue;
 		const FVector Contact = Hit.bStartPenetrating ? Part->Bounds.Origin : FVector(Hit.ImpactPoint);
@@ -1352,6 +1356,8 @@ bool ATBCharacter::TryPush()
 
 		if (Ally)
 			Ally->LaunchCharacter(Forward * 145.f + FVector::UpVector * 65.f, true, false);
+		else if (Part->ComponentHasTag(TEXT("TBHandPushProp")) || Part->ComponentHasTag(TEXT("TBBumpProp")))
+			Part->AddImpulseAtLocation(Forward * FMath::Min(Part->GetMass() * 160.f, bHuman ? 300.f : 60.f), Contact);
 		else
 			Part->AddImpulseAtLocation((Forward * 190.f + FVector::UpVector * 22.f) * Part->GetMass(), Contact);
 		UTBAudioEvents::Emit(this, ETBSoundEvent::ToyPush, TBPS(), Contact);
@@ -1639,12 +1645,15 @@ void ATBCharacter::UpdateItemContact(float DeltaSeconds)
 		ContactItem = nullptr;
 		ItemProgress = 0;
 		float ClosestDistanceSquared = MAX_flt;
-		for (TActorIterator<ATBPickup> It(GetWorld()); It; ++It)
+		TSet<AActor*> Overlaps;
+		GetOverlappingActors(Overlaps, ATBPickup::StaticClass());
+		for (AActor* Actor : Overlaps)
 		{
-			const float DistanceSquared = FVector::DistSquared(GetActorLocation(), It->GetActorLocation());
-			if (It->Touches(this) && DistanceSquared < ClosestDistanceSquared)
+			ATBPickup* Pickup = CastChecked<ATBPickup>(Actor);
+			const float DistanceSquared = FVector::DistSquared(GetActorLocation(), Pickup->GetActorLocation());
+			if (DistanceSquared < ClosestDistanceSquared && Pickup->Touches(this))
 			{
-				ContactItem = *It;
+				ContactItem = Pickup;
 				ClosestDistanceSquared = DistanceSquared;
 			}
 		}

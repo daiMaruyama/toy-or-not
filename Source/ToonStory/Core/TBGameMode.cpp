@@ -60,6 +60,12 @@ void ATBGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 	{
 		SpawnPoints.Add(*It);
 	}
+	// A furnished sublevel may include the publisher's preview start.
+	// Rooms with authored match starts use only those locations for arrivals and rounds.
+	if (SpawnPoints.ContainsByPredicate([](const AActor* Start) { return Start->ActorHasTag(TEXT("TBMatchStart")); }))
+	{
+		SpawnPoints.RemoveAll([](const AActor* Start) { return !Start->ActorHasTag(TEXT("TBMatchStart")); });
+	}
 	bBuildTestArena = !TBLobbySettings::IsLobby(GetWorld()) && bBuildTestArena && !TActorIterator<ATBBox>(GetWorld());
 }
 
@@ -928,7 +934,8 @@ void ATBGameMode::StartRound(APlayerController* PlayerController, float StageRev
 		if (!CheckCommittedParticipants()) return;
 		if (auto* PC = Cast<ATBController>(Entry.Controller.Get()))
 		{
-			if (CommittedEntrance.IsValid() && Entry.AssignedTeam == ETBTeam::Human)
+			if ((CommittedEntrance.IsValid() && Entry.AssignedTeam == ETBTeam::Human) ||
+			    (Entry.Start.IsValid() && Entry.Start->ActorHasTag(TEXT("TBMatchStart"))))
 			{
 				const FRotator Facing(0, Entry.Destination.Rotator().Yaw, 0);
 				PC->SetControlRotation(Facing);

@@ -6,6 +6,7 @@
 class UBoxComponent;
 class USceneComponent;
 class UStaticMeshComponent;
+class ATBEscapeVehicle;
 
 /** レベル担当者が車両の出口に設置する領域。 */
 UCLASS(Blueprintable)
@@ -17,10 +18,14 @@ public:
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="脱出")
 	TObjectPtr<UBoxComponent> ExitArea;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="脱出")
 	TObjectPtr<UStaticMeshComponent> Marker;
+	/** Optional top-hinged grille. Its mesh origin is the hinge and the closed leaf hangs down. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="脱出")
+	TObjectPtr<UStaticMeshComponent> DoorFlap;
 	/** 判定範囲の底面へ自動追従する演出の基準。位置の調整は子のカメラ・整列位置で行う */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="脱出")
 	TObjectPtr<USceneComponent> ResultOrigin;
@@ -37,5 +42,9 @@ public:
 	/** リザルトで車を止めておく位置。列の後ろ、門の手前 */
 	FTransform ParkSpot() const;
 private:
+	UPROPERTY(Replicated)
+	bool bFlapOpen = false;
+	float FlapAngle = 0.f;
+	TWeakObjectPtr<ATBEscapeVehicle> VehicleAwaitingFlap;
 	void RefreshAppearance();
 };

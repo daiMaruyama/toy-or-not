@@ -16,20 +16,33 @@ void TBPushableProps::ConfigureCharacterCollision(UStaticMeshComponent& Part)
 	const bool bYieldsToToy = Mesh && Width <= TBCharacterGeometry::ToyRadius + UE_KINDA_SMALL_NUMBER &&
 		Extent.GetMax() <= TBCharacterGeometry::ToyHalfHeight + UE_KINDA_SMALL_NUMBER;
 	Part.SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-	Part.SetCollisionResponseToChannel(ECC_GameTraceChannel1, bYieldsToToy ? ECR_Ignore : ECR_Block);
+	const bool bSeparateFromPawn = Part.ComponentHasTag(TEXT("TBBumpProp")) || Part.ComponentHasTag(TEXT("TBHandPushProp"));
+	Part.SetCollisionResponseToChannel(ECC_GameTraceChannel1, bYieldsToToy || bSeparateFromPawn ? ECR_Ignore : ECR_Block);
 	Part.SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	Part.CanCharacterStepUpOn = ECB_No;
 }
 
-bool TBPushableProps::TryEnable(AStaticMeshActor& Prop)
+TBPushableProps::ESelection TBPushableProps::SelectionForLevel(const ULevel& Level)
 {
+	const FString Name = Level.GetOutermost()->GetName();
+	if (Name.EndsWith(TEXT("TB_StylizedHouse")) || Name.EndsWith(TEXT("TB_ToyWorldDemoExpanded")))
+		return ESelection::TaggedOrReviewedMesh;
+	if (Name.EndsWith(TEXT("MapleInterior")) || Name.EndsWith(TEXT("CornerBedroomInterior")) || Name.EndsWith(TEXT("MapleRafters")) ||
+	    Name.EndsWith(TEXT("TB_MapleHouse")) || Name.EndsWith(TEXT("TB_CornerFlat")) || Name.EndsWith(TEXT("TB_MapleAttic")))
+		return ESelection::TaggedOnly;
+	return ESelection::None;
+}
+
+bool TBPushableProps::TryEnable(AStaticMeshActor& Prop, ESelection Selection)
+{
+	if (Selection == ESelection::None) return false;
 	auto* Part = Prop.GetStaticMeshComponent();
 	if (!Part || Part->ComponentHasTag(TEXT("TBPushableConfigured")) || Part->ComponentHasTag(TEXT("TBFixedProp")) ||
 	    Prop.ActorHasTag(TEXT("TBFixedProp")) || Prop.GetAttachParentActor() ||
 	    Prop.GetClass() != AStaticMeshActor::StaticClass()) return false;
 	// Shared storage-room displays and gameplay Blueprints remain authored scenery.
-	const FString Level = Prop.GetLevel()->GetOutermost()->GetName();
-	if (!Level.EndsWith(TEXT("TB_StylizedHouse")) && !Level.EndsWith(TEXT("TB_ToyWorldDemoExpanded"))) return false;
+	const bool bAuthoredPushable = Part->ComponentHasTag(TEXT("TBPushable"));
+	if (!bAuthoredPushable && Selection == ESelection::TaggedOnly) return false;
 	const UStaticMesh* Mesh = Part->GetStaticMesh();
 	if (!Mesh) return false;
 	static const TSet<FString> KitchenNames = {
@@ -45,10 +58,12 @@ bool TBPushableProps::TryEnable(AStaticMeshActor& Prop)
 		TEXT("SM_Cassette01"), TEXT("SM_Cassette02"), TEXT("SM_Cassette03"), TEXT("SM_Paint_01"),
 		TEXT("SM_Apple01"), TEXT("SM_Banana01"), TEXT("SM_Orange01"), TEXT("SM_Thermos"), TEXT("SM_Thread_01")
 	};
-	const bool bAuthoredPushable = Part->ComponentHasTag(TEXT("TBPushable"));
-	const FString Package = Mesh->GetOutermost()->GetName();
-	if (!bAuthoredPushable && (!(Package.StartsWith(TEXT("/Game/StylizedKitchen/Meshes/")) && KitchenNames.Contains(Mesh->GetName())) &&
-	    !(Package.StartsWith(TEXT("/Game/ToyWorld/Meshes/")) && ToyNames.Contains(Mesh->GetName())))) return false;
+	if (!bAuthoredPushable)
+	{
+		const FString Package = Mesh->GetOutermost()->GetName();
+		if (!(Package.StartsWith(TEXT("/Game/StylizedKitchen/Meshes/")) && KitchenNames.Contains(Mesh->GetName())) &&
+		    !(Package.StartsWith(TEXT("/Game/ToyWorld/Meshes/")) && ToyNames.Contains(Mesh->GetName()))) return false;
+	}
 	const auto* Body = Mesh->GetBodySetup();
 	if (!Body || Body->AggGeom.GetElementCount() == 0 || Body->GetCollisionTraceFlag() == CTF_UseComplexAsSimple ||
 	    (!bAuthoredPushable && Part->Bounds.BoxExtent.GetMax() > 35.)) return false;
