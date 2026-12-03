@@ -1426,7 +1426,7 @@ void ATBGameMode::CheckWin()
 				Finish(ETBWinner::Toys, TEXT("All required items collected (escape route not placed)"));
 			break;
 		case TBRuleMath::EWinReason::AllToysBoxed:
-			Finish(ETBWinner::Humans, TEXT("All toys boxed"));
+			Finish(ETBWinner::Humans, TEXT("All toys boxed"), false, ETBResultStyle::TidyRoom);
 			break;
 		default:
 			break;
@@ -1456,6 +1456,7 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort, ETBRe
 		It->DropToy();
 		It->ApplyState();
 	}
+	if (!Abort && MatchInfo->ResultStyle == ETBResultStyle::TidyRoom) PlaceResults();
 }
 
 // 決着の理由とステージに合わせて演出を選ぶ。
@@ -1496,6 +1497,20 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 			                                State->ResultGarden ? ATBGardenDrive::GateCut : Feel.CoverSeconds);
 		}
 	}
+	else if (State->Winner == ETBWinner::Humans && Style == ETBResultStyle::TidyRoom)
+	{
+		State->ResultStyle = Style;
+		// The authored house frames the carpet. Other rooms frame their first human on the floor.
+		FVector Center(46, 290, 23);
+		if (!GetWorld()->GetMapName().Contains(TEXT("TB_StylizedHouse")))
+			for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
+				if (It->IsHuman())
+				{
+					Center = It->GetActorLocation() - FVector(0, 0, It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+					break;
+				}
+		State->ResultShot = FTransform(Center);
+	}
 	else if (State->Winner == ETBWinner::Humans && Style == ETBResultStyle::PictureBook)
 		State->ResultStyle = Style;
 	else if (State->Winner == ETBWinner::Humans)
@@ -1510,7 +1525,8 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 	bResultPlaced = false;
 	// 結果の画面を見られる時間は変えず、演出の分だけ延ばす。
 	const float TransitionSeconds = State->ResultStyle == ETBResultStyle::None ? 0.f : Feel.CoverSeconds + Feel.RevealSeconds;
-	const float IntroSeconds = State->ResultGarden ? ATBGardenDrive::FreeTime : TransitionSeconds;
+	const float IntroSeconds = State->ResultStyle == ETBResultStyle::TidyRoom ? ATBGameState::TidyRoomSeconds :
+	    State->ResultGarden ? ATBGardenDrive::FreeTime : TransitionSeconds;
 	State->EndTime = State->ResultStartTime +
 	    (State->ResultStyle == ETBResultStyle::PictureBook ? ATBGameState::BookSeconds : IntroSeconds) + ResultDurationSeconds;
 	State->ForceNetUpdate();
@@ -1522,6 +1538,34 @@ void ATBGameMode::PlaceResults()
 	auto* State = TB::GS(GetWorld());
 	if (bResultPlaced || !State) return;
 	bResultPlaced = true;
+	if (State->ResultStyle == ETBResultStyle::TidyRoom)
+	{
+		for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It; ++It) It->ReleasePassengers();
+		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsA<ATBPickup>() && !It->IsA<ATBDummyToy>()) continue;
+			if (!It->IsHidden()) { TidyHiddenProps.Add(*It); It->SetActorHiddenInGame(true); }
+			if (It->GetActorEnableCollision()) { TidyDisabledProps.Add(*It); It->SetActorEnableCollision(false); }
+			It->ForceNetUpdate();
+		}
+		TArray<ATBCharacter*> Humans;
+		for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
+			if (It->TBPS() && It->IsHuman()) Humans.Add(*It);
+		Humans.Sort([](const ATBCharacter& A, const ATBCharacter& B) { return A.TBPS()->GetPlayerId() < B.TBPS()->GetPlayerId(); });
+		for (int32 Index = 0; Index < Humans.Num(); ++Index)
+		{
+			ATBCharacter* Human = Humans[Index];
+			const int32 Row = Index / 3;
+			const float Slot = Index % 3 - .5f * (FMath::Min(3, Humans.Num() - Row * 3) - 1);
+			const FVector Feet = State->ResultShot.TransformPosition(FVector(92 * Slot, 24 * Slot + 80 * Row, 0));
+			const FRotator Face(0, -70, 0);
+			Human->TeleportTo(Feet + FVector(0, 0, Human->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), Face);
+			Human->GetCharacterMovement()->StopMovementImmediately();
+			if (AController* Controller = Human->GetController()) Controller->SetControlRotation(Face);
+			Human->ForceNetUpdate();
+		}
+		return;
+	}
 	if (State->ResultStyle == ETBResultStyle::PictureBook)
 	{
 		for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It; ++It) It->ReleasePassengers();
@@ -1604,6 +1648,12 @@ void ATBGameMode::DismountGardenPassengers()
 
 void ATBGameMode::ClearResultPresentation()
 {
+	for (const auto& Prop : TidyHiddenProps)
+		if (Prop.IsValid()) Prop->SetActorHiddenInGame(false);
+	for (const auto& Prop : TidyDisabledProps)
+		if (Prop.IsValid()) Prop->SetActorEnableCollision(true);
+	TidyHiddenProps.Reset();
+	TidyDisabledProps.Reset();
 	if (auto* State = TB::GS(GetWorld()))
 	{
 		State->ResultStyle = ETBResultStyle::None;

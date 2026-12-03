@@ -240,6 +240,27 @@ bool ATBController::UpdateResultPresentation(const ATBGameState& State)
 {
 	const auto& Feel = TB::PresentationData().Result;
 	const ETBResultStyle Style = State.ResultStyle;
+	if (Style == ETBResultStyle::TidyRoom)
+	{
+		const double Time = State.ResultElapsed();
+		const double Return = FMath::SmoothStep(6.15, double(ATBGameState::TidyRoomSeconds), Time);
+		const FVector Corner(280, -402, 237);
+		FRotator Scan = FVector(-331, 497, -166).Rotation();
+		Scan.Yaw += FMath::Lerp(-20., 21., FMath::SmoothStep(.2, 6.15, Time));
+		const FVector Eye = FMath::Lerp(Corner, FVector(189, -398, 152), Return);
+		const FVector Look = FMath::Lerp(Corner + Scan.Vector() * 600., FVector(-26, -60, 54), Return);
+		const FTransform Pose = FTransform((Look - Eye).Rotation(), Eye) * State.ResultShot;
+		if (!ResultCamera.IsValid()) ResultCamera = GetWorld()->SpawnActor<ACameraActor>();
+		if (ResultCamera.IsValid())
+		{
+			ResultCamera->SetActorTransform(Pose);
+			ResultCamera->GetCameraComponent()->SetFieldOfView(FMath::Lerp(75., 68., Return));
+			if (GetViewTarget() != ResultCamera.Get()) SetViewTarget(ResultCamera.Get());
+			if (!bResultRevealed && State.IsResultRevealed()) SetControlRotation(FRotator(0, Pose.Rotator().Yaw, 0));
+		}
+		bResultRevealed = State.IsResultRevealed();
+		return false;
+	}
 	if (Style == ETBResultStyle::PictureBook)
 	{
 		bResultCut = !bResultRevealed;

@@ -12,6 +12,7 @@ class TOONSTORY_API ATBHUD : public AHUD
 {
 	GENERATED_BODY()
 public:
+	ATBHUD();
 	virtual void BeginPlay() override;
 	virtual void PostRender() override;
 	virtual void DrawHUD() override;
@@ -72,6 +73,9 @@ private:
 	void DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font = nullptr, float Scale = 1.f);
 	// 結果画面（WBP_HudResults）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawResults(const class ATBGameState& MatchState);
+	void DrawTidySparkles(const ATBGameState& State);
+	UPROPERTY()
+	TObjectPtr<class UTexture2D> TidyFreeTime;
 	void DrawPictureBook(float Elapsed);
 	UPROPERTY(Transient)
 	TObjectPtr<class UTexture2D> BookPicture;

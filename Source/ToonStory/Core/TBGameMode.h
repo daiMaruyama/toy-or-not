@@ -61,6 +61,8 @@ private:
 	void DismountGardenPassengers();
 	void ClearResultPresentation();
 	bool bResultPlaced = true;
+	TArray<TWeakObjectPtr<AActor>> TidyHiddenProps;
+	TArray<TWeakObjectPtr<AActor>> TidyDisabledProps;
 	TWeakObjectPtr<class ATBEscapeVehicle> ResultVehicle;
 	TWeakObjectPtr<class ATBEscapeExit> ResultExit;
 #if WITH_DEV_AUTOMATION_TESTS

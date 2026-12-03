@@ -7,6 +7,13 @@
 #include "ImageUtils.h"
 #include "SceneView.h"
 #include "UnrealClient.h"
+#include "UObject/ConstructorHelpers.h"
+
+ATBHUD::ATBHUD()
+{
+	static ConstructorHelpers::FObjectFinder<UTexture2D> FreeTime(TEXT("/Game/UI/Endings/TidyRoom/T_TidyFreeTime"));
+	TidyFreeTime = FreeTime.Object;
+}
 
 void ATBHUD::DrawPictureBook(float Elapsed)
 {

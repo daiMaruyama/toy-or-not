@@ -198,6 +198,16 @@ void UTBAudioSubsystem::Tick(float DeltaTime)
 		}
 		// Wait for winner/team replication. Initial snapshots and rematch resets don't play old cues.
 		const auto* Player = Local->GetPlayerState<ATBPlayerState>();
+		if (Next == ETBMusicState::Results && !bResultCuePlayed && State->ResultStyle == ETBResultStyle::TidyRoom)
+		{
+			const float Elapsed = State->ResultElapsed();
+			if (const FTBAudioClip* Clip = SoundClips.Find(ETBSoundEvent::TidyRoom);
+			    Clip && Clip->Sound.Get() && Elapsed < Clip->Sound.Get()->GetDuration())
+				if (auto* Audio = CreateAudio(*Clip, ETBAudioCategory::Effects, ETBSoundEvent::TidyRoom, FVector::ZeroVector, nullptr, false))
+					Audio->Play(Elapsed);
+			ResultMusicAt = World->GetTimeSeconds() + FMath::Max(0.f, ATBGameState::TidyRoomSeconds - Elapsed);
+			bResultCuePlayed = true;
+		}
 		if (Next == ETBMusicState::Results && bSawPlaying && !bResultCuePlayed && Player &&
 		    Player->Team != ETBTeam::None && State->Winner != ETBWinner::None)
 		{
@@ -213,7 +223,7 @@ void UTBAudioSubsystem::Tick(float DeltaTime)
 			bResultCuePlayed = true;
 		}
 		// Leave room for the result cue before starting the result music.
-		if (State->Phase == ETBPhase::Results && bSawPlaying && bResultCuePlayed &&
+		if (State->Phase == ETBPhase::Results && bResultCuePlayed &&
 		    World->GetTimeSeconds() < ResultMusicAt) Next = ETBMusicState::None;
 		if (Next == ETBMusicState::Lobby) bSawPlaying = false;
 	}

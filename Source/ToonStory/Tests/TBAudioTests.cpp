@@ -127,7 +127,10 @@ bool FTBAudioSelectedCatalogTest::RunTest(const FString& Parameters)
 {
 	const auto* Settings = GetDefault<UTBAudioSettings>();
 	TestEqual(TEXT("Five music states registered"), Settings->Music.Num(), 5);
-	TestEqual(TEXT("All selected SE registered"), Settings->Sounds.Num(), int32(ETBSoundEvent::LidBump) + 1);
+	TestEqual(TEXT("All selected SE registered"), Settings->Sounds.Num(), int32(ETBSoundEvent::TidyRoom) + 1);
+	const FTBAudioClip* Room = Settings->Sounds.Find(ETBSoundEvent::TidyRoom);
+	TestTrue(TEXT("Tidy room has one non-spatial crowd cue"), Room && !Room->bSpatial && Room->MaxInstances == 1 &&
+	    Room->Sound.ToSoftObjectPath().GetAssetName() == TEXT("S_TidyRoom"));
 	TestFalse(TEXT("Resting contact stays silent"), UTBAudioEvents::PropDropSound(5.99).IsSet());
 	TestTrue(TEXT("Six centimeter fall has a light impact"), UTBAudioEvents::PropDropSound(6.) == ETBSoundEvent::PropDropLight);
 	TestTrue(TEXT("Thirty centimeter fall has a medium impact"), UTBAudioEvents::PropDropSound(30.) == ETBSoundEvent::PropDropMedium);

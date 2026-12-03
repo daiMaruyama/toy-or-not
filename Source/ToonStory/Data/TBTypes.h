@@ -53,7 +53,8 @@ enum class ETBResultStyle : uint8
 	Lid,
 	Mom UMETA(Hidden), // Reserved for previously serialized values.
 	GardenDrive,
-	PictureBook
+	PictureBook,
+	TidyRoom
 };
 UENUM(BlueprintType)
 enum class ETBRemoteKey : uint8

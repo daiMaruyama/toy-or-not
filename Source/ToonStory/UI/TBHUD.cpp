@@ -28,6 +28,7 @@
 #include "GamePlay/TBBox.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Canvas.h"
+#include "Engine/Texture2D.h"
 #include "CanvasTypes.h"
 #include "Math/RotationMatrix.h"
 #include "Math/TranslationMatrix.h"
@@ -177,6 +178,53 @@ void ATBHUD::PostRender()
 }
 
 // HUDは状態の表示だけを行う。勝敗や取得の判定はサーバー側で行う。
+void ATBHUD::DrawTidySparkles(const ATBGameState& State)
+{
+	// Points on the moulding, furniture and floor in the original 960 x 540 corner view.
+	struct FGlint { float Peak, X, Y, Radius; };
+	static constexpr FGlint Glints[] = {
+		{0.64f, 27, 102, 17}, {0.95f, 187, 174, 33}, {1.06f, 225, 361, 22}, {1.18f, 80, 313, 14},
+		{1.57f, 269, 98, 22}, {1.72f, 325, 402, 36}, {1.85f, 177, 446, 14}, {2.14f, 355, 119, 19},
+		{2.42f, 305, 322, 18}, {2.65f, 371, 442, 29}, {2.87f, 462, 171, 25}, {3.04f, 612, 382, 31},
+		{3.18f, 340, 466, 16}, {3.49f, 644, 221, 23}, {3.72f, 553, 430, 23}, {3.93f, 696, 163, 27},
+		{4.16f, 658, 307, 15}, {4.42f, 745, 196, 31}, {4.57f, 687, 426, 20}, {4.91f, 814, 140, 22},
+		{5.10f, 883, 296, 37}, {5.21f, 750, 354, 18}, {5.53f, 944, 212, 25}, {5.76f, 864, 274, 21},
+		{5.93f, 951, 402, 16},
+	};
+	const float Time = State.ResultElapsed();
+	if (Time > 6.15f) return;
+	const FRotationMatrix Axes(FVector(-331, 497, -166).Rotation());
+	const FVector Corner(280, -402, 237);
+	const float Focal = 480.f / FMath::Tan(FMath::DegreesToRadians(41.f));
+	TArray<FCanvasUVTri> Triangles;
+	for (const FGlint& Glint : Glints)
+	{
+		const float Delta = (Time - Glint.Peak) / .48f;
+		if (FMath::Abs(Delta) >= 1.f) continue;
+		const FVector Ray = Axes.TransformVector(FVector(1, (Glint.X - 480) / Focal, (270 - Glint.Y) / Focal));
+		const FVector Pixel = Project(State.ResultShot.TransformPosition(Corner + Ray * 600));
+		if (Pixel.Z <= 0) continue;
+		const float Alpha = .5f + .5f * FMath::Cos(PI * Delta);
+		const float Radius = Glint.Radius * (.35f + .65f * Alpha) * Canvas->ClipX / 1280.f;
+		const FVector2D Center(Pixel.X, Pixel.Y);
+		FVector2D Points[8];
+		for (int32 I = 0; I < 8; ++I)
+		{
+			const float Angle = I * PI / 4 + Delta * .09f;
+			const float R = Radius * (I % 2 ? .14f : 1.f);
+			Points[I] = Center + FVector2D(.72f * FMath::Cos(Angle), FMath::Sin(Angle)) * R;
+		}
+		for (int32 I = 0; I < 8; ++I)
+		{
+			FCanvasUVTri& Tri = Triangles.AddDefaulted_GetRef();
+			Tri.V0_Pos = Center; Tri.V1_Pos = Points[I]; Tri.V2_Pos = Points[(I+1)%8];
+			Tri.V0_Color = FLinearColor(1, 1, .96f, Alpha);
+			Tri.V1_Color = Tri.V2_Color = FLinearColor(1, .84f, .56f, Alpha * .8f);
+		}
+	}
+	if (!Triangles.IsEmpty()) Canvas->K2_DrawTriangle(nullptr, Triangles);
+}
+
 void ATBHUD::DrawHUD()
 {
 	Super::DrawHUD();
@@ -251,7 +299,19 @@ void ATBHUD::DrawHUD()
 	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted)
 	{
-		DrawResults(*State);
+		if (State->ResultStyle == ETBResultStyle::TidyRoom && !State->IsResultRevealed())
+			DrawTidySparkles(*State);
+		else if (State->ResultStyle == ETBResultStyle::TidyRoom && TidyFreeTime &&
+		         !State->bTravelPending && State->LobbyReturnError.IsEmpty())
+		{
+			const int32 Seconds = FMath::Clamp(FMath::CeilToInt(State->EndTime - State->GetServerWorldTimeSeconds()), 0, 10);
+			const int32 Cell = Seconds + (TBText::GetLanguage() == TEXT("en") ? 11 : 0);
+			const float Width = FMath::Min(Canvas->ClipX * .83f, Canvas->ClipY * .76f);
+			DrawTexture(TidyFreeTime, (Canvas->ClipX - Width) * .5f, Canvas->ClipY * .018f, Width, Width / 8.f,
+			    (Cell % 2) * .5f, (Cell / 2) / 16.f, .5f, 1.f / 16.f);
+		}
+		else
+			DrawResults(*State);
 	}
 	else
 	{

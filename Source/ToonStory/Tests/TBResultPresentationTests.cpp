@@ -13,6 +13,9 @@
 #include "GamePlay/Items/TBEscapeVehicle.h"
 #include "GamePlay/TBBoxLid.h"
 #include "Camera/CameraActor.h"
+#include "Components/AudioComponent.h"
+#include "Sound/SoundBase.h"
+#include "Kismet/GameplayStatics.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Engine.h"
@@ -315,4 +318,108 @@ bool FTBGardenStageTest::RunTest(const FString&)
 	}));
 	return true;
 }
+// Exercise the all-boxed win with one spectator and two independently controlled humans.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBTidyRoomReview, "ToonStory.Review.TidyRoom",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBTidyRoomReview::RunTest(const FString&)
+{
+	if (!FParse::Param(FCommandLine::Get(), TEXT("TidyRoomReview"))) return true;
+	UWorld* World = nullptr;
+	for (const auto& Context : GEngine->GetWorldContexts())
+		if (Context.WorldType == EWorldType::Game) World = Context.World();
+	if (!World || World->GetNetMode() != NM_Standalone) return false;
+	auto* State = World->GetGameState<ATBGameState>();
+	auto* Witness = Cast<ATBController>(World->GetFirstPlayerController());
+	auto* Left = Cast<ATBController>(UGameplayStatics::CreatePlayer(World,-1,true));
+	auto* Right = Cast<ATBController>(UGameplayStatics::CreatePlayer(World,-1,true));
+	if (!Witness || !Left || !Right || !State) return false;
+	World->GetGameViewport()->SetForceDisableSplitscreen(true);
+	TBTest::BeginPlaying(*State);
+	State->EndTime = State->GetServerWorldTimeSeconds()+600.;
+	++State->HidePreparation.Round;
+	auto* Mode = World->GetAuthGameMode<ATBGameMode>();
+	if (!Mode) return false;
+	for (auto* PC : {Witness, Left, Right})
+	{
+		auto* P=PC->GetPawn<ATBCharacter>(); auto* Info=PC->GetPlayerState<ATBPlayerState>();
+		if (!P || !Info) return false;
+		Info->Team=PC==Witness?ETBTeam::Toy:ETBTeam::Human;
+		Info->ToyState=PC==Witness?ETBToyState::Boxed:ETBToyState::Free;
+		if (PC!=Witness)
+			Info->HumanAppearance=TSoftClassPtr<AActor>(FSoftObjectPath(PC==Left?
+			    TEXT("/Game/MetaHumans/Kid03/BP_Kid03.BP_Kid03_C"):TEXT("/Game/MetaHumans/Kid01/BP_Kid01.BP_Kid01_C")));
+		P->ApplyState(); PC->ClientPreparationRole(State->HidePreparation.Round,Info->Team);
+	}
+	Mode->CheckWin();
+	if (!TestEqual(TEXT("Last toy selects the tidy room"), State->ResultStyle, ETBResultStyle::TidyRoom)) return false;
+	TestTrue(TEXT("Eight second pan and ten seconds of play"), FMath::IsNearlyEqual(State->EndTime - State->ResultStartTime, 18., .01));
+	TestTrue(TEXT("Humans wait for the pan"), Left->GetPawn<ATBCharacter>()->IsMovementLocked());
+	const auto Parked = MakeShared<FTransform>();
+	const auto CheckedAudio = MakeShared<bool>(false);
+	const double Start = World->GetTimeSeconds();
+	auto Beats = MakeShared<int32>(0);
+	const FVector LeftStart = Left->GetPawn()->GetActorLocation();
+	const FVector RightStart = Right->GetPawn()->GetActorLocation();
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]()
+	{
+		const double T=World->GetTimeSeconds()-Start;
+		if (!Witness->GetViewTarget()) return false;
+		if (T >= .5 && !*CheckedAudio && FParse::Param(FCommandLine::Get(), TEXT("TidyAudioReview")))
+		{
+			int32 Playing = 0;
+			for (TObjectIterator<UAudioComponent> Audio; Audio; ++Audio)
+				if (Audio->GetWorld() == World && Audio->IsPlaying() && Audio->Sound &&
+				    Audio->Sound->GetFName() == TEXT("S_TidyRoom")) ++Playing;
+			TestEqual(TEXT("One synchronized audience track for three local players"), Playing, 1);
+			*CheckedAudio = true;
+		}
+		const FVector Eye = Witness->GetViewTarget()->GetActorLocation();
+		if (T >= 8.05 && T < 8.5) *Parked = Witness->GetViewTarget()->GetActorTransform();
+		if (T>1. && *Beats==0){ FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("GardenDrive/tidy-room.png"),false,false);++*Beats; }
+		// Only the review supplies these two independent routes. Use real pawn movement and collision.
+		auto WalkTo = [](ATBController* PC, const FVector& Target)
+		{
+			auto* Human = PC->GetPawn<ATBCharacter>();
+			const FVector Offset = Target - Human->GetActorLocation();
+			if (Human->IsMovementLocked() || Offset.SizeSquared2D() < FMath::Square(10.f)) return;
+			const FVector Direction = Offset.GetSafeNormal2D();
+			PC->SetControlRotation(Direction.Rotation());
+			Human->AddMovementInput(Direction, .42f);
+		};
+		if (T >= 8.05 && T < 10.9) WalkTo(Left, FVector(-106, 182, 0));
+		if (T >= 8.55 && T < 11.25) WalkTo(Right, FVector(134, 173, 0));
+		if (T >= 11.35 && *Beats == 1)
+		{
+			TestTrue(TEXT("First human walks away from the rug"), FVector::Dist2D(LeftStart, Left->GetPawn()->GetActorLocation()) > 65.);
+			TestTrue(TEXT("Second human chooses a different spot"), FVector::Dist2D(RightStart, Right->GetPawn()->GetActorLocation()) > 65.);
+			for (auto* PC : {Left, Right})
+				PC->SetControlRotation((Eye - PC->GetPawn()->GetActorLocation()).GetSafeNormal2D().Rotation());
+			TestTrue(TEXT("Both players share the parked camera"), Parked->Equals(Left->GetViewTarget()->GetActorTransform(), .01) &&
+			    Parked->Equals(Right->GetViewTarget()->GetActorTransform(), .01));
+			TestTrue(TEXT("Boxed toy remains a spectator"), Witness->GetPawn<ATBCharacter>()->IsMovementLocked());
+			TestTrue(TEXT("Wave after walking"), Left->GetPawn<ATBCharacter>()->TryEmote(ETBEmoteKind::Wave));
+			++*Beats;
+		}
+		if (T >= 11.95 && *Beats == 2)
+		{
+			TestTrue(TEXT("Second human cheers"), Right->GetPawn<ATBCharacter>()->TryEmote(ETBEmoteKind::Cheer));
+			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("GardenDrive/tidy-free.png"), false, false);
+			++*Beats;
+		}
+		if (T >= 13.55 && T < 15.7) WalkTo(Left, FVector(-5, 228, 0));
+		if (T >= 14.05 && T < 16.15) WalkTo(Right, FVector(78, 277, 0));
+		if (T >= 16.2 && *Beats == 3)
+		{
+			for (auto* PC : {Left, Right})
+				PC->SetControlRotation((Eye - PC->GetPawn()->GetActorLocation()).GetSafeNormal2D().Rotation());
+			Left->GetPawn<ATBCharacter>()->TryEmote(ETBEmoteKind::Dance);
+			Right->GetPawn<ATBCharacter>()->TryEmote(ETBEmoteKind::Wave);
+			++*Beats;
+		}
+		return T>17.85;
+	}));
+	return true;
+}
+
+
 #endif
