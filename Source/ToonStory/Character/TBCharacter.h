@@ -147,7 +147,7 @@ public:
 	UFUNCTION()
 	void OnEmoteVisualEndPlay(AActor* Visual, EEndPlayReason::Type Reason);
 	FVector GetCarryGripLocation() const;
-	bool CanAct() const;
+	bool CanAct(bool bAllowBoxed = false) const;
 	bool IsMovementLocked() const;
 	bool IsToyFallen() const;
 	bool IsPhysicsLocked() const;

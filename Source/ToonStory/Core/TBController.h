@@ -40,6 +40,7 @@ public:
 	virtual void TickActor(float DeltaTime, ELevelTick TickType, FActorTickFunction& ThisTickFunction) override;
 	virtual void SetupInputComponent() override;
 	virtual void ReceivedPlayer() override;
+	virtual void ClientEnableNetworkVoice_Implementation(bool bEnable) override;
 	bool IsLeaveMenuOpen() const
 	{
 		return bLeaveMenuOpen;
@@ -192,6 +193,10 @@ private:
 	bool bLobbyInput = false;
 	bool bInputModeInitialized = false;
 	double NoticeExpires = 0;
+	void UpdateVoiceTransmission();
+	bool bVoiceInitialized = false;
+	bool bOpenMicAllowed = false;
+	TOptional<bool> LastVoiceTransmission;
 	bool bLeaveMenuOpen = false;
 	bool bLobbyCameraActive = false;
 	bool bLobbyCameraSearched = false;

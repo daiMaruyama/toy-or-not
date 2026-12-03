@@ -526,13 +526,14 @@ void ATBCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-bool ATBCharacter::CanAct() const
+bool ATBCharacter::CanAct(bool bAllowBoxed) const
 {
 	const auto* ToyPlayerInfo = TBPS();
 	const auto* State = TB::GS(GetWorld());
 	return TB::Playing(GetWorld()) && State && !State->IsPreparing() && !State->IsIgniting() && ToyPlayerInfo && !ToyPlayerInfo->bFrozen &&
 	       (ToyPlayerInfo->Team == ETBTeam::Human ||
-	        (ToyPlayerInfo->Team == ETBTeam::Toy && ToyPlayerInfo->ToyState == ETBToyState::Free));
+	        (ToyPlayerInfo->Team == ETBTeam::Toy && (ToyPlayerInfo->ToyState == ETBToyState::Free ||
+	         (bAllowBoxed && ToyPlayerInfo->ToyState == ETBToyState::Boxed))));
 }
 
 bool ATBCharacter::IsCelebrating() const

@@ -6,6 +6,7 @@
 #include "Audio/TBAudioSubsystem.h"
 #include "Core/TBGameHelpers.h"
 #include "Core/TBGameState.h"
+#include "Core/TBGameUserSettings.h"
 #include "Core/TBPlayerState.h"
 #include "Data/TBRuleData.h"
 #include "GamePlay/TBBox.h"
@@ -87,7 +88,8 @@ void UTBVoiceComponent::OnTalkingBegin(UAudioComponent* AudioComponent)
 	if (auto* Audio = VoiceAudioSubsystem(GetWorld()))
 	{
 		Audio->UntrackVoice(TalkingAudio.Get());
-		Audio->TrackVoice(AudioComponent);
+		const auto* Pawn = Cast<APawn>(GetOwner());
+		Audio->TrackVoice(AudioComponent, UTBGameUserSettings::VoicePlayerKey(Pawn ? Pawn->GetPlayerState() : nullptr));
 	}
 	TalkingAudio = AudioComponent;
 	ApplyToTalkingAudio();

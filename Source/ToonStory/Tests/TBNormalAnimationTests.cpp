@@ -1260,6 +1260,12 @@ bool FTBToyFallTest::RunTest(const FString&)
 		ThawAndLand();
 
 	}
+	Player->ToyState = ETBToyState::Boxed; Toy->ApplyState(); Move->SetMovementMode(MOVE_Walking);
+	Toy->CrouchPressed(); Move->Crouch(false);
+	TestTrue(TEXT("A stored toy can lie down while ordinary interactions stay locked"), Toy->IsToyFallen() && !Toy->CanAct());
+	Toy->CrouchReleased(); Move->UnCrouch(false);
+	TestFalse(TEXT("Releasing crouch stands a stored toy back up"), Toy->IsToyFallen());
+	Player->ToyState = ETBToyState::Free; Toy->ApplyState(); Move->SetMovementMode(MOVE_Walking);
 	Toy->CrouchPressed(); Move->Crouch(false);
 	State->Phase = ETBPhase::Results; State->Winner = ETBWinner::Toys; State->bVehicleEscapeResult = false;
 	Toy->ApplyState(); Toy->Tick(.2f);

@@ -55,7 +55,7 @@ bool ATBCharacter::IsToyFallen() const
 
 void ATBCharacter::CrouchPressed()
 {
-	if (TBPS() && TBPS()->Team == ETBTeam::Toy && CanAct() && !IsPhysicsLocked() && !IsGazeFrozen())
+	if (TBPS() && TBPS()->Team == ETBTeam::Toy && CanAct(/*bAllowBoxed=*/true) && !IsPhysicsLocked() && !IsGazeFrozen())
 	{
 		// Reuse the held crouch request, including Completed/Canceled and network prediction.
 		if ((!Controller || !Controller->IsMoveInputIgnored()) && GetCharacterMovement()->IsMovingOnGround()) Crouch();

@@ -2,6 +2,9 @@
 
 #include "Core/TBGameUserSettings.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
 #include "GameFramework/PlayerController.h"
 #include "TBOptionRow.h"
 #include "TBOptionsMenu.h"
@@ -25,5 +28,30 @@ void TBOptionsPages::BuildAudio(UTBOptionsMenu& Menu, UTBGameUserSettings& Setti
 		           [S, Kind, VolumeStep](float Volume) { S->SetVolume(Kind, TBSettings::Snap(Volume, 0.f, VolumeStep)); },
 		           [M, S] { S->PreviewVolumes(M->GetOwningPlayer() ? M->GetOwningPlayer()->GetGameInstance() : nullptr); },
 		           [M, S] { S->CommitVolumes(M->GetOwningPlayer() ? M->GetOwningPlayer()->GetGameInstance() : nullptr); });
+	}
+
+	auto* Mode = Menu.AddRow(TBOptionsPage::Audio, TBText::Get(TEXT("Options.MicMode")), false);
+	Mode->Choices = [] { return TArray<FString>{TBText::String(TEXT("Options.OpenMic")), TBText::String(TEXT("Options.HoldToTalk"))}; };
+	Mode->Value = [S] { return TBText::String(S->UsesPushToTalk() ? TEXT("Options.HoldToTalk") : TEXT("Options.OpenMic")); };
+	Mode->Select = [S](int32 Index) { S->SetPushToTalk(Index == 1); S->SaveSettings(); };
+
+	auto* PC = Menu.GetOwningPlayer();
+	auto* State = PC && PC->GetWorld() ? PC->GetWorld()->GetGameState() : nullptr;
+	if (!State) return;
+	bool bFirstSpeaker = true;
+	for (const APlayerState* Player : State->PlayerArray)
+	{
+		if (!Player || Player == PC->PlayerState || Player->IsABot() || Player->IsOnlyASpectator()) continue;
+		const FString Id = S->VoicePlayerKey(Player);
+		if (Id.IsEmpty()) continue;
+		if (bFirstSpeaker) Menu.AddHeading(TBOptionsPage::Audio, TBText::Get(TEXT("Options.SpeakerVolumes")));
+		bFirstSpeaker = false;
+		auto* Row = Menu.AddRow(TBOptionsPage::Audio, FText::FromString(Player->GetPlayerName()), true);
+		Row->Value = [S, Id] { return FString::Printf(TEXT("%d%%"), FMath::RoundToInt(S->GetSpeakerVolume(Id) * 100)); };
+		Row->Fill = [S, Id] { return S->GetSpeakerVolume(Id); };
+		const float Step = TB::ConfigData().Audio.Step;
+		BindSlider(*Row, 0.f, 1.f, Step,
+		    [S, Id, Step](float V) { S->SetSpeakerVolume(Id, TBSettings::Snap(V, 0.f, Step)); },
+		    [M, S] { S->PreviewVolumes(M->GetGameInstance()); }, [S] { S->SaveSettings(); });
 	}
 }

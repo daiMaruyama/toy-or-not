@@ -391,8 +391,13 @@ void UTBAudioSubsystem::ApplyVolumes()
 {
 	for (const auto& Playing : PlayingSounds)
 	{
-		if (auto* Audio = Playing.Component.Get()) Audio->SetVolumeMultiplier(Playing.BaseVolume * GetCategoryVolume(Playing.Category) *
-		    (Playing.bToyActionSound ? GetToyActionMask() : 1.f));
+		if (auto* Audio = Playing.Component.Get())
+		{
+			const auto* Settings = Playing.SpeakerKey.IsEmpty() ? nullptr : UTBGameUserSettings::Get();
+			const float SpeakerGain = Settings ? Settings->GetSpeakerVolume(Playing.SpeakerKey) : 1.f;
+			Audio->SetVolumeMultiplier(Playing.BaseVolume * GetCategoryVolume(Playing.Category) * SpeakerGain *
+			    (Playing.bToyActionSound ? GetToyActionMask() : 1.f));
+		}
 	}
 }
 
@@ -428,12 +433,12 @@ void UTBAudioSubsystem::SetMusicVolume(float Value) { MusicVolume = SafeVolume(V
 void UTBAudioSubsystem::SetEffectsVolume(float Value) { EffectsVolume = SafeVolume(Value); ApplyVolumes(); }
 void UTBAudioSubsystem::SetVoiceVolume(float Value) { VoiceVolume = SafeVolume(Value); ApplyVolumes(); }
 
-void UTBAudioSubsystem::TrackVoice(UAudioComponent* Audio)
+void UTBAudioSubsystem::TrackVoice(UAudioComponent* Audio, const FString& SpeakerKey)
 {
 	if (!IsValid(Audio)) return;
 	EnsurePlaybackWorld(GetWorld());
 	for (const auto& Playing : PlayingSounds) if (Playing.Component.Get() == Audio) return;
-	PlayingSounds.Add({Audio, ETBAudioCategory::Voice, ETBSoundEvent::UIClick, Audio->VolumeMultiplier, false});
+	PlayingSounds.Add({Audio, ETBAudioCategory::Voice, ETBSoundEvent::UIClick, Audio->VolumeMultiplier, false, false, SpeakerKey});
 	ApplyVolumes();
 }
 

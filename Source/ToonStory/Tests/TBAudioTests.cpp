@@ -11,6 +11,7 @@
 #include "Data/TBCharacterData.h"
 #include "GamePlay/TBDummyToy.h"
 #include "Core/TBGameMode.h"
+#include "Core/TBGameUserSettings.h"
 #include "Core/TBGameState.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBTitleGameMode.h"
@@ -237,7 +238,38 @@ bool FTBAudioEmptyAssetsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Removing the voice restores its original gain"), VoiceComponent->VolumeMultiplier, .8f);
 	Audio->SetVoiceVolume(1.f);
 	TestEqual(TEXT("Removed voice is no longer controlled"), VoiceComponent->VolumeMultiplier, .8f);
+	auto* Settings = UTBGameUserSettings::Get();
+	if (!TestNotNull(TEXT("Local voice preferences"), Settings)) return false;
+	const FString SpeakerA = TEXT("Test:SpeakerA"), SpeakerB = TEXT("Test:SpeakerB");
+	const float SavedA = Settings->GetSpeakerVolume(SpeakerA), SavedB = Settings->GetSpeakerVolume(SpeakerB);
+	auto* SecondVoice = NewObject<UAudioComponent>(World);
+	Settings->SetSpeakerVolume(SpeakerA, .25f);
+	Settings->SetSpeakerVolume(SpeakerB, 1.f);
+	Audio->SetMasterVolume(.5f);
+	Audio->TrackVoice(VoiceComponent, SpeakerA);
+	Audio->TrackVoice(SecondVoice, SpeakerB);
+	TestEqual(TEXT("Saved listener gain applies as a speaker starts talking"), VoiceComponent->VolumeMultiplier, .1f);
+	Settings->SetSpeakerVolume(SpeakerA, 0.f);
+	Audio->SetVoiceVolume(.5f);
+	TestEqual(TEXT("One speaker mutes live"), VoiceComponent->VolumeMultiplier, 0.f);
+	TestEqual(TEXT("Other speaker keeps master and voice gain"), SecondVoice->VolumeMultiplier, .25f);
+	Audio->UntrackVoice(VoiceComponent);
+	Audio->UntrackVoice(SecondVoice);
+	Settings->SetSpeakerVolume(SpeakerA, SavedA);
+	Settings->SetSpeakerVolume(SpeakerB, SavedB);
 	VoiceComponent->DestroyComponent();
+	SecondVoice->DestroyComponent();
+
+	const bool bSavedPTT = Settings->UsesPushToTalk();
+	Settings->SetPushToTalk(true);
+	TestFalse(TEXT("PTT stays silent when the key is up"), Settings->ShouldTransmitVoice(true, false));
+	TestTrue(TEXT("PTT sends while the key is down"), Settings->ShouldTransmitVoice(true, true));
+	TestFalse(TEXT("Releasing the talk key stops sending"), Settings->ShouldTransmitVoice(true, false));
+	Settings->SetPushToTalk(false);
+	TestTrue(TEXT("Open mic sends without the key"), Settings->ShouldTransmitVoice(true, false));
+	TestFalse(TEXT("A PTT-only server requires the key even for open mic"), Settings->ShouldTransmitVoice(false, false));
+	TestTrue(TEXT("A PTT-only server allows a held talk key"), Settings->ShouldTransmitVoice(false, true));
+	Settings->SetPushToTalk(bSavedPTT);
 	return !HasAnyErrors();
 }
 

@@ -18,6 +18,7 @@
 #include "Core/TBSession.h"
 #include "Core/TBChat.h"
 #include "Core/TBGameHelpers.h"
+#include "Core/TBGameUserSettings.h"
 #include "Data/TBRuleData.h"
 #include "UI/TBChatBox.h"
 #include "UI/TBHUD.h"
@@ -103,6 +104,7 @@ void ATBController::PlayerTick(float DeltaTime)
 		return;
 	}
 	const auto* State = TB::GS(GetWorld());
+	UpdateVoiceTransmission();
 	const bool InLobby = State && State->Phase == ETBPhase::Lobby;
 	if (!State || State->Phase != ETBPhase::Playing || State->IsIgniting()) bLeaveMenuOpen = false;
 	UpdateChat();
@@ -566,6 +568,30 @@ void ATBController::ApplyMenuInputMode()
 	}
 }
 
+void ATBController::ClientEnableNetworkVoice_Implementation(bool bEnable)
+{
+	bVoiceInitialized = true;
+	bOpenMicAllowed = bEnable;
+	// Session registration may already have started the OSS microphone.
+	LastVoiceTransmission.Reset();
+	UpdateVoiceTransmission();
+}
+
+void ATBController::UpdateVoiceTransmission()
+{
+	if (!bVoiceInitialized || !GetLocalPlayer()) return;
+	const auto* Settings = UTBGameUserSettings::Get();
+	const auto* HUD = GetHUD<ATBHUD>();
+	const bool bTalkKeyHeld = IsInputKeyDown(EKeys::V) && !IsChatOpen() && !IsLeaveMenuOpen() &&
+	    FSlateApplication::IsInitialized() && FSlateApplication::Get().IsActive() && !(HUD && HUD->IsChatBlocked());
+	const bool bTransmit = Settings && Settings->ShouldTransmitVoice(bOpenMicAllowed, bTalkKeyHeld);
+	if (!LastVoiceTransmission.IsSet() || LastVoiceTransmission.GetValue() != bTransmit)
+	{
+		ToggleSpeaking(bTransmit);
+		LastVoiceTransmission = bTransmit;
+	}
+}
+
 void ATBController::BeginPlay()
 {
 	Super::BeginPlay();
@@ -584,6 +610,7 @@ void ATBController::BeginPlay()
 
 void ATBController::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (bVoiceInitialized && GetLocalPlayer()) StopTalking();
 	if (GEngine) GEngine->OnTravelFailure().Remove(PreparationTravelFailureHandle);
 	ClearInputContexts();
 	Super::EndPlay(Reason);
