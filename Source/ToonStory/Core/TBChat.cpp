@@ -17,7 +17,8 @@ namespace
 		       (Character >= 0x2060 && Character <= 0x2069) || Character == 0xFEFF;
 	}
 
-	// 見えない文字は消し、改行などの制御文字は空白にして、前後を詰める。
+	// 見えない文字は消し、改行（U+2028 などの Unicode の改行も）と制御文字は空白にして、前後を詰める。
+	// 改行が残ると、チャットの RichText がそこで行を分け、名前の書式タグが対にならない。
 	FString Strip(const FString& Text)
 	{
 		FString Result;
@@ -26,7 +27,7 @@ namespace
 		{
 			if (!IsHiddenFormat(Character))
 			{
-				Result.AppendChar(FChar::IsControl(Character) ? TEXT(' ') : Character);
+				Result.AppendChar(FChar::IsControl(Character) || FChar::IsLinebreak(Character) ? TEXT(' ') : Character);
 			}
 		}
 		Result.TrimStartAndEndInline();
@@ -85,16 +86,32 @@ void TB::Chat::BroadcastNotice(UWorld* World, ETBChatNotice Kind, const FString&
 	}
 }
 
+ETBChatNotice TB::Chat::JoinNoticeFor(const AController* Receiver, const AController* Joined)
+{
+	return Receiver == Joined ? ETBChatNotice::SelfJoined : ETBChatNotice::Joined;
+}
+
 void TB::Chat::AnnounceJoin(UWorld* World, APlayerController* Joined)
 {
-	if (!Joined)
+	if (!World || !Joined)
 	{
 		return;
 	}
-	BroadcastNotice(World, ETBChatNotice::Joined, DisplayName(Joined->PlayerState), Joined);
-	if (auto* PC = Cast<ATBController>(Joined))
+	const FString Name = DisplayName(Joined->PlayerState);
+	for (auto It = World->GetPlayerControllerIterator(); It; ++It)
 	{
-		PC->ClientReceiveChatNotice(ETBChatNotice::SelfJoined, FString());
+		auto* PC = Cast<ATBController>(It->Get());
+		if (!PC)
+		{
+			continue;
+		}
+		const ETBChatNotice Kind = JoinNoticeFor(PC, Joined);
+		// 名前の分からない人の入室は、ほかの人には出さない（本人には出す）。
+		if (Kind == ETBChatNotice::Joined && Name.IsEmpty())
+		{
+			continue;
+		}
+		PC->ClientReceiveChatNotice(Kind, Kind == ETBChatNotice::Joined ? Name : FString());
 	}
 }
 

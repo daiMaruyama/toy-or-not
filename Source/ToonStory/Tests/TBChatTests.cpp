@@ -39,6 +39,8 @@ bool FTBChatCleanTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Plain"), Clean(TEXT("よろしく")), FString(TEXT("よろしく")));
 	TestEqual(TEXT("Trim"), Clean(TEXT("  gg  ")), FString(TEXT("gg")));
 	TestEqual(TEXT("Newline and tab"), Clean(TEXT("a\nb\tc\r")), FString(TEXT("a b c")));
+	// Unicode の改行も空白にする。残るとチャットの RichText がそこで行を分け、名前の書式タグが対にならない。
+	TestEqual(TEXT("Unicode line breaks"), Clean(TEXT("a b c\u0085d")), FString(TEXT("a b c d")));
 	TestEqual(TEXT("Only spaces"), Clean(TEXT(" \n ")), FString());
 	TestEqual(TEXT("Empty"), Clean(TEXT("")), FString());
 
@@ -170,27 +172,32 @@ bool FTBChatJoinNoticeTest::RunTest(const FString& Parameters)
 	}
 	auto* Log = World->GetGameInstance()->GetSubsystem<UTBChatLog>();
 	if (!Log) return false;
-	int32 Others = 0;
+	TArray<ATBController*> Others;
 	for (auto It = World->GetPlayerControllerIterator(); It; ++It)
-		if (Cast<ATBController>(It->Get())) ++Others;
+		if (auto* Other = Cast<ATBController>(It->Get())) Others.Add(Other);
 	auto* Newcomer = World->SpawnActor<ATBController>();
 	if (!Newcomer || !Newcomer->PlayerState) return false;
 	ON_SCOPE_EXIT { Newcomer->Destroy(); };
 	Newcomer->PlayerState->SetPlayerName(TEXT("Newcomer"));
-	const int32 Before = Log->GetLines().Num();
+	// 受け取る人ごとに、出すお知らせを確かめる。スタンドアロンでは全員の分が同じ履歴に入り、届け先を見分けられないため。
+	TestTrue(TEXT("The newcomer gets the self join"), TB::Chat::JoinNoticeFor(Newcomer, Newcomer) == ETBChatNotice::SelfJoined);
+	for (const ATBController* Other : Others)
+		TestTrue(TEXT("Someone already in the room gets the named join"), TB::Chat::JoinNoticeFor(Other, Newcomer) == ETBChatNotice::Joined);
+	// 新しい行は番号で見分ける。履歴が上限だと、足した分だけ古い行が消えて数が増えないため。
+	const uint64 LastId = Log->GetLines().IsEmpty() ? 0 : Log->GetLines().Last().Id;
 	TB::Chat::AnnounceJoin(World, Newcomer);
-	// スタンドアロンでは全員のお知らせが同じ履歴に入る。ほかの人の数だけ名前つき、本人の分が1行。
-	const auto& Lines = Log->GetLines();
-	int32 Named = 0, Self = 0;
-	for (int32 Index = Before; Index < Lines.Num(); ++Index)
+	int32 Named = 0, Self = 0, Added = 0;
+	for (const FTBChatLine& Line : Log->GetLines())
 	{
-		Named += Lines[Index].Text == TB::Chat::NoticeText(ETBChatNotice::Joined, TEXT("Newcomer"));
-		Self += Lines[Index].Text == TB::Chat::NoticeText(ETBChatNotice::SelfJoined, FString());
-		TestTrue(TEXT("Join lines are notices"), Lines[Index].bNotice);
+		if (Line.Id <= LastId) continue;
+		++Added;
+		Named += Line.Text == TB::Chat::NoticeText(ETBChatNotice::Joined, TEXT("Newcomer"));
+		Self += Line.Text == TB::Chat::NoticeText(ETBChatNotice::SelfJoined, FString());
+		TestTrue(TEXT("Join lines are notices"), Line.bNotice);
 	}
-	TestEqual(TEXT("Everyone else hears the named join"), Named, Others);
+	TestEqual(TEXT("Everyone else hears the named join"), Named, Others.Num());
 	TestEqual(TEXT("The newcomer gets one self join line"), Self, 1);
-	TestEqual(TEXT("No other join lines"), Lines.Num() - Before, Others + 1);
+	TestEqual(TEXT("No other join lines"), Added, Others.Num() + 1);
 	return true;
 }
 

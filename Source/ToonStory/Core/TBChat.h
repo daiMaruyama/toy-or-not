@@ -50,7 +50,9 @@ namespace TB::Chat
 	TOONSTORY_API FString Filter(const UWorld* World, const FString& Text, const FString& SenderNetId);
 	/** サーバーで呼ぶ。Except（出入りした本人）以外の全員に配る。 */
 	void BroadcastNotice(UWorld* World, ETBChatNotice Kind, const FString& Name, const AController* Except = nullptr);
-	/** サーバーで、部屋に入った人について呼ぶ。ほかの人には名前つきの入室、本人には「入室しました」を出す。 */
+	/** 部屋に入った人について、Receiver に出すお知らせ。本人には「入室しました」、ほかの人には名前つきの入室。 */
+	TOONSTORY_API ETBChatNotice JoinNoticeFor(const AController* Receiver, const AController* Joined);
+	/** サーバーで、部屋に入った人について呼ぶ。全員に JoinNoticeFor のお知らせを配る。 */
 	TOONSTORY_API void AnnounceJoin(UWorld* World, APlayerController* Joined);
 }
 
