@@ -526,13 +526,14 @@ void ATBCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-bool ATBCharacter::CanAct() const
+bool ATBCharacter::CanAct(bool bAllowBoxed) const
 {
 	const auto* ToyPlayerInfo = TBPS();
 	const auto* State = TB::GS(GetWorld());
 	return TB::Playing(GetWorld()) && State && !State->IsPreparing() && !State->IsIgniting() && ToyPlayerInfo && !ToyPlayerInfo->bFrozen &&
 	       (ToyPlayerInfo->Team == ETBTeam::Human ||
-	        (ToyPlayerInfo->Team == ETBTeam::Toy && ToyPlayerInfo->ToyState == ETBToyState::Free));
+	        (ToyPlayerInfo->Team == ETBTeam::Toy && (ToyPlayerInfo->ToyState == ETBToyState::Free ||
+	         (bAllowBoxed && ToyPlayerInfo->ToyState == ETBToyState::Boxed))));
 }
 
 bool ATBCharacter::IsCelebrating() const
@@ -726,6 +727,7 @@ void ATBCharacter::PossessedBy(AController* PlayerController)
 
 void ATBCharacter::UnPossessed()
 {
+	HideFirstPersonHands();
 	InvalidateHumanLook();
 	Super::UnPossessed();
 }
@@ -851,6 +853,7 @@ void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 	Super::CalcCamera(DeltaTime, OutResult);
 	if (IsValid(EscapeVehicle))
 	{
+		HideFirstPersonHands();
 		const float CarScale = FMath::Max(.01f, float(EscapeVehicle->GetActorScale3D().GetAbsMin()));
 		const FVector BodyCentre = EscapeVehicle->Mesh->Bounds.Origin;
 		const FRotator View(-16.f, EscapeVehicle->GetActorRotation().Yaw - 22.f, 0.f);
@@ -917,6 +920,7 @@ void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 	DrivingCameraVehicle.Reset();
 	if (IsCelebrating())
 	{
+		HideFirstPersonHands();
 		const FVector Focus = GetActorLocation() + FVector(0, 0, BaseEyeHeight * .5f);
 		const FRotator View = GetBaseAimRotation();
 		const FVector Desired = Focus - View.Vector() * (IsHuman() ? 240.f : 130.f);
@@ -998,8 +1002,15 @@ void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 		const FQuat Fallen = FRotator(GetFallenViewPitch(), GetControlRotation().Yaw, 0.f).Quaternion();
 		OutResult.Rotation = FQuat::Slerp(OutResult.Rotation.Quaternion(), Fallen, FMath::SmoothStep(0.f, 1.f, Fall)).Rotator();
 	}
+	UpdateFirstPersonHands(OutResult, DeltaTime);
 	LastView = OutResult;
 	bHasLastView = true;
+}
+
+void ATBCharacter::EndViewTarget(APlayerController* PC)
+{
+	Super::EndViewTarget(PC);
+	if (PC == GetController()) HideFirstPersonHands();
 }
 
 void ATBCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -1094,6 +1105,7 @@ void ATBCharacter::Tick(float DeltaSeconds)
 
 void ATBCharacter::ClearHeldInteraction()
 {
+	bLocalHoldingInteract = false;
 	if (HasAuthority())
 		for (TActorIterator<ATBWalkieTalkie> It(GetWorld()); It; ++It) It->StopTransmitting(this);
 	if (HasAuthority() && CarriedDummy && StoreStarted >= 0)
@@ -1265,30 +1277,40 @@ void ATBCharacter::RequestInteract()
 {
 	if (CanAct())
 	{
+		bLocalHoldingInteract = IsLocallyControlled();
+		StartHandAction(EHandAction::Reach);
 		ServerInteract();
 	}
 }
 
 void ATBCharacter::ReleaseInteract()
 {
+	bLocalHoldingInteract = false;
 	ServerReleaseInteract();
 }
 
 void ATBCharacter::RequestDrop()
 {
+	if (HasCarriedToy()) StartHandAction(EHandAction::Release);
 	ServerDrop();
 }
 
 void ATBCharacter::RequestTaunt()
 {
 	if (IsLocallyControlled() && CanAct() && TBPS()->Team == ETBTeam::Toy)
+	{
+		StartHandAction(EHandAction::Taunt);
 		ServerTaunt();
+	}
 }
 
 void ATBCharacter::RequestPush()
 {
 	if (IsLocallyControlled() && CanAct() && TBPS()->Team == ETBTeam::Toy)
+	{
+		StartHandAction(EHandAction::Push);
 		ServerPush();
+	}
 }
 
 void ATBCharacter::ServerPush_Implementation()

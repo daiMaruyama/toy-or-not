@@ -29,7 +29,7 @@ void UTBOptionRow::NativeOnInitialized()
 
 void UTBOptionRow::SetLabel(const FText& Label)
 {
-	OptionLabel->SetText(Label);
+	if (!OptionLabel->GetText().EqualTo(Label)) OptionLabel->SetText(Label);
 }
 
 UWidget* UTBOptionRow::ChoiceText(FString Choice)

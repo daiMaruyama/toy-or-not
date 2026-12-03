@@ -98,6 +98,46 @@ struct FTBCarryCameraFeel
 	float BlendExp = 2.f;
 };
 
+USTRUCT(BlueprintType)
+struct FTBFirstPersonHandTuning
+{
+	GENERATED_BODY()
+
+	/** Distance each hand moves out from its authored pose. Does not apply to wheels. */
+	UPROPERTY(EditAnywhere, Category = "移動", meta = (DisplayName = "手を外側に寄せる距離", Units = "cm"))
+	float HandSpread = 4.7f;
+	/** Forward/backward and vertical wrist swing, including wrist pitch. */
+	UPROPERTY(EditAnywhere, Category = "移動", meta = (DisplayName = "歩行時の腕振り倍率", ClampMin = "0"))
+	float WalkSwing = 1.f;
+	UPROPERTY(EditAnywhere, Category = "移動", meta = (DisplayName = "全力走行時の腕振り倍率", ClampMin = "0"))
+	float SprintSwing = 2.f;
+	/** Amount the visible hand or wheel rises from the lower edge during a stride. */
+	UPROPERTY(EditAnywhere, Category = "移動", meta = (DisplayName = "歩行・走行で映り込む高さの倍率", ClampMin = "0"))
+	float StepLiftScale = 1.f;
+	UPROPERTY(EditAnywhere, Category = "エモート", meta = (DisplayName = "エモートで上下する距離の倍率", ClampMin = "0"))
+	float EmoteHeightScale = 1.f;
+	/** Right hand relative to the carrier's facing. Yaw and roll mirror on the left. */
+	UPROPERTY(EditAnywhere, Category = "両手持ち", meta = (DisplayName = "持つときの右手首の角度"))
+	FRotator GripRotation = FRotator(9., -9., 14.);
+};
+
+USTRUCT(BlueprintType)
+struct FTBFirstPersonHands
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category = "手元")
+	TSoftObjectPtr<class UStaticMesh> Mesh;
+	UPROPERTY(EditAnywhere, Category = "手元")
+	FTransform CameraOffset = FTransform::Identity;
+	/** Optional independent right-hand mesh. A single-piece vehicle keeps Mesh rigid. */
+	UPROPERTY(EditAnywhere, Category = "手元")
+	TSoftObjectPtr<class UStaticMesh> RightMesh;
+	UPROPERTY(EditAnywhere, Category = "手元", meta = (DisplayName = "この外見の調整値を使う"))
+	bool bOverrideHandTuning = false;
+	UPROPERTY(EditAnywhere, Category = "手元", meta = (DisplayName = "この外見の調整値", EditCondition = "bOverrideHandTuning", EditConditionHides))
+	FTBFirstPersonHandTuning HandTuning;
+};
+
 /** 人間・人形の動きの手触り。人間と人形は同じキャラのクラスで、試合ごとに役が切り替わる */
 UCLASS(BlueprintType)
 class TOONSTORY_API UTBCharacterData : public UDataAsset
@@ -112,6 +152,11 @@ public:
 	FTBViewFeel View;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "担がれカメラ", meta = (ShowOnlyInnerProperties))
 	FTBCarryCameraFeel CarryCamera;
+	UPROPERTY(EditAnywhere, Category = "一人称", meta = (DisplayName = "共通の手元調整"))
+	FTBFirstPersonHandTuning DefaultHandTuning;
+	/** 外見BPごとの手元。キーは人間の外見BPまたはToyCatalogueの表示BP。 */
+	UPROPERTY(EditAnywhere, Category = "一人称")
+	TMap<TSoftClassPtr<AActor>, FTBFirstPersonHands> FirstPersonHands;
 };
 
 namespace TB

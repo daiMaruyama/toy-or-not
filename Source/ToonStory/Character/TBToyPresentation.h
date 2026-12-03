@@ -57,7 +57,7 @@ namespace TBToyPresentation
 	FRotator FallRotation(AActor* Visual, float Angle);
 	void Ground(UChildActorComponent* Visual, float FloorZ);
 	void GroundFallen(UChildActorComponent* Visual, float FloorZ, FTBFallenSupportCache& Cache);
-	void Grip(UChildActorComponent* Visual, const FVector& HandPosition, FTBGripCache& Cache);
+	void Grip(UChildActorComponent* Visual, const ATBCharacter* Human, FTBGripCache& Cache);
 	bool CarryContacts(const ATBCharacter* Human, FVector& Left, FVector& Right);
 	bool SupportsEmoteMesh(const USkeletalMesh* Mesh);
 	bool SupportsEmoteClass(UClass* VisualClass);

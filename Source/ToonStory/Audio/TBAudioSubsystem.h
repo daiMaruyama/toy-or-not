@@ -36,8 +36,9 @@ public:
 	// ロビーの人数が変わったとき、鳴らす音を決める。ロビーに最初に入った1回は鳴らし、
 	// そのワールドで最初に人数を数えてからSettleSeconds以内の増減は鳴らさない（基準の更新だけ）。
 	static ELobbyCountSound LobbyCountSound(int32 Count, int32 LastCount, bool bFirstTick, double SecondsSinceFirstCount, float SettleSeconds);
-	void TrackVoice(UAudioComponent* Audio);
+	void TrackVoice(UAudioComponent* Audio, const FString& SpeakerKey = {});
 	void UntrackVoice(UAudioComponent* Audio);
+	void RefreshSpeakerVolume(const FString& SpeakerKey);
 	// Local listener modifiers, keyed by source so stopping one device leaves the others active.
 	void SetToyActionMask(AActor* Source, float Multiplier);
 	void RemoveToyActionMask(AActor* Source);
@@ -74,6 +75,13 @@ private:
 		bool bLoop = false;
 		bool bToyActionSound = false;
 	};
+	struct FVoicePlayback
+	{
+		TWeakObjectPtr<UAudioComponent> Component;
+		float BaseVolume;
+	};
+	TMultiMap<FString, FVoicePlayback> ActiveVoices;
+	float VoiceGain(const FString& SpeakerKey) const;
 	TArray<FPlayingSound> PlayingSounds;
 	TMap<TWeakObjectPtr<AActor>, float> ToyActionMasks;
 	UPROPERTY(Transient)
@@ -110,6 +118,7 @@ private:
 	void ReleaseVoiceTracking();
 	void OnWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
 	void ApplyVolumes();
+	void ApplyVoiceVolumes();
 	void EnsurePlaybackWorld(UWorld* World);
 	UAudioComponent* CreateAudio(const FTBAudioClip& Clip, ETBAudioCategory Category,
 	                            ETBSoundEvent Event, FVector Location, USceneComponent* AttachTo, bool bLoop);
