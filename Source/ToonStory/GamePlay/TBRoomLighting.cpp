@@ -1,10 +1,11 @@
 #include "TBRoomLighting.h"
 #include "TBRuleMath.h"
-#include "GamePlay/Items/TBMotionSensorLight.h"
+#include "GamePlay/TBLocalIllumination.h"
 #include "Data/TBRuleData.h"
 #include "Components/BoxComponent.h"
 #include "Components/LightComponent.h"
 #include "Engine/Light.h"
+#include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 
@@ -76,9 +77,6 @@ bool ATBRoomLighting::ProtectsFromGaze(const UWorld* World, const FVector& ToyPo
 		bInDarkRoom = true;
 	}
 	if (!bInDarkRoom) return false;
-	for (TActorIterator<ATBMotionSensorLight> It(World); It; ++It)
-	{
-		if (It->Illuminates(ToyPosition, IlluminatedActor)) return false;
-	}
-	return true;
+	const auto* LocalLight = World->GetSubsystem<UTBLocalIllumination>();
+	return !LocalLight || !LocalLight->Illuminates(ToyPosition, IlluminatedActor);
 }

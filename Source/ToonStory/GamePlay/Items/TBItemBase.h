@@ -15,6 +15,7 @@ class TOONSTORY_API ATBItemBase : public AActor, public ITBInteractable
 public:
 	ATBItemBase();
 	virtual void BeginPlay() override;
+	virtual void ResetForRound() {}
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Item")
 	TObjectPtr<USceneComponent> Root;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Item")

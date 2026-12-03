@@ -11,6 +11,7 @@
 #include "Core/TBSession.h"
 #include "Core/TBGameHelpers.h"
 #include "Character/TBCharacter.h"
+#include "GamePlay/Items/TBCarryableItem.h"
 #include "Data/TBRuleData.h"
 #include "Data/TBPresentationData.h"
 #include "GamePlay/TBBox.h"
@@ -544,8 +545,9 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	         W - 270 * S, 68 * S, PaperFont, .95f * S);
 	PaperPanel(Panel, 24 * S, H - 62 * S, (Child ? 900 : 700) * S, 38 * S);
 	const auto* HintCharacter = Controller.GetPawn<ATBCharacter>();
-	const FString MatchHint = Child && HintCharacter && IsValid(HintCharacter->CarriedSensorLight.Get())
-	    ? FString::Printf(TEXT("[%s] センサーライトを置く"), *TB::KeyLabel(PC, TB::Keys::HumanInteract))
+	const FString MatchHint = Child && HintCharacter && IsValid(HintCharacter->CarriedItem.Get())
+	    ? FText::Format(NSLOCTEXT("TBItems", "CarryablePlacePrompt", "[{0}] 持っている道具を置く"),
+	          FText::FromString(TB::KeyLabel(PC, TB::Keys::HumanInteract))).ToString()
 	    : TB::MatchHintText(PC, Child);
 	DrawText(MatchHint, Ink, 40 * S, H - 51 * S, PaperFont, .95f * S);
 	if (Player && Player->bFrozen)

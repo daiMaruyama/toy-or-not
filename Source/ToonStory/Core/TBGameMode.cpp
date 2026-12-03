@@ -8,7 +8,7 @@
 #include "GamePlay/Events/TBMomArrivalZone.h"
 #include "GamePlay/Items/TBItemSpawnDirector.h"
 #include "GamePlay/TBRoomLighting.h"
-#include "GamePlay/Items/TBMotionSensorLight.h"
+#include "GamePlay/Items/TBItemBase.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "TBLobbySettings.h"
@@ -1113,9 +1113,9 @@ void ATBGameMode::ResetStageInteractions()
 {
 	for (TActorIterator<ATBMomArrivalZone> It(GetWorld());It;++It) It->ResetEvent();
 	ItemSpawns->ResetRound();
-	for (TActorIterator<ATBMotionSensorLight> It(GetWorld()); It; ++It)
+	for (TActorIterator<ATBItemBase> It(GetWorld()); It; ++It)
 	{
-		It->ResetPlacement();
+		It->ResetForRound();
 	}
 	for (TActorIterator<ATBRoomLighting> It(GetWorld()); It; ++It)
 	{

@@ -18,7 +18,7 @@ class UAnimInstance;
 class UTBVoiceComponent;
 class ATBDummyToy;
 class ATBEscapeVehicle;
-class ATBMotionSensorLight;
+class ATBCarryableItem;
 
 // Presentation of the server's gaze direction, independent of camera effects and root turning lag.
 USTRUCT()
@@ -112,7 +112,7 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	TObjectPtr<ATBDummyToy> CarriedDummy;
 	UPROPERTY(Replicated, BlueprintReadOnly)
-	TObjectPtr<ATBMotionSensorLight> CarriedSensorLight;
+	TObjectPtr<ATBCarryableItem> CarriedItem;
 	UPROPERTY(Replicated, BlueprintReadOnly, Category="脱出車両")
 	TObjectPtr<ATBEscapeVehicle> EscapeVehicle;
 	UFUNCTION(Server, Unreliable)

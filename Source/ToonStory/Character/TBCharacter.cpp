@@ -26,7 +26,7 @@
 #include "GamePlay/TBPickup.h"
 #include "GamePlay/Items/TBInteractable.h"
 #include "GamePlay/Items/TBInteractionTarget.h"
-#include "GamePlay/Items/TBMotionSensorLight.h"
+#include "GamePlay/Items/TBCarryableItem.h"
 #include "GamePlay/Items/TBWalkieTalkie.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
 #include "Data/TBEscapeVehicleData.h"
@@ -511,9 +511,9 @@ void ATBCharacter::OnEmoteVisualEndPlay(AActor* Visual, EEndPlayReason::Type Rea
 
 void ATBCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (EndPlayReason == EEndPlayReason::Destroyed && HasAuthority() && IsValid(CarriedSensorLight))
+	if (EndPlayReason == EEndPlayReason::Destroyed && HasAuthority() && IsValid(CarriedItem))
 	{
-		CarriedSensorLight->ReturnToPlacement();
+		CarriedItem->ReturnToPlacement();
 	}
 	CancelEmote();
 	RestoreEmoteHair();
@@ -702,7 +702,7 @@ void ATBCharacter::PossessedBy(AController* PlayerController)
 
 void ATBCharacter::UnPossessed()
 {
-	if (HasAuthority() && IsValid(CarriedSensorLight)) CarriedSensorLight->ReturnToPlacement();
+	if (HasAuthority() && IsValid(CarriedItem)) CarriedItem->ReturnToPlacement();
 	InvalidateHumanLook();
 	Super::UnPossessed();
 }
@@ -926,7 +926,7 @@ void ATBCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ATBCharacter, Carrier);
 	DOREPLIFETIME(ATBCharacter, CarriedToy);
 	DOREPLIFETIME(ATBCharacter, CarriedDummy);
-	DOREPLIFETIME(ATBCharacter, CarriedSensorLight);
+	DOREPLIFETIME(ATBCharacter, CarriedItem);
 	DOREPLIFETIME(ATBCharacter, EscapeVehicle);
 	DOREPLIFETIME(ATBCharacter, HumanLook);
 	DOREPLIFETIME(ATBCharacter, Emote);
@@ -1089,12 +1089,12 @@ void ATBCharacter::ServerInteract_Implementation()
 		return;
 	}
 	LastRequest = Now;
-	if (IsValid(CarriedSensorLight))
+	if (IsValid(CarriedItem))
 	{
-		FTBInteractionContext Context;
-		Context.InstigatorCharacter = this;
-		Context.ActionId = ATBMotionSensorLight::PutDownAction;
-		if (!CarriedSensorLight->TryInteract(Context)) TB::Notice(this, TEXT("ここにはライトを置けません。"));
+		if (!CarriedItem->PutDown(this))
+		{
+			TB::Notice(this, NSLOCTEXT("TBItems", "CarryablePlaceFailed", "ここには置けません。").ToString());
+		}
 		return;
 	}
 	const FTBInteractionTarget Target = TB::FindInteractionTarget(this);
@@ -1179,9 +1179,9 @@ void ATBCharacter::ServerDrop_Implementation()
 {
 	if (TB::Playing(GetWorld()))
 	{
-		if (IsHuman() && CanAct() && IsValid(CarriedSensorLight))
+		if (IsValid(CarriedItem))
 		{
-			CarriedSensorLight->PutDown(this);
+			CarriedItem->PutDown(this);
 			return;
 		}
 		DropToy();
