@@ -72,6 +72,7 @@ class TOONSTORY_API ATBCharacter : public ACharacter
 {
 	GENERATED_BODY()
 public:
+	static constexpr const TCHAR* HumanPosePath = TEXT("/Game/Characters/ChildAnimation/ABP_TBHumanPose.ABP_TBHumanPose_C");
 	ATBCharacter(const FObjectInitializer& Init);
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -133,6 +134,8 @@ public:
 	bool IsCelebrating() const;
 	// チームが届き、人間かおもちゃの見た目になったかどうか。
 	bool HasAppearance() const { return bAppearanceInitialized; }
+	// 人なら、選んだ見た目が付いているか。
+	bool HasHumanLook() const;
 	// Game-thread read for animation. Simulated peers must have a matching resolved snapshot.
 	bool GetHumanLook(FTBHumanLookSnapshot& Out) const;
 	bool CanRequestEmote() const;
@@ -348,4 +351,10 @@ protected:
 	bool bAppearanceInitialized = false;
 	bool bShowingToy = false;
 	virtual void UpdateAppearance(bool bToy);
+
+private:
+	// 見た目を付けるのを待つ間に、素材だけ先に読んでおく。
+	TSharedPtr<struct FStreamableHandle> LookLoad;
+	FSoftObjectPath LookLoadPath;
+	FDelegateHandle ArrivalGateHandle;
 };

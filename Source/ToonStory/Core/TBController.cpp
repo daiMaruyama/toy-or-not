@@ -16,6 +16,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "GamePlay/TBRuleMath.h"
 #include "Core/TBSession.h"
+#include "Core/TBLobbyArrivalGate.h"
 #include "Core/TBChat.h"
 #include "Core/TBGameHelpers.h"
 #include "Core/TBGameUserSettings.h"
@@ -605,6 +606,20 @@ void ATBController::UpdateVoiceTransmission()
 	if (!bVoiceInitialized || !GetLocalPlayer()) return;
 	const auto* Settings = UTBGameUserSettings::Get();
 	const bool bTransmit = Settings && Settings->ShouldTransmitVoice(bOpenMicAllowed, bTalkKeyHeld);
+	// マイクの起動は重いので、部屋に入った直後は幕が閉じきってから。止めるほうは待たない。
+	if (auto* Gate = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>() : nullptr; bTransmit && Gate && Gate->IsHeld())
+	{
+		if (!VoiceGateHandle.IsValid())
+		{
+			VoiceGateHandle = Gate->OnReleased.AddWeakLambda(this, [this, Gate]()
+			{
+				Gate->OnReleased.Remove(VoiceGateHandle);
+				VoiceGateHandle.Reset();
+				UpdateVoiceTransmission();
+			});
+		}
+		return;
+	}
 	if (!LastVoiceTransmission.IsSet() || LastVoiceTransmission.GetValue() != bTransmit)
 	{
 		ToggleSpeaking(bTransmit);

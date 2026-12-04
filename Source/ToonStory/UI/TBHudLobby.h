@@ -44,6 +44,7 @@ class TOONSTORY_API UTBHudLobby : public UUserWidget
 {
 	GENERATED_BODY()
 public:
+	static constexpr const TCHAR* ClassPath = TEXT("/Game/UI/Designer/WBP_HudLobby.WBP_HudLobby_C");
 	// WBP_HudLobby から作る。WBP が読めないときは、エラーを記録して nullptr を返す。
 	static UTBHudLobby* Create(APlayerController* Owner);
 	void Show(ATBHUD* InOwner, const FTBHudLobbyView& View);

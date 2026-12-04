@@ -202,6 +202,7 @@ private:
 	bool bVoiceInitialized = false;
 	bool bOpenMicAllowed = false;
 	TOptional<bool> LastVoiceTransmission;
+	FDelegateHandle VoiceGateHandle;
 	bool bLeaveMenuOpen = false;
 	bool bLobbyCameraActive = false;
 	bool bLobbyCameraSearched = false;
