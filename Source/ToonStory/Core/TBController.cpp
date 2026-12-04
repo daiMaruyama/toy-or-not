@@ -604,8 +604,10 @@ void ATBController::FlushPressedKeys()
 void ATBController::UpdateVoiceTransmission()
 {
 	if (!bVoiceInitialized || !GetLocalPlayer()) return;
-	// マイクの起動は重いので、部屋に入った直後は幕が閉じきってから。
-	if (auto* Gate = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>() : nullptr; Gate && Gate->IsHeld())
+	const auto* Settings = UTBGameUserSettings::Get();
+	const bool bTransmit = Settings && Settings->ShouldTransmitVoice(bOpenMicAllowed, bTalkKeyHeld);
+	// マイクの起動は重いので、部屋に入った直後は幕が閉じきってから。止めるほうは待たない。
+	if (auto* Gate = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>() : nullptr; bTransmit && Gate && Gate->IsHeld())
 	{
 		if (!VoiceGateHandle.IsValid())
 		{
@@ -618,8 +620,6 @@ void ATBController::UpdateVoiceTransmission()
 		}
 		return;
 	}
-	const auto* Settings = UTBGameUserSettings::Get();
-	const bool bTransmit = Settings && Settings->ShouldTransmitVoice(bOpenMicAllowed, bTalkKeyHeld);
 	if (!LastVoiceTransmission.IsSet() || LastVoiceTransmission.GetValue() != bTransmit)
 	{
 		ToggleSpeaking(bTransmit);
