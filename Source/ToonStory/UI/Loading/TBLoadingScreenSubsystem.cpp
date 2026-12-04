@@ -12,6 +12,7 @@
 #include "UI/TBHudLobby.h"
 #include "Core/TBGameState.h"
 #include "Core/TBLobbySettings.h"
+#include "Core/TBLobbyArrivalGate.h"
 #include "Core/TBPlayerState.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -151,6 +152,10 @@ void UTBLoadingScreenSubsystem::ReleaseArrivalPreload()
 {
 	if (ArrivalPreload.IsValid()) ArrivalPreload->ReleaseHandle();
 	ArrivalPreload.Reset();
+	// 到着が終わるか失敗したら、見た目とマイクを止めたままにしない。
+	if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>()) Gate->Release();
+	ClosedSeenFrame = 0;
+	LightFrames = 0;
 }
 
 bool UTBLoadingScreenSubsystem::ShouldCreateSubsystem(UObject* Outer) const
@@ -301,11 +306,16 @@ void UTBLoadingScreenSubsystem::PostLoadMap(UWorld* World)
 		Screen->PrepareResume(LoadedAt - NativeFilmStartedAt);
 		Screen->HoldNativeFrame(*MovieScreen);
 	}
-	// 部屋に入ったときは、着いたら出口の幕を閉じはじめる。ほかの参加者のキャラが届いて止まるのを幕の裏に入れる。
+	// 部屋に入ったときは、動画を少し流してから出口の幕を閉じる。ほかの参加者の見た目とマイクの起動は、閉じきった幕の裏で行う。
 	// 部屋を作ったときは誰も届かないので閉じず、最低表示時間まで動画を見せる。
 	if (MovieScreen && World->GetNetMode() == NM_Client)
 	{
-		ArrivalCloseAt = LoadedAt;
+		if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>()) Gate->Hold();
+		ClosedSeenFrame = 0;
+		LightFrames = 0;
+		// 準備が早く終わっても、動画が見えはじめてから2秒は流す。
+		constexpr double JoinFilmSeconds = 2.;
+		ArrivalCloseAt = FMath::Max(LoadedAt, (NativeFilmStartedAt > 0. ? NativeFilmStartedAt : LoadedAt) + JoinFilmSeconds);
 		MovieScreen->BeginArrivalClose(ArrivalCloseAt);
 		if (Screen) Screen->BeginArrivalClose(ArrivalCloseAt);
 	}
@@ -414,7 +424,7 @@ bool UTBLoadingScreenSubsystem::ArrivalReady(UWorld* World, float DeltaTime)
 		{
 			bool bFound = false;
 			for (TActorIterator<ATBCharacter> It(World); It && !bFound; ++It)
-				bFound = It->GetPlayerState() == Player && It->HasAppearance();
+				bFound = It->GetPlayerState() == Player && It->HasAppearance() && It->HasHumanLook();
 			if (!bFound)
 			{
 				bAll = false;
@@ -422,8 +432,11 @@ bool UTBLoadingScreenSubsystem::ArrivalReady(UWorld* World, float DeltaTime)
 			}
 		}
 	}
-	// キャラを初めて描くフレームは重い。そろったうえで、重くないフレームになってから開く。
-	return bAll && DeltaTime < .1f;
+	const auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>();
+	if (Gate && Gate->IsHeld()) bAll = false;
+	// 見た目を付けたあと、初めて描くフレームが1〜2回重い。それを過ぎて重くないフレームが続いてから開く。
+	LightFrames = bAll && DeltaTime < .1f ? LightFrames + 1 : 0;
+	return LightFrames >= 3;
 }
 
 void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
@@ -501,6 +514,15 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	// 試合中は隠れる時間や入口の演出が進んでいるので、待たずに明ける。
 	// マップを読み直して着いたときは、部屋にいる全員のキャラがそろい、その最初の重い描画が閉じた幕の裏で
 	// 済むまで待ち、幕は一度だけ開く（開きはじめたら、キャラが遅れて届いても閉じ直さない）。
+	// 着いたときの幕が閉じきって画面に出たら（描いた次のフレーム）、止めていた見た目とマイクを始めてよい。
+	// 部屋に入るとき以外（試合への移動など）は止めない。
+	if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>(); Gate && Gate->IsHeld())
+	{
+		const bool bJoinLobby = !Match || (Match->Phase == ETBPhase::Lobby && !Match->bTravelPending);
+		if (ClosedSeenFrame == 0 && Screen && !MovieScreen.IsValid() && Screen->GetArrivalClosed() >= .5f) ClosedSeenFrame = GFrameCounter;
+		const bool bShown = ClosedSeenFrame > 0 && GFrameCounter > ClosedSeenFrame;
+		if (!bJoinLobby || bShown || ArrivalCloseAt <= 0. || Now - LoadedAt > Settings->SettleWaitSeconds) Gate->Release();
+	}
 	const bool bArrival = ArrivalCloseAt > 0.;
 	const bool bOpening = Screen && Screen->GetExit() > 0.f;
 	if (bCover || bPlaying || !Overlay || !Screen || (bOpening && !bArrival)) SettleFrom = 0;
@@ -512,7 +534,9 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	}
 	// A fast GameState update must not cut the film. The server reserves the stage's
 	// presentation window before starting the hiding clock, including for a slow guest.
-	const bool bMinimum = TravelShownAt > 0. && Now - TravelShownAt < Settings->MinimumTravelSeconds;
+	// 部屋に入ったときは、動画を流す長さは着いたときの幕が決めるので、最低上映時間を閉じた幕の裏で待たない。
+	const bool bJoinedLobby = ArrivalCloseAt > 0. && Match && Match->Phase == ETBPhase::Lobby && !Match->bTravelPending;
+	const bool bMinimum = TravelShownAt > 0. && !bJoinedLobby && Now - TravelShownAt < Settings->MinimumTravelSeconds;
 	if (bCover || bMinimum)
 	{
 		ExitBeganAt = 0.;

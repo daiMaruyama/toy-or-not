@@ -95,8 +95,12 @@ private:
 	// マップを読み直していて、読み終わったあと自分のキャラを待っているか。
 	bool bHardLoad = false;
 	double LoadedAt = 0;
-	// マップを読み終えて、出口の幕を閉じはじめた時刻。0は閉じはじめていない。
+	// マップを読み終えたあと、出口の幕を閉じはじめる時刻。0は閉じない。
 	double ArrivalCloseAt = 0;
+	// 着いたときの幕が閉じきって描かれたフレーム。0はまだ。
+	uint64 ClosedSeenFrame = 0;
+	// 全員の見た目がそろってから、重くないフレームが続いた数。
+	int32 LightFrames = 0;
 	// Wall time shared by native playback and its game-viewport handoff. Zero outside a real travel.
 	double TravelShownAt = 0;
 	double ExitBeganAt = 0;

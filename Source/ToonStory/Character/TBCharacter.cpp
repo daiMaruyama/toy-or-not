@@ -33,6 +33,9 @@
 #include "Data/TBCharacterData.h"
 #include "Data/TBRuleData.h"
 #include "Core/TBGameHelpers.h"
+#include "Core/TBLobbyArrivalGate.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/ChildActorComponent.h"
@@ -605,7 +608,35 @@ void ATBCharacter::ApplyState()
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_GameTraceChannel1, Toy ? ECR_Block : ECR_Ignore);
 	ApplyComfortBody(Toy);
 	UpdateAppearance(Toy);
-	UClass* Look = !Toy && GetNetMode() != NM_DedicatedServer ? ToyPlayerInfo->HumanAppearance.LoadSynchronous() : nullptr;
+	UClass* Look = nullptr;
+	if (!Toy && GetNetMode() != NM_DedicatedServer)
+	{
+		const TSoftClassPtr<AActor>& Wanted = ToyPlayerInfo->HumanAppearance;
+		auto* Gate = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>() : nullptr;
+		if (Gate && Gate->IsHeld())
+		{
+			// 止められている間は素材だけ非同期で読み、付けるのは許されてから。
+			if (!Wanted.IsNull() && !Wanted.Get() && LookLoadPath != Wanted.ToSoftObjectPath())
+			{
+				LookLoadPath = Wanted.ToSoftObjectPath();
+				LookLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(LookLoadPath);
+			}
+			if (!ArrivalGateHandle.IsValid())
+				ArrivalGateHandle = Gate->OnReleased.AddWeakLambda(this, [this, Gate]()
+				{
+					Gate->OnReleased.Remove(ArrivalGateHandle);
+					ArrivalGateHandle.Reset();
+					ApplyState();
+				});
+			Look = HumanVisual->GetChildActorClass();
+		}
+		else
+		{
+			Look = Wanted.LoadSynchronous();
+			LookLoad.Reset();
+			LookLoadPath.Reset();
+		}
+	}
 	if (HumanVisual->GetChildActorClass() != Look)
 	{
 		RestoreEmoteHair();
@@ -709,6 +740,13 @@ void ATBCharacter::ApplyState()
 	}
 	ApplyComfortMovement(Toy);
 	bWasPhysicsLocked = PhysicsLocked;
+}
+
+bool ATBCharacter::HasHumanLook() const
+{
+	const auto* Info = TBPS();
+	if (!Info || Info->Team == ETBTeam::Toy || GetNetMode() == NM_DedicatedServer || Info->HumanAppearance.IsNull()) return true;
+	return HumanVisual->GetChildActorClass() && HumanVisual->GetChildActorClass() == Info->HumanAppearance.Get();
 }
 
 void ATBCharacter::OnRep_PlayerState()

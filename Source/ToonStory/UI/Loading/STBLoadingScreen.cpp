@@ -285,10 +285,10 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 {
 	const auto* Settings = GetDefault<UTBLoadingScreenSettings>();
 	const double Now = FPlatformTime::Seconds();
-	// 着いたときの幕は、最後に描いた位置から進める。画面が止まっても、明けたときに閉じきった位置へ飛ばない。
+	// 着いたときの幕は、閉じはじめる時刻が来たら、最後に描いた位置から進める。画面が止まっても、明けたときに閉じきった位置へ飛ばない。
 	const double Closing = ArrivalCloseAt.Load();
 	float ShownExit = Exit;
-	if (Closing > 0.)
+	if (Closing > 0. && Now >= Closing)
 	{
 		const double Duration = Settings->FadeOutSeconds * .5;
 		const double Step = LastClosePaint > 0. ? FMath::Clamp(Now - LastClosePaint, 0., Duration / 6.) : 0.;
