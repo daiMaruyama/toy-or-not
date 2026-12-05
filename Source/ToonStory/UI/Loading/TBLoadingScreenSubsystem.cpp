@@ -6,8 +6,13 @@
 #include "TBLoadingScreenSettings.h"
 #include "Character/TBCharacter.h"
 #include "Core/TBController.h"
+#include "Core/TBGameMode.h"
+#include "Data/TBDataSettings.h"
+#include "Engine/AssetManager.h"
+#include "UI/TBHudLobby.h"
 #include "Core/TBGameState.h"
 #include "Core/TBLobbySettings.h"
+#include "Core/TBLobbyArrivalGate.h"
 #include "Core/TBPlayerState.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -112,6 +117,7 @@ void UTBLoadingScreenSubsystem::NotePreClientTravel(const FString& PendingURL, E
 	TravelFromWorld = GetGameInstance()->GetWorld();
 	bTravelSeamless = bSeamless;
 	ExitBeganAt = 0.;
+	BeginArrivalPreload();
 	if (TravelShownAt <= 0.) TravelShownAt = FPlatformTime::Seconds();
 	ShowOverlay();
 	if (Screen)
@@ -121,6 +127,35 @@ void UTBLoadingScreenSubsystem::NotePreClientTravel(const FString& PendingURL, E
 		// Blocking map loads start the native stream at frame zero. Reveal its poster until then.
 		Screen->SetMovieVisible(bSeamless || !bHadWorld || GIsEditor || !IsMoviePlayerEnabled());
 	}
+}
+
+void UTBLoadingScreenSubsystem::BeginArrivalPreload()
+{
+	if (ArrivalPreload.IsValid()) return;
+	const auto* Data = GetDefault<UTBDataSettings>();
+	TArray<FSoftObjectPath> Paths{Data->RuleData.ToSoftObjectPath(), Data->CharacterData.ToSoftObjectPath(),
+	                              FSoftObjectPath(ATBCharacter::HumanPosePath), FSoftObjectPath(UTBHudLobby::ClassPath),
+	                              // 髪を揺らしはじめるとき、エンジンのGroomがこの2つを同期で読む。
+	                              FSoftObjectPath(TEXT("/HairStrands/Emitters/StableSpringsSystem.StableSpringsSystem")),
+	                              FSoftObjectPath(TEXT("/HairStrands/Emitters/StableRodsSystem.StableRodsSystem"))};
+	const UClass* PawnClass = GetDefault<ATBGameMode>()->DefaultPawnClass;
+	if (const auto* Pawn = PawnClass ? Cast<ATBCharacter>(PawnClass->GetDefaultObject()) : nullptr)
+	{
+		Paths.Add(Pawn->ChildMesh.ToSoftObjectPath());
+		Paths.Add(Pawn->ChildAnimation.ToSoftObjectPath());
+	}
+	Paths.RemoveAll([](const FSoftObjectPath& Path) { return Path.IsNull(); });
+	ArrivalPreload = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
+}
+
+void UTBLoadingScreenSubsystem::ReleaseArrivalPreload()
+{
+	if (ArrivalPreload.IsValid()) ArrivalPreload->ReleaseHandle();
+	ArrivalPreload.Reset();
+	// 到着が終わるか失敗したら、見た目とマイクを止めたままにしない。
+	if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>()) Gate->Release();
+	ClosedSeenFrame = 0;
+	LightFrames = 0;
 }
 
 bool UTBLoadingScreenSubsystem::ShouldCreateSubsystem(UObject* Outer) const
@@ -160,6 +195,7 @@ void UTBLoadingScreenSubsystem::Deinitialize()
 {
 	GetGameInstance()->OnNotifyPreClientTravel().Remove(PreClientTravelHandle);
 	FCoreUObjectDelegates::PreLoadMapWithContext.Remove(PreLoadHandle);
+	ReleaseArrivalPreload();
 	FWorldDelegates::OnSeamlessTravelTransition.RemoveAll(this);
 	PendingDeparture.Unbind();
 	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadHandle);
@@ -264,6 +300,25 @@ void UTBLoadingScreenSubsystem::PostLoadMap(UWorld* World)
 	if (!bHardLoad) return;
 	LoadedAt = FPlatformTime::Seconds();
 	ShowOverlay();
+	// MoviePlayerの絵は、このあとの最初の描画で止まる。今の位置へ先にSeekしておき、引き継いだらそこから続ける。
+	if (Screen && MovieScreen && NativeFilmStartedAt > 0.)
+	{
+		Screen->PrepareResume(LoadedAt - NativeFilmStartedAt);
+		Screen->HoldNativeFrame(*MovieScreen);
+	}
+	// 部屋に入ったときは、動画を少し流してから出口の幕を閉じる。ほかの参加者の見た目とマイクの起動は、閉じきった幕の裏で行う。
+	// 部屋を作ったときは誰も届かないので閉じず、最低表示時間まで動画を見せる。
+	if (MovieScreen && World->GetNetMode() == NM_Client)
+	{
+		if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>()) Gate->Hold();
+		ClosedSeenFrame = 0;
+		LightFrames = 0;
+		// 準備が早く終わっても、動画が見えはじめてから2秒は流す。
+		constexpr double JoinFilmSeconds = 2.;
+		ArrivalCloseAt = FMath::Max(LoadedAt, (NativeFilmStartedAt > 0. ? NativeFilmStartedAt : LoadedAt) + JoinFilmSeconds);
+		MovieScreen->BeginArrivalClose(ArrivalCloseAt);
+		if (Screen) Screen->BeginArrivalClose(ArrivalCloseAt);
+	}
 }
 
 void UTBLoadingScreenSubsystem::Failed(UWorld* World, UNetDriver*, ENetworkFailure::Type, const FString&)
@@ -280,6 +335,7 @@ void UTBLoadingScreenSubsystem::EndFailedTravel(UWorld* World)
 {
 	// A failed map handoff can report a null world after this context has lost its old one.
 	if (World ? World->GetGameInstance() != GetGameInstance() : GetGameInstance()->GetWorld() != nullptr) return;
+	ReleaseArrivalPreload();
 	TravelDestMap.Reset();
 	StopMovie();
 	NativeFilmStartedAt = 0.;
@@ -330,6 +386,8 @@ void UTBLoadingScreenSubsystem::RemoveOverlay()
 	OverlayViewport.Reset();
 	// Keep this game's decoder and render resource alive across world teardown, and pause while hidden.
 	if (Screen) Screen->SetMovieVisible(false);
+	ReleaseArrivalPreload();
+	ArrivalCloseAt = 0.;
 	LabelReturning = -1;
 }
 
@@ -353,6 +411,32 @@ bool UTBLoadingScreenSubsystem::AppearancesReady(UWorld* World)
 	for (TActorIterator<ATBCharacter> It(World); It; ++It)
 		if (!It->HasAppearance()) return false;
 	return true;
+}
+
+// 部屋にいる全員のキャラが届いて見た目が決まり、そのフレームが重くないか。
+bool UTBLoadingScreenSubsystem::ArrivalReady(UWorld* World, float DeltaTime)
+{
+	const auto* State = World ? World->GetGameState<ATBGameState>() : nullptr;
+	bool bAll = State != nullptr;
+	if (State)
+	{
+		for (const APlayerState* Player : State->PlayerArray)
+		{
+			bool bFound = false;
+			for (TActorIterator<ATBCharacter> It(World); It && !bFound; ++It)
+				bFound = It->GetPlayerState() == Player && It->HasAppearance() && It->HasHumanLook();
+			if (!bFound)
+			{
+				bAll = false;
+				break;
+			}
+		}
+	}
+	const auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>();
+	if (Gate && Gate->IsHeld()) bAll = false;
+	// 見た目を付けたあと、初めて描くフレームが1〜2回重い。それを過ぎて重くないフレームが続いてから開く。
+	LightFrames = bAll && DeltaTime < .1f ? LightFrames + 1 : 0;
+	return LightFrames >= 3;
 }
 
 void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
@@ -413,6 +497,7 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 		if (MovieScreen && Screen)
 		{
 			Screen->ContinueFilmReveal(*MovieScreen);
+			Screen->ContinueArrivalClose(*MovieScreen);
 			Screen->SetMovieVisible(true, NativeFilmStartedAt);
 			NativeFilmStartedAt = 0.;
 			MovieScreen.Reset();
@@ -427,15 +512,31 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	}
 	// みんなの見た目が決まれば、動画の再生位置にかかわらずゲームに戻る。
 	// 試合中は隠れる時間や入口の演出が進んでいるので、待たずに明ける。
-	if (bCover || bPlaying || !Overlay || !Screen || Screen->GetExit() > 0.f) SettleFrom = 0;
-	else
+	// マップを読み直して着いたときは、部屋にいる全員のキャラがそろい、その最初の重い描画が閉じた幕の裏で
+	// 済むまで待ち、幕は一度だけ開く（開きはじめたら、キャラが遅れて届いても閉じ直さない）。
+	// 着いたときの幕が閉じきって画面に出たら（描いた次のフレーム）、止めていた見た目とマイクを始めてよい。
+	// 部屋に入るとき以外（試合への移動など）は止めない。
+	if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>(); Gate && Gate->IsHeld())
+	{
+		const bool bJoinLobby = !Match || (Match->Phase == ETBPhase::Lobby && !Match->bTravelPending);
+		if (ClosedSeenFrame == 0 && Screen && !MovieScreen.IsValid() && Screen->GetArrivalClosed() >= .5f) ClosedSeenFrame = GFrameCounter;
+		const bool bShown = ClosedSeenFrame > 0 && GFrameCounter > ClosedSeenFrame;
+		if (!bJoinLobby || bShown || ArrivalCloseAt <= 0. || Now - LoadedAt > Settings->SettleWaitSeconds) Gate->Release();
+	}
+	const bool bArrival = ArrivalCloseAt > 0.;
+	const bool bOpening = Screen && Screen->GetExit() > 0.f;
+	if (bCover || bPlaying || !Overlay || !Screen || (bOpening && !bArrival)) SettleFrom = 0;
+	else if (!bOpening)
 	{
 		if (SettleFrom <= 0) SettleFrom = Now;
-		if (Now - SettleFrom < Settings->SettleWaitSeconds && !AppearancesReady(World)) bCover = true;
+		const bool bReady = bArrival ? ArrivalReady(World, DeltaTime) : AppearancesReady(World);
+		if (Now - SettleFrom < Settings->SettleWaitSeconds && !bReady) bCover = true;
 	}
 	// A fast GameState update must not cut the film. The server reserves the stage's
 	// presentation window before starting the hiding clock, including for a slow guest.
-	const bool bMinimum = TravelShownAt > 0. && Now - TravelShownAt < Settings->MinimumTravelSeconds;
+	// 部屋に入ったときは、動画を流す長さは着いたときの幕が決めるので、最低上映時間を閉じた幕の裏で待たない。
+	const bool bJoinedLobby = ArrivalCloseAt > 0. && Match && Match->Phase == ETBPhase::Lobby && !Match->bTravelPending;
+	const bool bMinimum = TravelShownAt > 0. && !bJoinedLobby && Now - TravelShownAt < Settings->MinimumTravelSeconds;
 	if (bCover || bMinimum)
 	{
 		ExitBeganAt = 0.;
@@ -459,7 +560,12 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	ShowOverlay();
 	// Start on the first ready frame. The same wall-time duration is used by the server
 	// to reserve the full toy hiding countdown after the last curtain pass.
-	if (ExitBeganAt <= 0.) ExitBeganAt = Now;
+	if (ExitBeganAt <= 0.)
+	{
+		// 着いたときに閉じはじめた幕は、閉じている途中の位置から続けて開く（閉じ直さない）。
+		ExitBeganAt = ArrivalCloseAt > 0. ? Now - Screen->GetArrivalClosed() * Settings->FadeOutSeconds : Now;
+		ReleaseArrivalPreload();
+	}
 	const float Exit = Settings->FadeOutSeconds > 0.f ? float(Now - ExitBeganAt) / Settings->FadeOutSeconds : 1.f;
 	Screen->SetExit(Exit);
 	if (Exit >= 1.f)

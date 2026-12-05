@@ -1220,10 +1220,20 @@ bool FTBToyFallTest::RunTest(const FString&)
 		const FRotator StandingLook = Controller->GetControlRotation();
 		FMinimalViewInfo FallenView;
 		Toy->CalcCamera(.016f, FallenView);
-		TestTrue(TEXT("The fallen toy looks straight up"), FallenView.Rotation.Vector().Equals(FVector::UpVector, .001));
+		TestTrue(TEXT("The fallen toy looks at the ceiling, or at the floor when it lies face down"),
+		    FallenView.Rotation.Vector().Equals(Teddy ? FVector::DownVector : FVector::UpVector, .001));
 		const FVector BeforeStanding = Toy->GetActorLocation();
-		Toy->CrouchReleased(); Move->PerformMovement(.016f); Toy->Tick(.2f);
+		Toy->CrouchReleased(); Move->PerformMovement(.016f); Toy->Tick(.1f);
 		TestFalse(TEXT("Releasing the held action stands up"), Toy->IsToyFallen() || Move->bWantsToCrouch);
+		// 起き上がる途中の視点は、倒れたときの向きと元の向きのあいだを通る。
+		FMinimalViewInfo RisingView;
+		Toy->CalcCamera(.016f, RisingView);
+		const float FallenPitch = Teddy ? -90.f : 90.f;
+		const float Rising = RisingView.Rotation.Pitch;
+		TestTrue(TEXT("The view turns with the body while getting up"),
+		    (Rising - StandingLook.Pitch) * (FallenPitch - StandingLook.Pitch) > 0.f &&
+		    FMath::Abs(Rising - StandingLook.Pitch) > 10.f && FMath::Abs(FallenPitch - Rising) > 10.f);
+		Toy->Tick(.1f);
 		FMinimalViewInfo StandingView;
 		Toy->CalcCamera(.016f, StandingView);
 		TestTrue(TEXT("Standing restores the original look direction"), StandingView.Rotation.Equals(StandingLook, .01));
@@ -1258,14 +1268,45 @@ bool FTBToyFallTest::RunTest(const FString&)
 		Move->MoveAutonomous(0.f, .016f, FSavedMove_Character::FLAG_WantsToCrouch, FVector(1000, 0, 0));
 		TestFalse(TEXT("A frozen standing toy cannot start falling through compressed flags"), Toy->bIsCrouched || Move->bWantsToCrouch);
 		ThawAndLand();
+		// 倒れたまま人間側に移っても、人間の視点を倒れたままにしない。
+		ReplicateStance(true, false);
+		ProxyPlayer->Team = ETBTeam::Human; Proxy->RefreshToyPresentation();
+		TestEqual(TEXT("Switching to the human side clears the fallen view"), Proxy->GetFallenAlpha(), 0.f);
+		ProxyPlayer->Team = ETBTeam::Toy; Proxy->RefreshToyPresentation(); ReplicateStance(false, false);
 
 	}
+	Player->ToyState = ETBToyState::Boxed; Toy->ApplyState(); Move->SetMovementMode(MOVE_Walking);
+	Toy->CrouchPressed(); Move->Crouch(false);
+	TestTrue(TEXT("A stored toy can lie down while ordinary interactions stay locked"), Toy->IsToyFallen() && !Toy->CanAct());
+	Toy->CrouchReleased(); Move->UnCrouch(false);
+	TestFalse(TEXT("Releasing crouch stands a stored toy back up"), Toy->IsToyFallen());
+	Player->ToyState = ETBToyState::Free; Toy->ApplyState(); Move->SetMovementMode(MOVE_Walking);
 	Toy->CrouchPressed(); Move->Crouch(false);
 	State->Phase = ETBPhase::Results; State->Winner = ETBWinner::Toys; State->bVehicleEscapeResult = false;
 	Toy->ApplyState(); Toy->Tick(.2f);
-	TestTrue(TEXT("A fallen winner without a vehicle stands up and can celebrate in Results"),
-	    !Toy->bIsCrouched && !Move->bWantsToCrouch && !Toy->IsMovementLocked() &&
-	    Move->GetMaxSpeed() > 0 && Toy->EmoteGameplayEligible());
+	TestTrue(TEXT("Winning while holding Ctrl preserves the fallen pose"), Toy->IsToyFallen());
+	Toy->CrouchReleased(); Move->UnCrouch(false); Toy->Tick(.25f);
+	TestTrue(TEXT("Releasing Ctrl lets the winner move and emote again"),
+	    !Toy->IsToyFallen() && !Toy->IsMovementLocked() && Move->GetMaxSpeed() > 0 && Toy->EmoteGameplayEligible());
+	Move->SetMovementMode(MOVE_Walking);
+	Toy->CrouchPressed();
+	TestTrue(TEXT("A fresh Ctrl press is accepted in the celebration"), Move->bWantsToCrouch);
+	Move->Crouch(false); Toy->Tick(.25f); Toy->Tick(.25f);
+	TestTrue(TEXT("Result updates retain the winner's visible fallen pose"),
+	    Toy->IsToyFallen() && !Toy->ToyVisual->GetRelativeRotation().IsNearlyZero(.01));
+	State->bVehicleEscapeResult = true;
+	State->EscapedPlayers.Add(Player);
+	Toy->ApplyState(); Move->SetMovementMode(MOVE_Walking);
+	Toy->CrouchReleased(); Move->UnCrouch(false);
+	Toy->CrouchPressed();
+	TestTrue(TEXT("A vehicle escape winner can fall after disembarking"), Move->bWantsToCrouch);
+	State->EscapedPlayers.RemoveSingleSwap(Player); Toy->ApplyState();
+	Toy->CrouchPressed();
+	TestFalse(TEXT("A toy spectating the vehicle escape stays upright"), Move->bWantsToCrouch || Toy->IsToyFallen());
+	State->Winner = ETBWinner::Humans; Toy->ApplyState();
+	Toy->CrouchPressed();
+	TestFalse(TEXT("Spectating toys cannot fall during the other team's celebration"),
+	    Move->bWantsToCrouch || Toy->IsToyFallen());
 	State->Phase = ETBPhase::Playing; State->Winner = OriginalWinner; State->bVehicleEscapeResult = OriginalVehicleResult;
 	Toy->ApplyState();
 	Toy->CrouchPressed(); Move->Crouch(false);

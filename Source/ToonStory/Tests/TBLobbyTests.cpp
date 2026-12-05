@@ -9,6 +9,8 @@
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/ScopeExit.h"
+#include "UI/TBHudLobby.h"
+#include "UI/TBHudStagePicker.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBLobbyCountsTest, "ToonStory.Lobby.Counts",
                                  EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
@@ -30,6 +32,36 @@ bool FTBLobbyCountsTest::RunTest(const FString& Parameters)
 	auto* State = World->GetGameState<ATBGameState>();
 	auto* Host = Cast<ATBController>(World->GetFirstPlayerController());
 	if (!TestNotNull(TEXT("State"), State) || !TestNotNull(TEXT("Host"), Host)) return false;
+	auto* Lobby = UTBHudLobby::Create(Host);
+	auto* Picker = UTBHudStagePicker::Create(Host);
+	if (!TestNotNull(TEXT("Lobby widget"), Lobby) || !TestNotNull(TEXT("Stage widget"), Picker)) return false;
+	auto CheckShown = [this](UUserWidget* Widget, FName Name, bool bExpected)
+	{
+		const UWidget* Button = Widget->GetWidgetFromName(Name);
+		if (TestNotNull(*Name.ToString(), Button))
+			TestEqual(*Name.ToString(), Button->GetVisibility() != ESlateVisibility::Collapsed, bExpected);
+	};
+	for (bool bIsHost : {false, true, false})
+	{
+		FTBHudLobbyView LobbyView;
+		LobbyView.bHost = bIsHost;
+		LobbyView.bHasLocal = true;
+		Lobby->Show(nullptr, LobbyView);
+		CheckShown(Lobby, TEXT("StartButton"), bIsHost);
+		CheckShown(Lobby, TEXT("SettingsButton"), true);
+		CheckShown(Lobby, TEXT("ReadyButton"), true);
+
+		FTBHudStageView StageView;
+		StageView.bHost = bIsHost;
+		StageView.bNPCOn = true;
+		StageView.bTeamEnabled = true;
+		Picker->Show(nullptr, StageView);
+		for (const TCHAR* Name : {TEXT("NextStageButton"), TEXT("PreviousStageButton"), TEXT("LessTimeButton"),
+		     TEXT("MoreItemsButton"), TEXT("NPCOnButton"), TEXT("MoreNPCToysButton"), TEXT("CancelButton")})
+			CheckShown(Picker, Name, bIsHost);
+		CheckShown(Picker, TEXT("HumanButton"), true);
+		CheckShown(Picker, TEXT("SaveButton"), true);
+	}
 	auto Check = [&](int32 Humans, int32 Toys)
 	{
 		TestEqual(TEXT("Children count"), State->Settings.Humans, Humans);

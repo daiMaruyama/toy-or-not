@@ -11,6 +11,7 @@
 #include "GamePlay/TBPickup.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "Engine/Texture2D.h"
 #include "Engine/LevelStreaming.h"
 #include "EngineUtils.h"
 #include "Engine/Engine.h"
@@ -28,8 +29,12 @@ namespace
 	};
 	// ロビーでの表示・上限。実際のアイテム数はステージ到着時に再確認する。
 	// IDs survive saved selections; retired IDs and invalid values fall back to the retained Demo.
-	constexpr FStageDefinition Stages[] = {{TBLobbySettings::DemoStageId, TEXT("/Game/Maps/TB_ToyWorldDemoExpanded"), TEXT("Stage.Demo"), 10},
-	                                       {TBLobbySettings::HouseStageId, TEXT("/Game/Maps/TB_StylizedHouse"), TEXT("Stage.House"), 8}};
+	constexpr FStageDefinition Stages[] = {
+	    {TBLobbySettings::DemoStageId, TEXT("/Game/Maps/TB_ToyWorldDemoExpanded"), TEXT("Stage.Demo"), 10},
+	    {TBLobbySettings::HouseStageId, TEXT("/Game/Maps/TB_StylizedHouse"), TEXT("Stage.House"), 8},
+	    {24, TEXT("/Game/Maps/TB_MapleHouse"), TEXT("Stage.MapleHouse"), 8},
+	    {25, TEXT("/Game/Maps/TB_CornerFlat"), TEXT("Stage.CornerFlat"), 8},
+	    {26, TEXT("/Game/Maps/TB_MapleAttic"), TEXT("Stage.MapleAttic"), 8}};
 	const FStageDefinition* FindStage(int32 Index)
 	{
 		for (const auto& Stage : Stages) if (Stage.Id == Index) return &Stage;
@@ -71,6 +76,32 @@ void UTBLobbySettings::Deinitialize()
 const TCHAR* TBLobbySettings::StagePath(int32 Index)
 {
 	return Index == RandomStageId ? nullptr : FindStage(Index)->Path;
+}
+bool TBLobbySettings::IsPlayableStageId(int32 Index)
+{
+	return FindStage(Index)->Id == Index;
+}
+int32 TBLobbySettings::StagePageCount()
+{
+	return UE_ARRAY_COUNT(Stages) + 1;
+}
+int32 TBLobbySettings::StagePage(int32 Index)
+{
+	return Index == RandomStageId ? StagePageCount() : int32(FindStage(Index) - Stages) + 1;
+}
+int32 TBLobbySettings::AdjacentStage(int32 Index, int32 Direction)
+{
+	const int32 Count = StagePageCount();
+	const int32 Page = (StagePage(Index) - 1 + FMath::Sign(Direction) + Count) % Count;
+	return Page == Count - 1 ? RandomStageId : Stages[Page].Id;
+}
+TSoftObjectPtr<UTexture2D> TBLobbySettings::StagePreview(int32 Index)
+{
+	if (Index == RandomStageId) return {};
+	const FString Suffix = FString(FindStage(Index)->NameKey).RightChop(6);
+	const FString Asset = TEXT("T_UI_StagePreview_") + Suffix;
+	const FString Path = TEXT("/Game/UI/Designer/Imported/") + Asset + TEXT(".") + Asset;
+	return TSoftObjectPtr<UTexture2D>(FSoftObjectPath(Path));
 }
 bool TBLobbySettings::IsStageAvailable(int32 Index)
 {

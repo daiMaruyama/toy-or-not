@@ -102,7 +102,7 @@ void ATBDummyToy::Tick(float DeltaSeconds)
 	}
 	else if (Holder)
 	{
-		TBToyPresentation::Grip(Visual, Holder->GetCarryGripLocation(), GripCache);
+		TBToyPresentation::Grip(Visual, Holder, GripCache);
 	}
 	if (SettleFrames > 0 && --SettleFrames == 0)
 	{

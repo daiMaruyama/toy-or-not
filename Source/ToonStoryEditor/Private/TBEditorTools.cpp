@@ -3,9 +3,14 @@
 #include "Editor.h"
 #include "ContentBrowserModule.h"
 #include "IContentBrowserSingleton.h"
+#include "Engine/Level.h"
+#include "Engine/LevelStreaming.h"
 #include "Engine/SkeletalMesh.h"
+#include "GamePlay/TBBoxEscapeCourse.h"
+#include "LevelUtils.h"
 #include "Misc/MessageDialog.h"
 #include "ScopedTransaction.h"
+#include "Streaming/LevelStreamingDelegates.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "ToolMenus.h"
 
@@ -15,6 +20,29 @@ namespace
 {
 	const FName OwnerName(TEXT("ToonStoryEditorTools"));
 	FDelegateHandle StartupHandle;
+	FDelegateHandle BoxRoomLoadHandle;
+
+	void RestoreBoxRoomLocalSpace(UWorld* World, const ULevelStreaming* Stream, ULevel* Level,
+	    ELevelStreamingState Previous, ELevelStreamingState Current)
+	{
+		if (!World || World->WorldType != EWorldType::PIE || Current != ELevelStreamingState::LoadedNotVisible ||
+		    (Previous != ELevelStreamingState::Unloaded && Previous != ELevelStreamingState::Loading) ||
+		    !Level || !Level->bAlreadyMovedActors || !Level->GetPackage()->HasAnyPackageFlags(PKG_NewlyCreated)) return;
+
+		const FName RoomPackage = GetDefault<ATBBoxEscapeCourse>()->FinalSupportLevelPackage;
+		if (FName(*UWorld::RemovePIEPrefix(Level->GetPackage()->GetName())) != RoomPackage) return;
+		const ULevelStreaming* Source = FLevelUtils::FindStreamingLevel(GEditor->GetEditorWorldContext().World(), RoomPackage);
+		if (!Source || !Source->GetLoadedLevel() || Source->LevelTransform.Equals(Stream->LevelTransform)) return;
+
+		// DuplicateWorldForPIE copies the editor placement and bAlreadyMovedActors.
+		// Restore local coordinates before AddToWorld applies the destination's placement.
+		const FTransform ToLocal = Source->LevelTransform.Inverse();
+		FLevelUtils::FApplyLevelTransformParams Params(Level, ToLocal);
+		Params.bSetRelativeTransformDirectly = true;
+		Params.bDoPostEditMove = false;
+		FLevelUtils::ApplyLevelTransform(Params);
+		Level->bAlreadyMovedActors = false;
+	}
 
 	void OpenAsset(const TCHAR* Path)
 	{
@@ -109,11 +137,13 @@ class FToonStoryEditorModule : public IModuleInterface
 public:
 	void StartupModule() override
 	{
+		BoxRoomLoadHandle = FLevelStreamingDelegates::OnLevelStreamingStateChanged.AddStatic(&RestoreBoxRoomLocalSpace);
 		StartupHandle =
 		    UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateStatic(&RegisterMenus));
 	}
 	void ShutdownModule() override
 	{
+		FLevelStreamingDelegates::OnLevelStreamingStateChanged.Remove(BoxRoomLoadHandle);
 		UToolMenus::UnRegisterStartupCallback(StartupHandle);
 		UToolMenus::UnregisterOwner(OwnerName);
 	}

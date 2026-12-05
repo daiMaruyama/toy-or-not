@@ -35,7 +35,7 @@ namespace
 
 const TArray<FName>& TB::Keys::All()
 {
-	static const TArray<FName> Names = {MoveForward, MoveBack, MoveLeft, MoveRight, Jump, EmoteWave, EmoteCheer, EmoteDance, EmoteSurprise, EmoteHairDisappear, HumanCrouch, HumanInteract,
+	static const TArray<FName> Names = {MoveForward, MoveBack, MoveLeft, MoveRight, Jump, PushToTalk, EmoteWave, EmoteCheer, EmoteDance, EmoteSurprise, EmoteHairDisappear, HumanCrouch, HumanInteract,
 	                                    HumanDrop, HumanGaze, ToyFall, ToySprint, ToyInteract, ToyPush, ToyTaunt, LobbyReady, LobbyStart, ResultsNext};
 	return Names;
 }
@@ -52,6 +52,7 @@ const TArray<TB::FKeySection>& TB::KeySections()
 	      {Keys::MoveLeft, TBText::String(TEXT("Keys.Action.Common_Move_Left"))},
 	      {Keys::MoveRight, TBText::String(TEXT("Keys.Action.Common_Move_Right"))},
 	      {Keys::Jump, TBText::String(TEXT("Keys.Action.Common_Jump"))},
+	      {Keys::PushToTalk, TBText::String(TEXT("Keys.Action.Common_PushToTalk"))},
 	      {Keys::EmoteWave, TBText::String(TEXT("Keys.Action.Common_EmoteWave"))},
 	      {Keys::EmoteCheer, TBText::String(TEXT("Keys.Action.Common_EmoteCheer"))},
 	      {Keys::EmoteDance, TBText::String(TEXT("Keys.Action.Common_EmoteDance"))},

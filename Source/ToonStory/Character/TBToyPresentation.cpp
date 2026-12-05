@@ -649,7 +649,19 @@ void TBToyPresentation::GroundFallen(UChildActorComponent* Visual, float FloorZ,
 	Visual->AddWorldOffset(FVector(0, 0, FloorZ - ToWorld.GetLocation().Z - Cache.BottomOffset));
 }
 
-void TBToyPresentation::Grip(UChildActorComponent* Visual, const FVector& HandPosition, FTBGripCache& Cache)
+static bool IsPlushBear(const USkeletalMeshComponent* Part)
+{
+	static const FName PlushMesh(TEXT("SK_TeddyBear"));
+	return Part->GetSkeletalMeshAsset() && Part->GetSkeletalMeshAsset()->GetFName() == PlushMesh;
+}
+
+static FVector CarryCenter(const ATBCharacter* Human, bool bPlush)
+{
+	const FVector Center = Human->GetCarryGripLocation();
+	return bPlush ? Center - Human->GetActorForwardVector() * 5.f + FVector::UpVector * 3.f : Center;
+}
+
+void TBToyPresentation::Grip(UChildActorComponent* Visual, const ATBCharacter* Human, FTBGripCache& Cache)
 {
 	if (!Visual || !Visual->GetChildActor())
 	{
@@ -657,7 +669,7 @@ void TBToyPresentation::Grip(UChildActorComponent* Visual, const FVector& HandPo
 	}
 	if (auto* Car = Cast<ATBToyCarVisual>(Visual->GetChildActor()))
 	{
-		Car->Grip(Visual, HandPosition);
+		Car->Grip(Visual, Human->GetCarryGripLocation());
 		return;
 	}
 	if (!Cache.Part.IsValid() || Cache.Part->GetOwner() != Visual->GetChildActor())
@@ -700,7 +712,7 @@ void TBToyPresentation::Grip(UChildActorComponent* Visual, const FVector& HandPo
 		const FVector Contact = Part->DoesSocketExist(TEXT("TB_CarryCenter"))
 		                            ? Part->GetSocketLocation(TEXT("TB_CarryCenter"))
 		                            : Part->GetSocketTransform(Cache.BodyBone).TransformPosition(Cache.ContactInBody);
-		Visual->AddWorldOffset(HandPosition - Contact);
+		Visual->AddWorldOffset(CarryCenter(Human, IsPlushBear(Part)) - Contact);
 	}
 }
 
@@ -726,12 +738,26 @@ bool TBToyPresentation::CarryContacts(const ATBCharacter* Human, FVector& Left, 
 			continue;
 		}
 		const FVector Center = Part->GetSocketLocation(TEXT("TB_CarryCenter"));
-		Left = Human->GetCarryGripLocation() + Part->GetSocketLocation(TEXT("TB_CarryLeft")) - Center;
-		Right = Human->GetCarryGripLocation() + Part->GetSocketLocation(TEXT("TB_CarryRight")) - Center;
-		// Slender figures need staggered hands so the two sets of fingers do not intersect in front.
-		const double Stagger = FMath::Clamp((12. - FVector::Distance(Left, Right)) * .6, 0., 3.);
-		Left.Z -= Stagger;
-		Right.Z += Stagger;
+		const bool bPlush = IsPlushBear(Part);
+		const FVector GripOrigin = CarryCenter(Human, bPlush);
+		Left = GripOrigin + Part->GetSocketLocation(TEXT("TB_CarryLeft")) - Center;
+		Right = GripOrigin + Part->GetSocketLocation(TEXT("TB_CarryRight")) - Center;
+		if (bPlush)
+		{
+			// Support the round body at the same depth and height with both palms.
+			const FVector Midpoint = (Left + Right) * .5;
+			const FVector Axis = Human->GetActorRightVector();
+			const FVector HalfSpan = Axis * (.5 * FMath::Abs(FVector::DotProduct(Right - Left, Axis)));
+			Left = Midpoint - HalfSpan;
+			Right = Midpoint + HalfSpan;
+		}
+		else
+		{
+			// Slender figures need staggered hands so the fingers do not intersect in front.
+			const double Stagger = FMath::Clamp((12. - FVector::Distance(Left, Right)) * .6, 0., 3.);
+			Left.Z -= Stagger;
+			Right.Z += Stagger;
+		}
 		// Keep the palm skin outside the torso; only the curled fingertips wrap around it.
 		Left -= Human->GetActorRightVector() * 1.2f;
 		Right += Human->GetActorRightVector() * 1.2f;

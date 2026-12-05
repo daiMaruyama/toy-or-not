@@ -9,6 +9,7 @@ class ATBHUD;
 class APlayerController;
 class UTBTitleChoice;
 class UTextBlock;
+class UImage;
 
 // ロビーに出す中身。HUD が毎フレーム集めて渡す。
 struct FTBHudLobbyView
@@ -43,6 +44,7 @@ class TOONSTORY_API UTBHudLobby : public UUserWidget
 {
 	GENERATED_BODY()
 public:
+	static constexpr const TCHAR* ClassPath = TEXT("/Game/UI/Designer/WBP_HudLobby.WBP_HudLobby_C");
 	// WBP_HudLobby から作る。WBP が読めないときは、エラーを記録して nullptr を返す。
 	static UTBHudLobby* Create(APlayerController* Owner);
 	void Show(ATBHUD* InOwner, const FTBHudLobbyView& View);
@@ -102,6 +104,8 @@ private:
 	TObjectPtr<UTextBlock> StageLabel;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UWidget> PreviewDemo;
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UImage> PreviewDemoImage;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UWidget> PreviewHouse;
 	UPROPERTY(Transient, meta = (BindWidget))

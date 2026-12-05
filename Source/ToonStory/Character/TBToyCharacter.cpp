@@ -46,6 +46,8 @@ void ATBToyCharacter::UpdateAppearance(bool bToy)
 		}
 		AppliedVisual.Reset();
 		FallenSupport = {};
+		// 人間の間は Tick で傾きを戻さないので、ここで立たせる。残すと人間の視点が倒れたままになる。
+		FallenAngle = 0;
 		// 人間のCarryAnchor補正は専用サーバーでも必要。
 		Super::UpdateAppearance(false);
 		return;
@@ -108,6 +110,12 @@ void ATBToyCharacter::UpdateAppearance(bool bToy)
 	bAppliedPause = bPause;
 }
 
+float ATBToyCharacter::GetFallenViewPitch() const
+{
+	// 体が前へ倒れるおもちゃ（テディ）は床を見る。仰向けと横倒しは天井を見る。
+	return TBToyPresentation::FallRotation(ToyVisual->GetChildActor(), 90.f).Pitch < 0.f ? -90.f : 90.f;
+}
+
 void ATBToyCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -123,7 +131,7 @@ void ATBToyCharacter::Tick(float DeltaSeconds)
 	if (FallenAngle <= .01f) FallenSupport = {};
 	if (Carrier)
 	{
-		TBToyPresentation::Grip(ToyVisual, Carrier->GetCarryGripLocation(), GripCache);
+		TBToyPresentation::Grip(ToyVisual, Carrier, GripCache);
 	}
 	const auto* Movement = GetCharacterMovement();
 	const bool bFrozenOnFloor = IsGazeFrozen() && Movement->CurrentFloor.IsWalkableFloor() &&

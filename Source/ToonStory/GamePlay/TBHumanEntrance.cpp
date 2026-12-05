@@ -1,5 +1,6 @@
 #include "TBHumanEntrance.h"
 #include "Components/SceneComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/TBGameState.h"
 #include "Core/TBGameHelpers.h"
@@ -9,10 +10,13 @@
 #include "Character/TBCharacterGeometry.h"
 #include "GameFramework/PlayerStart.h"
 #include "EngineUtils.h"
+#include "Net/UnrealNetwork.h"
 
 ATBHumanEntrance::ATBHumanEntrance()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = true;
+	bAlwaysRelevant = true;
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
 	ApproachStart = CreateDefaultSubobject<USceneComponent>(TEXT("ApproachStart"));
@@ -41,7 +45,39 @@ void ATBHumanEntrance::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	const auto* State = TB::GS(GetWorld());
-	SetPreparing(State && State->IsPreparing());
+	const bool Preparing = State && State->IsPreparing();
+	if (HasAuthority() && StairwellExtent.GetMin() > 0.)
+	{
+		const bool Active = State && State->Phase == ETBPhase::Playing && State->HidePreparation.bValid;
+		const bool Secure = !Preparing && (bHatchSecured || (Active && IsStairwellClear()));
+		if (Secure != bHatchSecured)
+		{
+			bHatchSecured = Secure;
+			ForceNetUpdate();
+		}
+	}
+	SetPreparing(Preparing || bHatchSecured);
+}
+
+bool ATBHumanEntrance::IsStairwellClear() const
+{
+	const UStaticMesh* Lid = DoorLeaf->GetStaticMesh();
+	if (!Lid) return false;
+	const FTransform RootTransform = Root->GetComponentTransform();
+	const FBox Stairwell = FBox(-StairwellExtent, StairwellExtent).TransformBy(RootTransform);
+	const FBox Opening = Lid->GetBoundingBox().TransformBy(ClosedDoorTransform * RootTransform).ExpandBy(4.);
+	for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
+	{
+		const FBox Body = It->GetCapsuleComponent()->Bounds.GetBox();
+		if (Stairwell.Intersect(Body) || Opening.Intersect(Body)) return false;
+	}
+	return true;
+}
+
+void ATBHumanEntrance::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ATBHumanEntrance, bHatchSecured);
 }
 
 ATBHumanEntrance* ATBHumanEntrance::Find(const UWorld* World)

@@ -67,11 +67,12 @@ void ATBGameState::ConfigureStageActors(ULevel* Level, UWorld* World)
 {
 	if (!Level || World != GetWorld()) return;
 	if (World->GetNetMode() != NM_DedicatedServer) ATBRoomLighting::ApplyStageLightRanges(*Level);
+	const auto PropSelection = TBPushableProps::SelectionForLevel(*Level);
 	for (AActor* Actor : Level->Actors)
 	{
 		auto* Prop = Cast<AStaticMeshActor>(Actor);
 		if (!Prop) continue;
-		const bool bInitialized = TBPushableProps::TryEnable(*Prop);
+		const bool bInitialized = TBPushableProps::TryEnable(*Prop, PropSelection);
 		auto* Part = Prop->GetStaticMeshComponent();
 		if (!Part || !Part->ComponentHasTag(TEXT("TBPushable"))) continue;
 		// World geometry still supports the prop. A character cannot use it as a moving floor.

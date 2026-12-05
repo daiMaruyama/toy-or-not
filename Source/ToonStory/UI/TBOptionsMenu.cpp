@@ -167,11 +167,12 @@ void UTBOptionsMenu::AddNote(int32 PageIndex, const FText& Text)
 	Pages[PageIndex]->AddChildToVerticalBox(Note);
 }
 
-void UTBOptionsMenu::AddHeading(int32 PageIndex, const FText& Text)
+UTBOptionLabel* UTBOptionsMenu::AddHeading(int32 PageIndex, const FText& Text)
 {
 	auto* Heading = CreateWidget<UTBOptionLabel>(this, HeadingClass);
 	Heading->SetText(Text);
 	Pages[PageIndex]->AddChildToVerticalBox(Heading);
+	return Heading;
 }
 
 UTBKeyRow* UTBOptionsMenu::AddKeyRow(int32 PageIndex, const FText& Label, FName MappingName)
@@ -188,6 +189,11 @@ UTBKeyRow* UTBOptionsMenu::AddKeyRow(int32 PageIndex, const FText& Label, FName 
 void UTBOptionsMenu::ShowPage(int32 Index)
 {
 	Page = FMath::Clamp(Index, 0, Pages.Num() - 1);
+	if (Page == TBOptionsPage::Audio)
+	{
+		SpeakerRefreshElapsed = 0.f;
+		RefreshSpeakerRows();
+	}
 	UTBPaperButton* const TabParts[] = {SettingsTab0, SettingsTab1, SettingsTab2, SettingsTab3};
 	for (int32 Other = 0; Other < PageRoots.Num(); ++Other)
 	{
@@ -363,6 +369,15 @@ void UTBOptionsMenu::RevertVideoMode()
 void UTBOptionsMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
+	if (bBuilt && Page == TBOptionsPage::Audio)
+	{
+		SpeakerRefreshElapsed += DeltaTime;
+		if (SpeakerRefreshElapsed >= .5f)
+		{
+			SpeakerRefreshElapsed = 0.f;
+			RefreshSpeakerRows();
+		}
+	}
 	if (!IsConfirming())
 	{
 		return;
