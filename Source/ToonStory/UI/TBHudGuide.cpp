@@ -9,7 +9,7 @@
 
 namespace
 {
-	void SetShown(UWidget* Widget, bool bShown)
+	void SetGuideShown(UWidget* Widget, bool bShown)
 	{
 		const ESlateVisibility Wanted = bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
 		if (Widget->GetVisibility() != Wanted) Widget->SetVisibility(Wanted);
@@ -26,11 +26,11 @@ void UTBHudGuideRow::NativeOnInitialized()
 void UTBHudGuideRow::Set(const FTBGuideLine& Line)
 {
 	if (!bLayoutReady) return;
-	SetShown(KeyCap, !Line.Key.IsEmpty());
+	SetGuideShown(KeyCap, !Line.Key.IsEmpty());
 	KeyText->SetText(FText::FromString(Line.Key));
 	LabelText->SetText(FText::FromString(Line.Text));
 	HoldText->SetText(TBText::Get(TEXT("Guide.Hold")));
-	SetShown(HoldText, Line.bHold);
+	SetGuideShown(HoldText, Line.bHold);
 	SetRenderOpacity(Line.bDim ? DimOpacity : 1.f);
 }
 
@@ -70,7 +70,7 @@ void UTBHudGuide::Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, TSu
 	{
 		UWidget* Child = Box->GetChildAt(Index);
 		const bool bUsed = Lines.IsValidIndex(Index);
-		SetShown(Child, bUsed);
+		SetGuideShown(Child, bUsed);
 		if (bUsed) Cast<UTBHudGuideRow>(Child)->Set(Lines[Index]);
 	}
 }
@@ -78,7 +78,7 @@ void UTBHudGuide::Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, TSu
 void UTBHudGuide::Show(const FTBGuideView& View)
 {
 	if (!bLayoutReady) return;
-	SetShown(this, true);
+	SetGuideShown(this, true);
 	VoiceLevel = View.VoiceLevel;
 	// 毎フレーム呼ばれるので、変わったときだけ入れ直す。言語やキーの割り当てが変われば、行の文字が変わって入れ直しになる。
 	if (!bHasShown || !(Shown == View))
@@ -88,18 +88,18 @@ void UTBHudGuide::Show(const FTBGuideView& View)
 		GuideTitleText->SetText(TBText::Get(TEXT("Guide.Title")));
 		Fill(RowBox, View.Lines, RowClass);
 		Fill(EmoteBox, View.Emotes, EmoteClass ? EmoteClass : RowClass);
-		SetShown(EmotePanel, !View.Emotes.IsEmpty());
+		SetGuideShown(EmotePanel, !View.Emotes.IsEmpty());
 		EmoteTitleText->SetText(TBText::Get(TEXT("Guide.Emote")));
 		HintKeyText->SetText(FText::FromString(TEXT("H")));
 		HintText->SetText(TBText::Get(View.bExpanded ? TEXT("Guide.HintBack") : TEXT("Guide.HintAll")));
 		TalkingText->SetText(TBText::Get(TEXT("Guide.Talking")));
-		SetShown(TalkingPanel, View.bTalking);
+		SetGuideShown(TalkingPanel, View.bTalking);
 	}
 }
 
 void UTBHudGuide::Hide()
 {
-	SetShown(this, false);
+	SetGuideShown(this, false);
 }
 
 void UTBHudGuide::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
