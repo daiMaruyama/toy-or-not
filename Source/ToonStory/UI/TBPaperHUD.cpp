@@ -660,6 +660,7 @@ UTBHudBlackout* ATBHUD::EnsureBlackoutWidget()
 void ATBHUD::BeginPlay()
 {
 	Super::BeginPlay();
+	LoadGuideTable();
 	PaperFont = TBPaper::Font(this);
 	HeadingFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
 }

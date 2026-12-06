@@ -1,0 +1,137 @@
+// Copyright (c) 2026 Mamodou. All Rights Reserved.
+
+#pragma once
+#include "CoreMinimal.h"
+#include "Engine/DataTable.h"
+#include "GameplayTagContainer.h"
+#include "NativeGameplayTags.h"
+#include "TBGuideRow.generated.h"
+
+class APlayerController;
+
+/** 操作ガイドの「濃くする条件」に使う状態の札。エディタの表では TB.Guide.State 以下から選べる。 */
+namespace TB::Guide::Tags
+{
+	TOONSTORY_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Carrying);
+	TOONSTORY_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(CanInteract);
+	TOONSTORY_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(BoxHasToy);
+	TOONSTORY_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Host);
+}
+
+UENUM(BlueprintType)
+enum class ETBGuideGroup : uint8
+{
+	// 操作の一覧の行
+	Main,
+	// エモートの札の中身
+	Emote
+};
+
+/** 今の場面。ガイドを出さない場面（観戦など）は None。 */
+UENUM(BlueprintType)
+enum class ETBGuideScene : uint8
+{
+	None,
+	Lobby,
+	Human,
+	Toy,
+	Box,
+	Results
+};
+
+/** 操作ガイドの表（DataTable）の1行。表に1行足せばガイドに出る。 */
+USTRUCT(BlueprintType)
+struct TOONSTORY_API FTBGuideRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	/** TB::Keys の名前（例 Human_Interact）。キー名は今の割り当てから出す。空なら下の固定キー。移動は Common_Move_Forward と書くと WASD のように4つをまとめて出す。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName Action;
+	/** Action が空のときだけ使う、割り当てを変えられないキー（例 Esc）。これも空なら札を出さず文言だけ。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FString FixedKey;
+	/** ja.csv / en.csv のキー（例 Keys.Action.Human_Gaze）。言語を切り替えると、その場で変わる。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	FName Text;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	ETBGuideGroup Group = ETBGuideGroup::Main;
+
+	/** 出す場面。複数に印を付けてよい。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bLobby = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bHuman = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bToy = false;
+	/** 箱の中（箱に入れられたおもちゃ） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bBox = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bResults = false;
+
+	/** 濃くする条件。この札があるときだけ濃く、無いときは薄く出す。空ならいつも濃い。条件は1つだけ（かつ・またはは無い）。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (Categories = "TB.Guide.State"))
+	FGameplayTag Condition;
+	/** H を押している間だけ出す */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bExpandedOnly = false;
+	/** 長押しの操作。「長押し」の小さな文字を添える。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bHold = false;
+	/** 小さい順に上から並べる */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	int32 Order = 0;
+
+	bool AppliesTo(ETBGuideScene Scene) const;
+};
+
+/** 画面に出す1行。キーと文言は今の割り当てと言語で解決済み。 */
+struct TOONSTORY_API FTBGuideLine
+{
+	// 空なら札を出さない。
+	FString Key;
+	FString Text;
+	bool bHold = false;
+	bool bDim = false;
+
+	bool operator==(const FTBGuideLine& Other) const
+	{
+		return Key == Other.Key && Text == Other.Text && bHold == Other.bHold && bDim == Other.bDim;
+	}
+};
+
+/** ガイドの WBP に渡す、今の場面と状態。 */
+struct TOONSTORY_API FTBGuideContext
+{
+	ETBGuideScene Scene = ETBGuideScene::None;
+	// 今の状態の札。行の「濃くする条件」はここにあるかどうかで決まる。
+	FGameplayTagContainer States;
+	// H を押している間。
+	bool bExpanded = false;
+	// 声を送っている最中（ATBController の送信の結果）。
+	bool bTalking = false;
+	// 0〜1 の本物の声の大きさ。まだ取れないので、負なら「揺れる動き」で代用する。
+	float VoiceLevel = -1.f;
+};
+
+struct TOONSTORY_API FTBGuideView
+{
+	TArray<FTBGuideLine> Lines;
+	TArray<FTBGuideLine> Emotes;
+	bool bExpanded = false;
+	bool bTalking = false;
+	float VoiceLevel = -1.f;
+
+	bool operator==(const FTBGuideView& Other) const
+	{
+		return Lines == Other.Lines && Emotes == Other.Emotes && bExpanded == Other.bExpanded &&
+		       bTalking == Other.bTalking && VoiceLevel == Other.VoiceLevel;
+	}
+};
+
+namespace TB::Guide
+{
+	/** 表から、今の場面・状態の行を選んで並べる。PC が null でもよい（キーは IMC の既定、文言は今の言語）。 */
+	TOONSTORY_API FTBGuideView Build(const UDataTable* Table, const APlayerController* PC, const FTBGuideContext& Context);
+}

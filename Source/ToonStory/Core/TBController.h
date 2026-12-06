@@ -195,6 +195,10 @@ private:
 	bool bInputModeInitialized = false;
 	double NoticeExpires = 0;
 	friend class FTBPushToTalkInputTest;
+public:
+	// 声を送っている最中か（UpdateVoiceTransmission の結果）。操作ガイドの「話している」表示に使う。
+	bool IsTransmittingVoice() const { return LastVoiceTransmission.Get(false); }
+private:
 	void TalkPressed();
 	void TalkReleased();
 	void UpdateVoiceTransmission();

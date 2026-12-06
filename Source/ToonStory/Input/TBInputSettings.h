@@ -66,6 +66,9 @@ public:
 	TSoftObjectPtr<UInputAction> MenuAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "次のプレイヤー"))
 	TSoftObjectPtr<UInputAction> ResultNextAction;
+	/** 操作ガイドを全部広げる（押している間）。アセット（IA_GuideExpand）はこれから作る。未設定の間は H キーを直接見る。 */
+	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "ガイドを広げる"))
+	TSoftObjectPtr<UInputAction> GuideExpandAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "手ふり"))
 	TSoftObjectPtr<UInputAction> EmoteWaveAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "よろこび"))

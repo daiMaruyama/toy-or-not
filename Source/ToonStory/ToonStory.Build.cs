@@ -28,6 +28,8 @@ public class ToonStory : ModuleRules
 			"SignalProcessing",
 			"AudioMixer",
 			"EnhancedInput",
+			// 操作ガイドの「濃くする条件」の札。
+			"GameplayTags",
 			"LevelSequence",
 			"MovieScene",
 			"UMG",

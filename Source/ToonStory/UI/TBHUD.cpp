@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBHUD.h"
+#include "ToonStory.h"
 #include "UI/TBGameViewportClient.h"
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPlayers.h"
@@ -9,6 +10,13 @@
 #include "UI/TBHudBlackout.h"
 #include "UI/TBHudGazeShade.h"
 #include "UI/TBHudGuides.h"
+#include "UI/TBHudGuide.h"
+#include "UI/TBGuideRow.h"
+#include "Engine/DataTable.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
+#include "InputCoreTypes.h"
+#include "GameplayTagContainer.h"
 #include "UI/TBHudLobby.h"
 #include "UI/TBHudStagePicker.h"
 #include "UI/TBHudMatchCues.h"
@@ -161,6 +169,7 @@ void ATBHUD::PostRender()
 	bLobbyWanted = false;
 	bStagePickerWanted = false;
 	bGuidesWanted = false;
+	bGuideWanted = false;
 	bGazeShadeWanted = false;
 	Super::PostRender();
 	if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
@@ -173,6 +182,7 @@ void ATBHUD::PostRender()
 	if (LobbyWidget && !bLobbyWanted) LobbyWidget->Hide();
 	if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
 	if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
+	if (GuideWidget && !bGuideWanted) GuideWidget->Hide();
 	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
 }
 
@@ -241,15 +251,20 @@ void ATBHUD::DrawHUD()
 	if (State->Phase == ETBPhase::Lobby)
 	{
 		DrawLobby();
+		// ステージ設定の画面を開いている間は、ガイドを出さない。
+		if (!bLobbySettingsOpen && !bStagePickerOpen) DrawGuide(*State, *PC);
 		return;
 	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted)
 	{
 		DrawResults(*State);
+		// 結果の札が出ているときだけ。
+		if (bResultsWanted) DrawGuide(*State, *PC);
 	}
 	else
 	{
 		DrawMatch(*State, *PC);
+		DrawGuide(*State, *PC);
 		if (PC->IsLeaveMenuOpen()) DrawPause();
 	}
 }
@@ -324,4 +339,76 @@ void ATBHUD::NotifyHitBoxBeginCursorOver(FName BoxName)
     Super::NotifyHitBoxBeginCursorOver(BoxName);
     if (auto* PC = GetOwningPlayerController())
         if (auto* Audio = PC->GetGameInstance()->GetSubsystem<UTBAudioSubsystem>()) Audio->PlaySoundEvent(ETBSoundEvent::UIHover);
+}
+
+// 今の場面と状態の札を集めて、WBP_HudGuide に渡す。どの行を出すかは表（DT_HudGuide）が決める。
+void ATBHUD::DrawGuide(const ATBGameState& MatchState, ATBController& Controller)
+{
+	FTBGuideContext Context;
+	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
+	const auto* Character = Cast<ATBCharacter>(Controller.GetPawn());
+	if (MatchState.Phase == ETBPhase::Lobby)
+	{
+		Context.Scene = ETBGuideScene::Lobby;
+	}
+	else if (MatchState.Phase == ETBPhase::Results || MatchState.Phase == ETBPhase::Aborted)
+	{
+		Context.Scene = ETBGuideScene::Results;
+	}
+	else if (Player && Player->Team == ETBTeam::Human)
+	{
+		Context.Scene = ETBGuideScene::Human;
+	}
+	else if (Player && Player->Team == ETBTeam::Toy)
+	{
+		Context.Scene = Player->ToyState == ETBToyState::Boxed ? ETBGuideScene::Box : ETBGuideScene::Toy;
+	}
+	if (Context.Scene == ETBGuideScene::None) return;
+
+	if (Controller.HasAuthority()) Context.States.AddTag(TB::Guide::Tags::Host);
+	if (MatchState.BoxedCount > 0) Context.States.AddTag(TB::Guide::Tags::BoxHasToy);
+	if (Character && Context.Scene == ETBGuideScene::Human)
+	{
+		const bool bCarrying = Character->HasCarriedToy();
+		if (bCarrying) Context.States.AddTag(TB::Guide::Tags::Carrying);
+		if (bCarrying || Character->ContactItem) Context.States.AddTag(TB::Guide::Tags::CanInteract);
+	}
+	Context.bTalking = Controller.IsTransmittingVoice();
+	// H はまだ入力のアセットが無いので、キーを直接見る。チャットとメニューの最中は反応させない。
+	Context.bExpanded = !Controller.IsChatOpen() && !Controller.IsLeaveMenuOpen() && Controller.IsInputKeyDown(EKeys::H);
+
+	// 表の読み込みが終わるまで（または表が無いとき）は出さない。
+	if (!GuideTable) return;
+	if (UTBHudGuide* Guide = EnsureGuideWidget())
+	{
+		Guide->Show(TB::Guide::Build(GuideTable, &Controller, Context));
+		bGuideWanted = true;
+	}
+}
+
+UTBHudGuide* ATBHUD::EnsureGuideWidget()
+{
+	if (GuideWidget) return GuideWidget;
+	if (bGuideWidgetFailed) return nullptr;
+	GuideWidget = UTBHudGuide::Create(GetOwningPlayerController());
+	if (!GuideWidget)
+	{
+		bGuideWidgetFailed = true;
+		return nullptr;
+	}
+	// 上の 3 つと同じく、黒帯の内側で、確認やポーズの画面より下に出す。
+	GuideWidget->AddToPlayerScreen();
+	return GuideWidget;
+}
+
+// 操作ガイドの表（DT_HudGuide）。DrawGuide で同期に読むとカクつくので、HUD ができたときに非同期で読み始める。
+void ATBHUD::LoadGuideTable()
+{
+	const FSoftObjectPath Path(TEXT("/Game/UI/Guide/DT_HudGuide.DT_HudGuide"));
+	GuideTableHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Path,
+	    FStreamableDelegate::CreateWeakLambda(this, [this, Path]()
+	    {
+		    GuideTable = Cast<UDataTable>(Path.ResolveObject());
+		    if (!GuideTable) UE_LOG(LogToonStory, Log, TEXT("%s が読めないので、操作ガイドを出さない"), *Path.ToString());
+	    }));
 }
