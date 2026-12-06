@@ -2,6 +2,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Tests/TBTestMatch.h"
 #include "Core/TBController.h"
+#include "UI/TBHUD.h"
 #include "Core/TBGameState.h"
 #include "Input/TBInputSettings.h"
 #include "Core/TBPlayerState.h"
@@ -77,9 +78,18 @@ namespace
 			else
 			{
 				const double KeepUntil = State->GetServerWorldTimeSeconds() + LobbyKeepAliveSeconds;
-				if (!Playing.IsSet()) Playing.Emplace(*State, KeepUntil);
+				if (!Playing.IsSet())
+				{
+					Playing.Emplace(*State, KeepUntil);
+					// 試合中の本人は陣営を持つ。無いと、準備の演出が見えない人として幕が覆い、キーが効かない。
+					OriginalTeam = Info->Team;
+					bTeamChanged = true;
+					TBTest::SetViewerTeam(*PC, *State, ETBTeam::Human);
+				}
 				Playing->Hold(KeepUntil);
 			}
+			// 幕（ロード画面）が覆っている間は、準備もメニューのキーも受け付けない。開くまで、フレームを進めずに待つ。
+			if (TBTest::WaitForCurtain(*PC, CurtainWaitStart)) return false;
 			switch (Frame)
 			{
 			case PressReadyFrame:
@@ -95,6 +105,8 @@ namespace
 			case CheckMenuInLobbyFrame:
 				Test->TestFalse(TEXT("Lobby: Esc does not open the leave menu"), PC->IsLeaveMenuOpen());
 				SendLobbyKey(PC.Get(), EKeys::Escape, IE_Released);
+				// ロビーの Esc は退出メニューではなく、ステージ設定の画面を開く。開いたままだと、あとのテストで話すキーが効かなくなるので閉じる。
+				if (auto* HUD = PC->GetHUD<ATBHUD>(); HUD && HUD->IsLobbySettingsOpen()) PC->ToggleLeaveMenu();
 				break;
 			case StartPlayingFrame:
 				PC->SyncInputContexts();
@@ -139,6 +151,7 @@ namespace
 			if (bStarted)
 			{
 				if (auto* Info = PC->GetPlayerState<ATBPlayerState>()) Info->bReady = OriginalReady;
+				if (bTeamChanged && State) TBTest::SetViewerTeam(*PC, *State, OriginalTeam);
 				if (State)
 				{
 					State->Phase = OriginalPhase;
@@ -152,6 +165,9 @@ namespace
 		TWeakObjectPtr<ATBController> PC;
 		FAutomationTestBase* Test;
 		int32 Frame = 0;
+		double CurtainWaitStart = -1;
+		ETBTeam OriginalTeam = ETBTeam::None;
+		bool bTeamChanged = false;
 		bool bStarted = false;
 		bool OriginalReady = false;
 		ETBPhase OriginalPhase = ETBPhase::Lobby;
