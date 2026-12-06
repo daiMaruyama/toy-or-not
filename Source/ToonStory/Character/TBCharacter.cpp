@@ -10,6 +10,7 @@
 #include "Audio/TBAudioEvents.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
+#include "Data/TBCinematicShots.h"
 #include "Core/TBGameMode.h"
 #include "Core/TBController.h"
 #include "Core/TBGameUserSettings.h"
@@ -566,6 +567,11 @@ bool ATBCharacter::IsGazed() const
 	return !IsGazeFrozen() && TBPS() && TBPS()->GazeState == ETBGazeState::Gazed;
 }
 
+void ATBCharacter::OnRep_EscapeVehicle()
+{
+	ApplyState();
+}
+
 bool ATBCharacter::IsPhysicsLocked() const
 {
 	if (EscapeVehicle) return true;
@@ -968,7 +974,10 @@ void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 	{
 		HideFirstPersonHands();
 		const FVector Focus = GetActorLocation() + FVector(0, 0, BaseEyeHeight * .5f);
-		const FRotator View = GetBaseAimRotation();
+		const auto* Match = TB::GS(GetWorld());
+		const FRotator View = Match && Match->ResultStyle == ETBResultStyle::PictureBook
+		    ? FRotator(TB::BookShot::EmotePitch, GetActorRotation().Yaw + TB::BookShot::EmoteYawOffset, 0.f)
+		    : GetBaseAimRotation();
 		const FVector Desired = Focus - View.Vector() * (IsHuman() ? 240.f : 130.f);
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(TBCelebrationCamera), false, this);
 		if (HumanVisual->GetChildActor()) Query.AddIgnoredActor(HumanVisual->GetChildActor());

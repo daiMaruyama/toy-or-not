@@ -2,14 +2,14 @@
 #include "Components/PointLightComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/PostProcessComponent.h"
+#include "ContentStreaming.h"
 #include "Engine/LevelStreamingDynamic.h"
 
 namespace
 {
-	FVector RoadPoint(double T)
-	{
-		return FVector(-470. + 800. * T, 5. + 95. * T * T, 0.);
-	}
+	// The car starts just clear of the porch steps and parks on the walk beside the lawn.
+	const FVector Parking(55, 0, 0);
+	constexpr double Travel = 210.;
 }
 
 ATBGardenDrive::ATBGardenDrive()
@@ -32,7 +32,7 @@ ATBGardenDrive::ATBGardenDrive()
 	Exposure->Settings.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
 	Exposure->Settings.AutoExposureApplyPhysicalCameraExposure = false;
 	Exposure->Settings.bOverride_AutoExposureBias = true;
-	Exposure->Settings.AutoExposureBias = .5f;
+	Exposure->Settings.AutoExposureBias = -.25f;
 	Exposure->Settings.bOverride_MotionBlurAmount = true;
 	Exposure->Settings.MotionBlurAmount = 0.f;
 	// Like the toy box, keep the walkable enclosure authoritative even while scenery is streaming.
@@ -59,12 +59,13 @@ ATBGardenDrive::ATBGardenDrive()
 		Edge->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		Edge->SetCollisionResponseToAllChannels(ECR_Ignore);
 		Edge->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+		Edge->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);
 		Edge->SetGenerateOverlapEvents(false);
 	};
-	CelebrationEdge(TEXT("PlantBedLeft"), {163,85,260}, {4,127,267});
-	CelebrationEdge(TEXT("PlantBedRight"), {466,85,260}, {4,127,267});
-	CelebrationEdge(TEXT("PlantBedBack"), {315,-39,260}, {155,4,267});
-	CelebrationEdge(TEXT("DeckLip"), {315,208,260}, {155,4,267});
+	CelebrationEdge(TEXT("PlantBedLeft"), Parking + FVector(-125,0,260), {4,83,267});
+	CelebrationEdge(TEXT("PlantBedRight"), Parking + FVector(93,0,260), {4,83,267});
+	CelebrationEdge(TEXT("PlantBedBack"), Parking + FVector(-16,-81,260), {113,4,267});
+	CelebrationEdge(TEXT("DeckLip"), Parking + FVector(-16,81,260), {113,4,267});
 	auto* Sun = CreateDefaultSubobject<UPointLightComponent>(TEXT("GardenDaylight"));
 	Sun->SetupAttachment(RootComponent);
 	Sun->SetRelativeLocation(FVector(120, 50, 620));
@@ -77,43 +78,37 @@ ATBGardenDrive::ATBGardenDrive()
 
 FTransform ATBGardenDrive::RoadPose(float Elapsed) const
 {
-	const float T = FMath::SmoothStep(GateCut, ParkTime, Elapsed);
-	const FVector Forward(800., 190. * T, 0.);
-	return FTransform(Forward.Rotation(), RoadPoint(T)) * GetActorTransform();
-}
-
-float ATBGardenDrive::GateFlash(float Seconds)
-{
-	return FMath::SmoothStep(GateCut - .34f, GateCut, Seconds) * (1.f - FMath::SmoothStep(GateCut, GateCut + .25f, Seconds));
+	// Enter the shot at speed and ease to a stop beside the lawn.
+	const double A = FMath::Clamp(Elapsed / ParkTime, 0.f, 1.f);
+	const double Remaining = (1. - A) * (1. - A * A);
+	const FVector Point = Parking + FVector(Travel * Remaining, 12. * Remaining * Remaining, 0.);
+	const FVector Forward(-Travel, -24. * Remaining, 0.);
+	return FTransform(Forward.Rotation(), Point) * GetActorTransform();
 }
 
 float ATBGardenDrive::CameraFieldOfView(float Seconds)
 {
-	return FMath::Lerp(90.f, 54.f, FMath::SmoothStep(ParkTime - 1.f, FreeTime, Seconds));
+	return FMath::Lerp(52.f, 55.f, FMath::SmoothStep(ParkTime - 1.f, FreeTime, Seconds));
 }
 
 FTransform ATBGardenDrive::CameraPose(float Elapsed) const
 {
 	const FTransform Pose = RoadPose(Elapsed);
-	// Pace the front wheel along the curb, then let the car pull ahead into the wide shot.
-	const float Dolly = FMath::SmoothStep(GateCut, ParkTime - .55f, Elapsed);
-	const FVector TrackingOffset = FMath::Lerp(FVector(62, 52, 10), FVector(-38, 69, 16), Dolly);
-	const FVector TrackingEye = Pose.TransformPosition(TrackingOffset);
-	const FVector TrackingAim = Pose.TransformPosition(FVector(3, -2, 8));
-	const FVector WideEye = GetActorTransform().TransformPosition(FVector(316, 359, 83));
-	const FVector Crossing = GetActorTransform().TransformPosition(FVector(315, 70, 13));
-	const float Stop = FMath::SmoothStep(ParkTime - .85f, ParkTime, Elapsed);
-	const float Landing = FMath::SmoothStep(ParkTime, FreeTime, Elapsed);
-	const FVector CloseEye = GetActorTransform().TransformPosition(FVector(317, 235, 42));
-	const FVector Toys = GetActorTransform().TransformPosition(FVector(321, 113, 12));
-	const FVector Eye = FMath::Lerp(FMath::Lerp(TrackingEye, WideEye, Stop), CloseEye, Landing);
-	const FVector Aim = FMath::Lerp(FMath::Lerp(TrackingAim, Crossing, Stop), Toys, Landing);
+	// Look across the car toward the neighbor's driveway and fence, staying on the same side through dismount.
+	const FVector TrackingEye = Pose.TransformPosition(FVector(104, 90, 42));
+	const FVector TrackingAim = Pose.TransformPosition(FVector(-6, -3, 6));
+	const FVector LandingEye = GetActorTransform().TransformPosition(Parking + FVector(-128, -118, 48));
+	const FVector Toys = GetActorTransform().TransformPosition(Parking + FVector(-12, 12, 9));
+	const float Landing = FMath::SmoothStep(ParkTime - 1.f, FreeTime, Elapsed);
+	const FVector Eye = FMath::Lerp(TrackingEye, LandingEye, Landing);
+	const FVector Aim = FMath::Lerp(TrackingAim, Toys, Landing);
 	return FTransform((Aim - Eye).Rotation(), Eye);
 }
 
 FTransform ATBGardenDrive::GuestSpot(int32 Index) const
 {
-	const FVector Local(210. + 62. * (Index % 4), 6. + 58. * (Index / 4), 1.);
+	constexpr double Columns[] = {0., -44., 44., 88.};
+	const FVector Local = Parking + FVector(-18. + Columns[Index % UE_ARRAY_COUNT(Columns)], 42. - 44. * (Index / 4), 1.);
 	return FTransform(GetActorQuat(), GetActorTransform().TransformPosition(Local));
 }
 
@@ -122,14 +117,25 @@ void ATBGardenDrive::BeginPlay()
 	Super::BeginPlay();
 	bool bSuccess = false;
 	// The same package name on server and clients is required for network level visibility.
-	Stage = ULevelStreamingDynamic::LoadLevelInstance(this, TEXT("/Game/Maps/GardenExit/TB_FrontWalkExit"),
-	    GetActorLocation(), GetActorRotation(), bSuccess, TEXT("TB_GardenExit_Instance"));
-	if (!bSuccess) UE_LOG(LogTemp, Warning, TEXT("Could not load the garden exit stage"));
+	const FString InstanceName(TEXT("TB_GardenExit_Instance"));
+	ULevelStreamingDynamic::FLoadLevelInstanceParams Params(GetWorld(), TEXT("/Game/Maps/GardenExit/TB_MapleFrontWalk"), GetActorTransform());
+	Params.OptionalLevelNameOverride = &InstanceName;
+	Params.bAllowReuseExitingLevelStreaming = true;
+	Stage = ULevelStreamingDynamic::LoadLevelInstance(Params, bSuccess);
+	if (!bSuccess)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Could not load the garden exit stage"));
+	}
+	else if (GetNetMode() != NM_DedicatedServer)
+	{
+		// Give the opening shot texture-streaming priority while the players are still at the ignition.
+		IStreamingManager::Get().AddViewLocation(CameraPose(0.f).GetLocation(), 1.f, false, FreeTime);
+	}
 }
 
 bool ATBGardenDrive::HasStage() const
 {
-	return IsValid(Stage);
+	return IsValid(Stage) && Stage->GetLevelStreamingState() != ELevelStreamingState::FailedToLoad;
 }
 
 bool ATBGardenDrive::IsStageVisible() const

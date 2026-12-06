@@ -251,18 +251,37 @@ bool ATBController::UpdateResultPresentation(const ATBGameState& State)
 		using namespace TB::TidyShot;
 		const bool Revealed = State.IsResultRevealed();
 		if (Revealed && bResultRevealed && ResultCamera.IsValid() && GetViewTarget() == ResultCamera.Get()) return false;
+		const int32 StageId = TBLobbySettings::StageIndex(GetWorld());
+		const bool DemoRoom = StageId == TBLobbySettings::DemoStageId;
 		const float Time = State.ResultElapsed();
 		const float Return = FMath::SmoothStep(PanEnd, FreeTimeStart, Time);
-		FRotator Scan = ScanDirection.Rotation();
+		const bool Residential = TBLobbySettings::IsResidentialStage(StageId);
+		const bool MapleRoom = StageId == TBLobbySettings::MapleHouseStageId;
+		const FVector PanEye = MapleRoom ? MapleCorner : Residential ? ResidentialCorner : Corner;
+		const FVector LandingEye = MapleRoom ? MapleFreeEye : Residential ? ResidentialFreeEye : DemoRoom ? DemoFreeTimeEye : FreeTimeEye;
+		FRotator Scan = (Residential ? ResidentialPanAim - PanEye : ScanDirection).Rotation();
 		Scan.Yaw += FMath::Lerp(StartYaw, EndYaw, FMath::SmoothStep(PanStart, PanEnd, Time));
-		const FVector Eye = FMath::Lerp(Corner, FreeTimeEye, Return);
-		const FVector Look = FMath::Lerp(Corner + Scan.Vector() * AimDistance, FreeTimeAim, Return);
+		const FVector Eye = FMath::Lerp(PanEye, LandingEye, Return);
+		const FVector Look = FMath::Lerp(PanEye + Scan.Vector() * AimDistance, Residential ? ResidentialFreeAim : (DemoRoom ? DemoFreeTimeAim : FreeTimeAim), Return);
 		const FTransform Pose = FTransform((Look - Eye).Rotation(), Eye) * State.ResultShot;
-		if (!ResultCamera.IsValid()) ResultCamera = GetWorld()->SpawnActor<ACameraActor>();
+		if (!ResultCamera.IsValid())
+		{
+			ResultCamera = GetWorld()->SpawnActor<ACameraActor>();
+			if (ResultCamera.IsValid() && DemoRoom)
+			{
+				auto& Settings = ResultCamera->GetCameraComponent()->PostProcessSettings;
+				Settings.bOverride_AutoExposureBias = true;
+				Settings.AutoExposureBias = DemoExposureBias;
+				Settings.bOverride_BloomIntensity = true;
+				Settings.BloomIntensity = DemoBloomIntensity;
+				Settings.bOverride_ColorGamma = true;
+				Settings.ColorGamma = FVector4(1.f, 1.f, 1.f, 1.12f);
+			}
+		}
 		if (ResultCamera.IsValid())
 		{
 			ResultCamera->SetActorTransform(Pose);
-			ResultCamera->GetCameraComponent()->SetFieldOfView(FMath::Lerp(PanFOV, FreeTimeFOV, Return));
+			ResultCamera->GetCameraComponent()->SetFieldOfView(FMath::Lerp(PanFOV, Residential ? ResidentialFreeFOV : FreeTimeFOV, Return));
 			if (GetViewTarget() != ResultCamera.Get()) SetViewTarget(ResultCamera.Get());
 			if (!bResultRevealed && Revealed) SetControlRotation(FRotator(0, Pose.Rotator().Yaw, 0));
 		}
@@ -279,29 +298,40 @@ bool ATBController::UpdateResultPresentation(const ATBGameState& State)
 	{
 		const float Seconds = State.ResultElapsed();
 		bResultRevealed = State.IsResultRevealed();
-		// Keep the last playable view until daylight covers the cut through the gate.
-		const float Gate = ATBGardenDrive::GateCut;
-		const float Light = ATBGardenDrive::GateFlash(Seconds);
-		if (PlayerCameraManager && Light > 0.f)
+		// Ignition preloads the walk. Cover only clients still waiting for the replicated stage or its scenery.
+		const auto* Garden = State.ResultGarden.Get();
+		const bool StageVisible = Garden && Garden->IsStageVisible();
+		if (!Garden || (!StageVisible && Garden->HasStage()))
 		{
-			PlayerCameraManager->SetManualCameraFade(Light, FLinearColor(.94f, .88f, .72f), false);
-			bResultFade = true;
+			bGardenCameraFixed = false;
+			if (PlayerCameraManager && !bResultFade)
+			{
+				PlayerCameraManager->SetManualCameraFade(1.f, FLinearColor::Black, false);
+				bResultFade = true;
+			}
+			return false;
 		}
-		else if (PlayerCameraManager && bResultFade)
+		if (PlayerCameraManager && bResultFade)
 		{
 			PlayerCameraManager->StopCameraFade();
 			bResultFade = false;
 		}
-		if (Seconds < Gate) return false;
 		if (!ResultCamera.IsValid()) ResultCamera = GetWorld()->SpawnActor<ACameraActor>();
 		if (ResultCamera.IsValid())
 		{
-			const FTransform Shot = State.ResultGarden && State.ResultGarden->IsStageVisible() && Seconds >= ATBGardenDrive::GateCut ?
-				State.ResultGarden->CameraPose(Seconds) : State.ResultShot;
-			ResultCamera->SetActorTransform(Shot);
-			ResultCamera->GetCameraComponent()->FieldOfView = ATBGardenDrive::CameraFieldOfView(Seconds);
-			if (bResultRevealed) SetControlRotation(FRotator(0, Shot.Rotator().Yaw, 0));
-			if (GetViewTarget() != ResultCamera.Get()) SetViewTarget(ResultCamera.Get());
+			const bool Fixed = StageVisible && bResultRevealed;
+			if (!Fixed || !bGardenCameraFixed || GetViewTarget() != ResultCamera.Get())
+			{
+				ResultCamera->SetActorTransform(StageVisible ? Garden->CameraPose(Seconds) : State.ResultShot);
+				ResultCamera->GetCameraComponent()->SetFieldOfView(ATBGardenDrive::CameraFieldOfView(Seconds));
+			}
+			bGardenCameraFixed = Fixed;
+			if (bResultRevealed) SetControlRotation(FRotator(0, ResultCamera->GetActorRotation().Yaw, 0));
+			if (GetViewTarget() != ResultCamera.Get())
+			{
+				SetViewTarget(ResultCamera.Get());
+				if (PlayerCameraManager) PlayerCameraManager->SetGameCameraCutThisFrame();
+			}
 		}
 		return false;
 	}
@@ -381,6 +411,7 @@ void ATBController::EndResultPresentation()
 	bResultFade = false;
 	bResultCut = false;
 	bResultRevealed = false;
+	bGardenCameraFixed = false;
 	ResultPlacedAt = -1.f;
 }
 

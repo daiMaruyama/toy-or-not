@@ -37,6 +37,13 @@ namespace TBLobbySettings
 	inline constexpr int32 RandomStageId = 0;
 	inline constexpr int32 DemoStageId = 1;
 	inline constexpr int32 HouseStageId = 3;
+	inline constexpr int32 MapleHouseStageId = 24;
+	inline constexpr int32 CornerFlatStageId = 25;
+	inline constexpr int32 MapleAtticStageId = 26;
+	inline bool IsResidentialStage(int32 Id)
+	{
+		return Id == MapleHouseStageId || Id == CornerFlatStageId || Id == MapleAtticStageId;
+	}
 	const TCHAR* StagePath(int32 Index);
 	bool IsPlayableStageId(int32 Index);
 	int32 StagePageCount();

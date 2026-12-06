@@ -20,12 +20,28 @@ namespace TB::BookShot
 {
 	inline constexpr float Duration = 5.f;
 	inline constexpr float TurnStart = 1.65f, TurnEnd = 3.25f;
+	inline constexpr float EmotePitch = -19.f, EmoteYawOffset = 150.f;
 }
 
 // Camera positions and sparkle rays are relative to the same floor mark.
 namespace TB::TidyShot
 {
 	inline const FVector HouseFloorMark(46, 290, 23);
+	inline const FTransform MapleLivingRoom(FRotator(0, 180, 0), FVector(-2133, 10010, 324));
+	inline const FTransform CornerBedroom(FVector(630, -550, 24));
+	inline const FTransform AtticRug(FRotator(0, 180, 0), FVector(-2037, 10444, 583));
+	inline const FVector ResidentialCorner(-158, -185, 153), ResidentialFreeEye(-145, -222, 143);
+	// Keep the lens inside the Maple upstairs room, clear of its partition by the TV.
+	inline const FVector MapleCorner(234, -95, 156), MapleFreeEye(213, -112, 148);
+	inline const FVector ResidentialPanAim(0, 0, 68), ResidentialFreeAim(0, 0, 62);
+	inline constexpr float ResidentialFreeFOV = 84.f;
+	// The Demo+ carpet faces the fireplace. Rotate the entire shot, including the winners' marks.
+	inline const FTransform DemoCarpet(FRotator(0, -56, 0), FVector(35, 250, -5));
+	// Demo+ uses manual physical-camera exposure at +15 EV. Retain the window detail during the pan.
+	inline const FVector DemoFreeTimeEye(305, -209, 190);
+	inline const FVector DemoFreeTimeAim(-7, 0, 73);
+	inline constexpr float DemoExposureBias = 14.25f;
+	inline constexpr float DemoBloomIntensity = .15f;
 	inline const FVector Corner(280, -402, 237);
 	inline const FVector ScanDirection(-331, 497, -166);
 	inline const FVector FreeTimeEye(189, -398, 152);

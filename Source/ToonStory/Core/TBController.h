@@ -151,6 +151,7 @@ private:
 	bool bResultFade = false;
 	bool bResultCut = false;
 	bool bResultRevealed = false;
+	bool bGardenCameraFixed = false;
 	// 車の演出で、降ろして並べた様子が届いたときの経過秒。届くまでは負。
 	float ResultPlacedAt = -1.f;
 	bool IsCarResultPlacedHere(const class ATBGameState& State) const;

@@ -23,6 +23,7 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	bool Board(ATBCharacter* Toy);
 	bool Leave(ATBCharacter* Toy);
+	bool LeaveAt(ATBCharacter* Toy, const FVector& Destination);
 	// 同じマップで次の試合を始めるとき、置いた位置に戻して空にする。
 	void ResetRound();
 	void SetDrivingInput(ATBCharacter* Toy, FVector2D Input);
@@ -60,6 +61,7 @@ private:
 	UFUNCTION()
 	void OnRep_OutdoorScale();
 	void EnterOutdoorScale();
+	void ApplyGardenPose(const FTransform& Pose);
 	// The shot and the decorative lamps share an origin at the parked mesh's center.
 	FVector ParkedMeshLocation;
 	FVector ShotCenter;

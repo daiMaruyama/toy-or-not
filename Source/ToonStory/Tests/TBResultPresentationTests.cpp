@@ -3,9 +3,11 @@
 #include "Tests/TBTestMatch.h"
 #include "Character/TBCharacter.h"
 #include "Character/TBToyCharacter.h"
+#include "Character/TBToyPresentation.h"
 #include "Core/TBController.h"
 #include "Core/TBGameMode.h"
 #include "Core/TBGameState.h"
+#include "Core/TBLobbySettings.h"
 #include "Core/TBPlayerState.h"
 #include "Data/TBPresentationData.h"
 #include "GamePlay/Items/TBEscapeExit.h"
@@ -21,7 +23,13 @@
 #include "Sound/SoundBase.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
+#if WITH_EDITOR
+#include "Rendering/SkeletalMeshRenderData.h"
+#include "Components/PoseableMeshComponent.h"
+#endif
+#include "Components/PointLightComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/LevelStreaming.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -29,6 +37,8 @@
 #include "UI/TBHUD.h"
 #include "GamePlay/TBBookCamera.h"
 #include "GamePlay/TBEntranceCamera.h"
+#include "GamePlay/TBHumanEntrance.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/Texture2D.h"
 #include "Misc/Crc.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -37,6 +47,66 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/ScopeExit.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
+
+// Headless runs have no projection viewport. Check the same camera's frustum there.
+static bool IsInsideShot(APlayerController& Viewer, const FVector& Subject)
+{
+	int32 Width, Height;
+	Viewer.GetViewportSize(Width, Height);
+	if (Width > 0 && Height > 0)
+	{
+		FVector2D Pixel;
+		if (Viewer.ProjectWorldLocationToScreen(Subject, Pixel))
+			return Pixel.X > 0 && Pixel.X < Width && Pixel.Y > 0 && Pixel.Y < Height;
+	}
+	const auto* Camera = Cast<ACameraActor>(Viewer.GetViewTarget());
+	if (!Camera) return false;
+	const auto* Lens = Camera->GetCameraComponent();
+	const FVector Local = Lens->GetComponentTransform().InverseTransformPosition(Subject);
+	const double HalfWidth = Local.X * FMath::Tan(FMath::DegreesToRadians(.5 * Lens->FieldOfView));
+	return Local.X > 0 && FMath::Abs(Local.Y) < HalfWidth && FMath::Abs(Local.Z) < HalfWidth / Lens->AspectRatio;
+}
+
+// Optional standalone review capture. The normal game and test runs install no capture delegate.
+static bool RecordStageReel(UWorld* World, float Seconds)
+{
+	FString Directory;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("StageReel="), Directory)) return false;
+	const double Start = World->GetTimeSeconds();
+	int32 FPS = 12;
+	FParse::Value(FCommandLine::Get(), TEXT("StageReelFPS="), FPS);
+	FPS = FMath::Clamp(FPS, 1, 60);
+	const auto Handle = MakeShared<FDelegateHandle>();
+	*Handle = FWorldDelegates::OnWorldPostActorTick.AddLambda(
+	    [Source = TWeakObjectPtr<UWorld>(World), Start, Seconds, Directory, Handle, FPS, LastFrame = -1](UWorld* Ticking, ELevelTick, float) mutable
+	    {
+		    if (Source.IsValid() && Ticking != Source.Get()) return;
+		    const double Elapsed = Ticking->GetTimeSeconds() - Start;
+		    if (!Source.IsValid() || Elapsed >= Seconds)
+		    {
+			    FWorldDelegates::OnWorldPostActorTick.Remove(*Handle);
+			    return;
+		    }
+		    const int32 Frame = FMath::FloorToInt(Elapsed * FPS);
+		    if (LastFrame == Frame) return;
+		    LastFrame = Frame;
+		    FScreenshotRequest::RequestScreenshot(Directory / FString::Printf(TEXT("frame-%04d.png"), Frame), true, false);
+	    });
+	return true;
+}
+
+static bool RecordResultReel(ATBGameState* State)
+{
+	return RecordStageReel(State->GetWorld(), State->EndTime - State->GetServerWorldTimeSeconds());
+}
+
+static void WaitForRecordedResult(ATBGameState* State)
+{
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Source = TWeakObjectPtr<ATBGameState>(State)]()
+	{
+		return !Source.IsValid() || Source->Phase != ETBPhase::Results || Source->bTravelPending;
+	}));
+}
 
 // 決着からリザルトの画面まで。車で脱出したら車の演出と並べ直し、人間の勝ちはふた。演出がないときは直接リザルトへ。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBResultPresentationTest, "ToonStory.Results.Presentation",
@@ -140,13 +210,16 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 
 	if (!TestNotNull(TEXT("Garden set"), State->ResultGarden.Get())) return false;
 	auto* Garden = State->ResultGarden.Get();
-	const auto Start = Garden->RoadPose(ATBGardenDrive::GateCut);
+	const auto Start = Garden->RoadPose(0.f);
 	const auto Park = Garden->RoadPose(ATBGardenDrive::ParkTime);
+	TestTrue(TEXT("The first result frame puts the car on the sidewalk"), FVector::Dist2D(Vehicle->GetActorLocation(), Start.GetLocation()) < 1.);
+	TestTrue(TEXT("The drive opens in motion"), FVector::Dist2D(Start.GetLocation(), Garden->RoadPose(.1f).GetLocation()) > 5.);
 	TestTrue(TEXT("Road bends through the garden"), !Start.GetRotation().Equals(Park.GetRotation(), .01));
+	World->FlushLevelStreaming(EFlushLevelStreamingType::Full);
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 2.;
 	PC->UpdateResultView();
 	const auto* Shot = Cast<ACameraActor>(PC->GetViewTarget());
-	TestTrue(TEXT("Garden camera follows the road when streamed"), Shot && Shot->GetActorLocation().Equals(Garden->IsStageVisible() ? Garden->CameraPose(2.).GetLocation() : State->ResultShot.GetLocation(), 1.));
+	TestTrue(TEXT("Garden camera follows the road"), Shot && Garden->IsStageVisible() && Shot->GetActorLocation().Equals(Garden->CameraPose(2.).GetLocation(), 1.));
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGardenDrive::ParkTime;
 	Mode->PlaceResults();
 	Mode->DismountGardenPassengers();
@@ -154,7 +227,7 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	TestFalse(TEXT("Escaped toy is visible"), Toy->IsHidden());
 	TestTrue(TEXT("Car is empty"), Vehicle->Passengers.IsEmpty());
 	TestTrue(TEXT("Toy lands beside the parked vehicle"), FVector::Dist2D(Toy->GetActorLocation(), Park.GetLocation()) < 280.f);
-	TestTrue(TEXT("Car stops at the road end"), FVector::Dist2D(Vehicle->GetActorLocation(), Park.GetLocation()) < 1.f);
+	TestTrue(TEXT("Car stops at the sidewalk dismount mark"), FVector::Dist2D(Vehicle->GetActorLocation(), Park.GetLocation()) < 1.f);
 	TestTrue(TEXT("Movement waits until the landing shot is finished"), Toy->IsMovementLocked());
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGardenDrive::FreeTime;
 	TestTrue(TEXT("Result screen after the cover"), State->IsResultRevealed());
@@ -210,6 +283,14 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	// ロビーに戻ると演出は残らない。
 	Mode->ClearResultPresentation();
 	TestEqual(TEXT("Cleared style"), State->ResultStyle, ETBResultStyle::None);
+	auto* Walk = UGameplayStatics::GetStreamingLevel(World, TEXT("TB_GardenExit_Instance"));
+	if (!TestNotNull(TEXT("Walk prepared for this round"), Walk)) return false;
+	Mode->ResetStageInteractions();
+	TestTrue(TEXT("Lobby reset releases the walk"), !Mode->GardenStage.IsValid() && Walk->GetIsRequestingUnloadAndRemoval());
+	Mode->PrepareGarden(Exit);
+	TestTrue(TEXT("A rematch can reclaim a walk still unloading"), Mode->GardenStage.IsValid() &&
+	    Mode->GardenStage->HasStage() && !Walk->GetIsRequestingUnloadAndRemoval());
+	Mode->ResetStageInteractions();
 	return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPictureBookReview, "ToonStory.PictureBook.OnStage",
@@ -257,6 +338,7 @@ bool FTBPictureBookReview::RunTest(const FString&)
 		State->EndTime = World->GetTimeSeconds() - 1.;
 		Mode->CheckWin();
 		TestEqual(TEXT("Clock ends this round"), State->ResultStyle, ETBResultStyle::PictureBook);
+		RecordResultReel(State);
 		if (Other)
 		{
 			const bool FailThisRound = FParse::Param(FCommandLine::Get(), TEXT("PictureBookFallback"));
@@ -309,7 +391,20 @@ bool FTBPictureBookReview::RunTest(const FString&)
 			return true;
 		}));
 	}
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State]() { return State->ResultElapsed() >= 6.f; }));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]()
+	{
+		if (State->ResultElapsed() < 6.f) return false;
+		TestTrue(TEXT("The book cuts to the winning player"), PC->GetViewTarget() == Pawn);
+		const float Pitch = PC->PlayerCameraManager->GetCameraRotation().GetNormalized().Pitch;
+		TestTrue(TEXT("Emotes are viewed from a shallow downward angle"), Pitch < -10.f && Pitch > -30.f);
+		TestTrue(TEXT("The winner can wave after the book closes"), Pawn->TryEmote(ETBEmoteKind::Wave));
+		return true;
+	}));
+	FString StageReelDirectory;
+	if (FParse::Value(FCommandLine::Get(), TEXT("StageReel="), StageReelDirectory))
+	{
+		WaitForRecordedResult(State);
+	}
 	if (Other)
 	{
 		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, Other]()
@@ -321,6 +416,181 @@ bool FTBPictureBookReview::RunTest(const FString&)
 	}
 	return true;
 }
+static bool CheckFrontWalkFraming(FAutomationTestBase& Test, const ATBGardenDrive& Garden)
+{
+	const auto* Stream = UGameplayStatics::GetStreamingLevel(&Garden, TEXT("TB_GardenExit_Instance"));
+	const ULevel* Level = Stream ? Stream->GetLoadedLevel() : nullptr;
+	if (!Test.TestNotNull(TEXT("Front walk scenery is loaded"), Level)) return false;
+	TArray<FBox> Backdrop;
+	TArray<FBox> Fences;
+	for (const AActor* Actor : Level->Actors)
+	{
+		if (!IsValid(Actor) || Actor->IsHidden()) continue;
+		TInlineComponentArray<UStaticMeshComponent*> Parts(Actor);
+		for (const auto* Part : Parts)
+		{
+			const UStaticMesh* Mesh = Part->GetStaticMesh();
+			if (!Part->IsVisible() || !Mesh) continue;
+			const FString Name = Mesh->GetName();
+			const bool bFence = Name.StartsWith(TEXT("SM_OutsideFence")) || Name.StartsWith(TEXT("SM_Stairs_Railing"));
+			if (!bFence && !Name.StartsWith(TEXT("SM_Sidewalk")) && !Name.StartsWith(TEXT("SM_Road")) &&
+			    !Name.StartsWith(TEXT("SM_Hedge")) && !Name.StartsWith(TEXT("SM_Base")) &&
+			    !Name.StartsWith(TEXT("SM_Terrace")) && !Name.StartsWith(TEXT("SM_Wall")) &&
+			    !Name.StartsWith(TEXT("SM_DriveWay")) && Name != TEXT("SM_House_16")) continue;
+			// The porch, stairs and paving use placed instances inside their mesh components.
+			const FBox Box = Part->CalcBounds(Part->GetComponentTransform().GetRelativeTransform(Garden.GetActorTransform())).GetBox();
+			Backdrop.Add(Box);
+			if (bFence) Fences.Add(Box);
+		}
+	}
+	// Sample the dressed surfaces in the actual streamed set, including those above the ground plane.
+	for (int32 Frame = 0; Frame <= FMath::CeilToInt(ATBGardenDrive::FreeTime * 24.f); ++Frame)
+	{
+		const float Seconds = Frame / 24.f;
+		const FTransform Camera = Garden.CameraPose(Seconds).GetRelativeTransform(Garden.GetActorTransform());
+		const double HalfWidth = FMath::Tan(FMath::DegreesToRadians(.5 * Garden.CameraFieldOfView(Seconds)));
+		const FVector Eye = Camera.GetLocation();
+		bool bFenceInShot = false;
+		for (const double Up : {-1., 0., .75, 1.})
+			for (int32 Column = -8; Column <= 8; ++Column)
+			{
+				const FVector Ray = Camera.TransformVectorNoScale(FVector(1., Column * HalfWidth / 8., Up * HalfWidth * 9. / 16.));
+				const FVector End = Eye + Ray * 3500.;
+				auto CrossesRay = [&](const FBox& Box) { return FMath::LineBoxIntersection(Box, Eye, End, End - Eye); };
+				if (!Backdrop.ContainsByPredicate(CrossesRay))
+				{
+					Test.AddError(FString::Printf(TEXT("Missing sidewalk scenery at frame %d, column %d, row %.2f (eye %s, direction %s, %d mesh bounds)"),
+					    Frame, Column, Up, *Eye.ToString(), *Ray.ToString(), Backdrop.Num()));
+					return false;
+				}
+				bFenceInShot |= Up > 0. && Fences.ContainsByPredicate(CrossesRay);
+			}
+		if (!bFenceInShot) { Test.AddError(FString::Printf(TEXT("Fence outside the shot at frame %d"), Frame)); return false; }
+	}
+	return true;
+}
+
+static bool CaptureSidewalkDrive(FAutomationTestBase& Test, UWorld* World, ATBGameState* State,
+	APlayerController* PC, ATBCharacter* Toy, ATBEscapeVehicle* Car, ATBEscapeExit* Gate)
+{
+	Toy->TBPS()->Team = ETBTeam::Toy;
+	Toy->TBPS()->ToyState = ETBToyState::Free;
+	Toy->ApplyState();
+	if (auto* Model = Cast<ATBToyCharacter>(Toy))
+	{
+		Model->SelectedToyIndex = Model->ToyCatalogue.IndexOfByPredicate([](TSubclassOf<AActor> Class)
+		{
+			return TBToyPresentation::SupportsEmoteClass(Class.Get());
+		});
+		if (!Test.TestTrue(TEXT("Review uses a toy that can emote"), Model->SelectedToyIndex != INDEX_NONE)) return false;
+		Model->RefreshToyPresentation();
+	}
+	if (!Test.TestTrue(TEXT("Driver boards"), Car->Board(Toy))) return false;
+	// Enter at wheel height, as a normally driven car would, rather than at the trigger's elevated pivot.
+	FVector Entry = Gate->ExitArea->GetComponentLocation();
+	const double WheelOffset = Car->GetActorLocation().Z - Car->Collision->Bounds.GetBox().Min.Z;
+	FHitResult Ground;
+	FCollisionQueryParams GroundQuery(SCENE_QUERY_STAT(GardenDriveReviewGround), false, Gate);
+	GroundQuery.AddIgnoredActor(Car);
+	GroundQuery.AddIgnoredActor(Toy);
+	if (World->LineTraceSingleByChannel(Ground, Entry, Entry - FVector(0, 0, 500), ECC_Visibility, GroundQuery))
+		Entry.Z = Ground.ImpactPoint.Z + WheelOffset + 1;
+	Car->SetActorLocation(Entry, false, nullptr, ETeleportType::TeleportPhysics);
+	Gate->ExitArea->UpdateOverlaps();
+	// A residential pet flap must rise before the car can pass it.
+	for (int32 Frame = 0; Frame < 60 && State->Phase == ETBPhase::Playing; ++Frame) Gate->Tick(1.f / 60.f);
+	if (!Test.TestEqual(TEXT("The authored gate starts the garden drive"), State->ResultStyle, ETBResultStyle::GardenDrive)) return false;
+	const auto* Garden = State->ResultGarden.Get();
+	if (!Garden || !Test.TestTrue(TEXT("The sidewalk is visible before the first shot"), Garden->IsStageVisible())) return false;
+	Test.TestTrue(TEXT("The car starts outside with the rider aboard"), Toy->EscapeVehicle == Car &&
+	         FVector::Dist2D(Car->GetActorLocation(), Garden->RoadPose(0.f).GetLocation()) < 1.);
+	const FTransform Start = Garden->RoadPose(0.f);
+	const FVector TravelDirection = (Garden->RoadPose(ATBGardenDrive::ParkTime).GetLocation() - Start.GetLocation()).GetSafeNormal();
+	Test.TestTrue(TEXT("The car drives forward away from the porch and to the right across the fence shot"),
+	    FVector::DotProduct(TravelDirection, Garden->GetActorForwardVector()) < -.98 &&
+	    FVector::DotProduct(TravelDirection, Start.GetUnitAxis(EAxis::X)) > .98 &&
+	    FVector::DotProduct(TravelDirection, Garden->CameraPose(0.f).GetUnitAxis(EAxis::Y)) > .4);
+	CheckFrontWalkFraming(Test, *Garden);
+	const double Started = World->GetTimeSeconds();
+	const bool Recording = RecordResultReel(State);
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, &Test]()
+	{
+		if (World->GetTimeSeconds() < Started + 2.2) return false;
+		Test.TestTrue(TEXT("Passenger stays with the car during the outdoor shot"), Toy->EscapeVehicle == Car);
+		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("GardenDrive/road.png"), false, false);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, &Test]()
+	{
+		if (World->GetTimeSeconds() < Started + 3.9) return false;
+		const UStaticMesh* Model = Car->Mesh->GetStaticMesh();
+		Test.TestTrue(TEXT("Visible outdoor car length is 27.5 cm"), Model && FMath::IsNearlyEqual(
+		    (Model->GetBoundingBox().GetSize() * Car->Mesh->GetComponentScale().GetAbs()).GetMax(), 27.5, .01));
+		Test.TestNull(TEXT("Passenger steps out on screen"), Toy->EscapeVehicle.Get());
+		const FVector Local = State->ResultGarden->GetActorTransform().InverseTransformPosition(Toy->GetActorLocation());
+		Test.TestTrue(FString::Printf(TEXT("Rider lands next to the parked car (%s, velocity %s, scale %s)"),
+		    *Local.ToString(), *Toy->GetVelocity().ToString(), *Toy->GetActorScale3D().ToString()),
+		    FVector::Dist2D(Toy->GetActorLocation(), Car->GetActorLocation()) < 115. && FMath::Abs(Local.Z) < 100.);
+		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("GardenDrive/landing.png"), false, false);
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, &Test]()
+	{
+		if (World->GetTimeSeconds() < Started + 5.8) return false;
+		Test.TestTrue(TEXT("Player regains their pawn and movement"), PC->GetPawn() == Toy && Cast<ACameraActor>(PC->GetViewTarget()) && !Toy->IsMovementLocked());
+		Test.TestTrue(TEXT("Dedicated garden level is visible"), State->ResultGarden && State->ResultGarden->IsStageVisible());
+		const FVector FeetInGarden = State->ResultGarden->GetActorTransform().InverseTransformPosition(Toy->GetActorLocation()) -
+		    FVector::UpVector * Toy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		Test.TestTrue(FString::Printf(TEXT("Dismounted toy stands on the visible sidewalk (%s)"), *FeetInGarden.ToString()),
+		    FMath::Abs(FeetInGarden.Z) < 8. && Toy->GetCharacterMovement()->IsMovingOnGround());
+		Test.TestTrue(TEXT("Dismounted toy is inside the fixed camera frame"), IsInsideShot(*PC, Toy->GetActorLocation()));
+		Test.TestTrue(TEXT("Driver can start a wave during the ten-second window"), Toy->TryEmote(ETBEmoteKind::Wave));
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=]()
+	{
+		if (World->GetTimeSeconds() < Started + 6.4) return false;
+		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("GardenDrive/freetime.png"), true, false);
+		return true;
+	}));
+	const auto Stand = MakeShared<FVector>();
+	const auto Fixed = MakeShared<FTransform>();
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=]()
+	{
+		if (World->GetTimeSeconds() < Started + 7.5) return false;
+		*Stand = Toy->GetActorLocation();
+		*Fixed = PC->GetViewTarget()->GetActorTransform();
+		return true;
+	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, &Test]()
+	{
+		if (World->GetTimeSeconds() < Started + 8.5)
+		{
+			// Cross in front of the car without walking out of the fixed celebration frame.
+			if (FVector::Dist2D(*Stand, Toy->GetActorLocation()) < 24.f)
+				Toy->AddMovementInput(-PC->GetViewTarget()->GetActorRightVector(), .5f);
+			return false;
+		}
+		Test.TestTrue(TEXT("The dismounted toy walks across the deck"), FVector::Dist2D(*Stand, Toy->GetActorLocation()) > 10.f);
+		Test.TestTrue(TEXT("Walking does not move the camera"), Fixed->Equals(PC->GetViewTarget()->GetActorTransform(), .01f));
+		return true;
+	}));
+	if (Recording)
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, &Test]()
+		{
+			if (World->GetTimeSeconds() < Started + 12.) return false;
+			const FVector Side = PC->GetViewTarget()->GetActorRightVector() * Toy->GetCapsuleComponent()->GetScaledCapsuleRadius();
+			Test.TestTrue(TEXT("Walking leaves the whole toy in the celebration frame"),
+				IsInsideShot(*PC, Toy->GetActorLocation() - Side) && IsInsideShot(*PC, Toy->GetActorLocation() + Side));
+			Toy->TryEmote(ETBEmoteKind::Cheer);
+			return true;
+		}));
+		WaitForRecordedResult(State);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBGardenStageTest, "ToonStory.GardenDrive.OnStage",
 	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBGardenStageTest::RunTest(const FString&)
@@ -345,89 +615,251 @@ bool FTBGardenStageTest::RunTest(const FString&)
 	auto* Gate = *Gates;
 	TBTest::BeginPlaying(*State);
 	State->EndTime = World->GetTimeSeconds() + 600.;
-	State->bEscapePhase = true;
-	Toy->TBPS()->Team = ETBTeam::Toy;
-	Toy->TBPS()->ToyState = ETBToyState::Free;
-	Toy->ApplyState();
-	if (auto* Model = Cast<ATBToyCharacter>(Toy))
+	// Real matches stream the walk during ignition, before a player drives to the gate.
+	auto* Mode = World->GetAuthGameMode<ATBGameMode>();
+	if (!Mode || !TestTrue(TEXT("Ignition preloads the front walk"), Mode->StartEscapePhase())) return false;
+	const double Deadline = World->GetTimeSeconds() + FTBEscapeIgnition::Duration + 2.;
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
 	{
-		Model->SelectedToyIndex = Model->ToyCatalogue.IndexOfByPredicate([](TSubclassOf<AActor> Class)
+		if (State->bEscapePhase)
 		{
-			return TBToyPresentation::SupportsEmoteClass(Class.Get());
-		});
-		if (!TestTrue(TEXT("Review uses a toy that can emote"), Model->SelectedToyIndex != INDEX_NONE)) return false;
-		Model->RefreshToyPresentation();
-	}
-	if (!TestTrue(TEXT("Driver boards"), Car->Board(Toy))) return false;
-	// Enter at wheel height, as a normally driven car would, rather than at the trigger's elevated pivot.
-	FVector Entry = Gate->ExitArea->GetComponentLocation();
-	const double WheelOffset = Car->GetActorLocation().Z - Car->Collision->Bounds.GetBox().Min.Z;
-	FHitResult Ground;
-	FCollisionQueryParams GroundQuery(SCENE_QUERY_STAT(GardenDriveReviewGround), false, Gate);
-	GroundQuery.AddIgnoredActor(Car);
-	GroundQuery.AddIgnoredActor(Toy);
-	if (World->LineTraceSingleByChannel(Ground, Entry, Entry - FVector(0, 0, 500), ECC_Visibility, GroundQuery))
-		Entry.Z = Ground.ImpactPoint.Z + WheelOffset + 1;
-	Car->SetActorLocation(Entry, false, nullptr, ETeleportType::TeleportPhysics);
-	Gate->ExitArea->UpdateOverlaps();
-	Gate->Tick(.016f);
-	if (!TestEqual(TEXT("The authored gate starts the garden drive"), State->ResultStyle, ETBResultStyle::GardenDrive)) return false;
-	const double Started = World->GetTimeSeconds();
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
-	{
-		if (World->GetTimeSeconds() < Started + 2.2) return false;
-		TestTrue(TEXT("Passenger stays with the car during the outdoor shot"), Toy->EscapeVehicle == Car);
-		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("GardenDrive/road.png"), false, false);
-		return true;
-	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
-	{
-		if (World->GetTimeSeconds() < Started + 3.9) return false;
-		const UStaticMesh* Model = Car->Mesh->GetStaticMesh();
-		TestTrue(TEXT("Visible outdoor car length is 27.5 cm"), Model && FMath::IsNearlyEqual(
-		    (Model->GetBoundingBox().GetSize() * Car->Mesh->GetComponentScale().GetAbs()).GetMax(), 27.5, .01));
-		TestNull(TEXT("Passenger steps out on screen"), Toy->EscapeVehicle.Get());
-		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("GardenDrive/landing.png"), false, false);
-		return true;
-	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
-	{
-		if (World->GetTimeSeconds() < Started + 5.8) return false;
-		TestTrue(TEXT("Player regains their pawn and movement"), PC->GetPawn() == Toy && Cast<ACameraActor>(PC->GetViewTarget()) && !Toy->IsMovementLocked());
-		TestTrue(TEXT("Dedicated garden level is visible"), State->ResultGarden && State->ResultGarden->IsStageVisible());
-		TestTrue(TEXT("Garden has walkable ground"), Toy->GetCharacterMovement()->IsMovingOnGround());
-		TestTrue(TEXT("Driver can start a wave during the ten-second window"), Toy->TryEmote(ETBEmoteKind::Wave));
-		return true;
-	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=]()
-	{
-		if (World->GetTimeSeconds() < Started + 6.4) return false;
-		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("GardenDrive/freetime.png"), true, false);
-		return true;
-	}));
-	const auto Stand = MakeShared<FVector>();
-	const auto Fixed = MakeShared<FTransform>();
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=]()
-	{
-		if (World->GetTimeSeconds() < Started + 7.5) return false;
-		*Stand = Toy->GetActorLocation();
-		*Fixed = PC->GetViewTarget()->GetActorTransform();
-		return true;
-	}));
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
-	{
-		if (World->GetTimeSeconds() < Started + 8.5)
-		{
-			Toy->AddMovementInput(PC->GetViewTarget()->GetActorRightVector(), 1.f);
-			return false;
+			CaptureSidewalkDrive(*this, World, State, PC, Toy, Car, Gate);
+			return true;
 		}
-		TestTrue(TEXT("The dismounted toy walks across the deck"), FVector::Dist2D(*Stand, Toy->GetActorLocation()) > 10.f);
-		TestTrue(TEXT("Walking does not move the camera"), Fixed->Equals(PC->GetViewTarget()->GetActorTransform(), .01f));
+		if (World->GetTimeSeconds() < Deadline) return false;
+		AddError(TEXT("Ignition did not finish before the sidewalk drive"));
 		return true;
 	}));
 	return true;
 }
 // Capture real local views at the entrance and exercise the same release as a network match.
+// Sample the actual stage meshes, including non-colliding trim which still occludes the performance.
+static void CheckDemoDuckPath(FAutomationTestBase& Test, UWorld* World)
+{
+	const auto* Entrance = ATBHumanEntrance::Find(World);
+	if (!Test.TestNotNull(TEXT("Demo entrance"), Entrance)) return;
+	auto* Shot = World->SpawnActor<ATBEntranceCamera>();
+	if (!Test.TestNotNull(TEXT("Duck path review camera"), Shot)) return;
+	ON_SCOPE_EXIT { Shot->Destroy(); };
+	Shot->Stage(*Entrance);
+	const auto* Duck = Shot->FindComponentByClass<USkeletalMeshComponent>();
+	const auto* Leaf = Cast<UStaticMeshComponent>(Shot->GetDefaultSubobjectByName(TEXT("MovingDoor")));
+	if (!Duck || !Leaf) { Test.AddError(TEXT("Missing duck or door mesh")); return; }
+	TArray<const UStaticMeshComponent*> Solids;
+	TSet<FPrimitiveComponentId> Hidden;
+	Shot->HideOriginalDoor(Hidden);
+	for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
+	{
+		const auto* Part = It->GetStaticMeshComponent();
+		const FBox Box = Part->Bounds.GetBox();
+		if (Part->IsVisible() && !Hidden.Contains(Part->GetPrimitiveSceneId()) &&
+		    Box.ComputeSquaredDistanceToPoint(Entrance->GetActorLocation()) < FMath::Square(350.) &&
+		    Box.Max.Z > Entrance->GetActorLocation().Z + 3.) Solids.Add(Part);
+	}
+	for (int32 Frame = 0; Frame <= 240; ++Frame)
+	{
+		FVector Eye = FVector::ZeroVector;
+		FRotator View = FRotator::ZeroRotator;
+		float FOV = 0.f;
+		Shot->Pose(Frame / 60.f, Eye, View, FOV);
+		const FBox Body = Duck->Bounds.GetBox();
+		if (Body.Intersect(Leaf->Bounds.GetBox()))
+		{
+			Test.AddError(FString::Printf(TEXT("Duck %s intersects the swinging door %s at frame %d (entrance %s, camera %s)"),
+			    *Body.ToString(), *Leaf->Bounds.GetBox().ToString(), Frame, *Entrance->GetActorLocation().ToString(), *Eye.ToString()));
+			return;
+		}
+		bool Obscured = false;
+		for (const auto* Part : Solids)
+		{
+			const FBox Box = Part->Bounds.GetBox();
+			if (Body.Intersect(Box))
+			{
+				Test.AddError(FString::Printf(TEXT("Duck intersects %s at frame %d"), *Part->GetOwner()->GetName(), Frame));
+				return;
+			}
+			Obscured |= FMath::LineBoxIntersection(Box, Eye, Body.GetCenter(), Body.GetCenter() - Eye);
+		}
+		if (Frame == 72 || Frame == 188)
+		{
+			for (int32 Corner = 0; Corner < 8; ++Corner)
+			{
+				const FVector Point(Corner & 1 ? Body.Max.X : Body.Min.X, Corner & 2 ? Body.Max.Y : Body.Min.Y,
+				    Corner & 4 ? Body.Max.Z : Body.Min.Z);
+				const bool BehindWall = Solids.ContainsByPredicate([&](const UStaticMeshComponent* Part) {
+					return FMath::LineBoxIntersection(Part->Bounds.GetBox(), Eye, Point, Point - Eye);
+				});
+				if (!BehindWall) { Test.AddError(FString::Printf(TEXT("Duck silhouette exposed at rest, frame %d"), Frame)); return; }
+			}
+		}
+		if (Frame == 132) Test.TestFalse(TEXT("Duck emerges clear of the jamb"), Obscured);
+	}
+}
+
+#if WITH_EDITOR
+// Follow the actual plush at each inner shoulder tip, independent of the imported bone origin.
+static void CheckBearShoulders(FAutomationTestBase& Test, ATBEntranceCamera& Shot, UPoseableMeshComponent& Bear)
+{
+	const auto* Data = Bear.GetSkinnedAsset()->GetResourceForRendering();
+	auto* Weights = Bear.GetSkinWeightBuffer(0);
+	if (!Data || Data->LODRenderData.IsEmpty() || !Weights) { Test.AddError(TEXT("Missing skinned bear shoulders")); return; }
+	const auto& LOD = Data->LODRenderData[0];
+	const auto& Positions = LOD.StaticVertexBuffers.PositionVertexBuffer;
+	const FVector3f SeamTips[] = {FVector3f(.075f, .533f, 6.350f), FVector3f(.075f, -.422f, 6.350f)};
+	TArray<int32> Vertices;
+	for (const FVector3f& Tip : SeamTips)
+	{
+		for (uint32 V = 0; V < Positions.GetNumVertices(); ++V)
+		{
+			if (!Positions.VertexPosition(V).Equals(Tip, .01f)) continue;
+			Vertices.Add(V);
+			break;
+		}
+	}
+	if (!Test.TestEqual(TEXT("Found both shoulder seams on the reference mesh"), Vertices.Num(), 2)) return;
+	double MaxDrift = 0.;
+	for (int32 Frame = 0; Frame < 240; ++Frame)
+	{
+		FVector Eye = FVector::ZeroVector;
+		FRotator Look = FRotator::ZeroRotator;
+		float FOV;
+		Shot.Pose(Frame / 60.f, Eye, Look, FOV);
+		Bear.RefreshBoneTransforms();
+		TArray<FMatrix44f> Bones;
+		Bear.GetCurrentRefToLocalMatrices(Bones, 0);
+		for (const int32 V : Vertices)
+		{
+			const auto Posed = USkinnedMeshComponent::GetSkinnedVertexPosition(&Bear, V, LOD, *Weights, Bones);
+			MaxDrift = FMath::Max(MaxDrift, (FVector(Posed - Positions.VertexPosition(V)) * Bear.GetComponentScale()).Size());
+		}
+	}
+	Test.AddInfo(FString::Printf(TEXT("Shoulder seam drift over 240 poses: %.3f cm"), MaxDrift));
+	Test.TestTrue(TEXT("Both sewn shoulders stay at their initial places on the torso"), MaxDrift < .05);
+}
+
+// Use the posed render mesh here. A head socket cannot tell us when an ear has entered the lid.
+static void CheckEntranceClearance(FAutomationTestBase& Test, ATBEntranceCamera& Shot, ATBHumanEntrance& Entrance,
+	UPoseableMeshComponent& Bear, UStaticMeshComponent& Leaf)
+{
+	const auto* MeshData = Bear.GetSkinnedAsset()->GetResourceForRendering();
+	if (!MeshData || MeshData->LODRenderData.IsEmpty()) { Test.AddError(TEXT("Missing bear render mesh")); return; }
+	const auto& LOD = MeshData->LODRenderData[0];
+	auto* Weights = Bear.GetSkinWeightBuffer(0);
+	if (!Weights || !LOD.GetNumVertices()) { Test.AddError(TEXT("Missing bear vertices or skin weights")); return; }
+	const FBox Door = Leaf.GetStaticMesh()->GetBoundingBox();
+	const double GroundReference = Door.TransformBy(Leaf.GetComponentTransform()).Min.Z;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(PeekFloor), true, &Entrance);
+	for (TActorIterator<ATBCharacter> It(Shot.GetWorld()); It; ++It) Query.AddIgnoredActor(*It);
+	TMap<FIntPoint,double> Floor;
+	double WorstDoor = 0., WorstFloor = 0., GripGap = 0., FootGap = 0.;
+	int32 DoorFrame = 0, FloorFrame = 0;
+	for (int32 Frame = 0; Frame < 240; ++Frame)
+	{
+		FVector Eye = FVector::ZeroVector;
+		FRotator Look = FRotator::ZeroRotator;
+		float FOV;
+		Shot.Pose(Frame / 60.f, Eye, Look, FOV);
+		if (!Bear.IsVisible()) continue;
+		Bear.RefreshBoneTransforms();
+		TArray<FMatrix44f> Bones;
+		TArray<FVector3f> Vertices;
+		Bear.GetCurrentRefToLocalMatrices(Bones, 0);
+		USkinnedMeshComponent::ComputeSkinnedPositions(&Bear, Vertices, Bones, LOD, *Weights);
+		FBox Envelope(ForceInit);
+		double GapSquared = DBL_MAX;
+		double Lowest = DBL_MAX;
+		for (const FVector3f& Vertex : Vertices)
+		{
+			const FVector P = Bear.GetComponentTransform().TransformPosition(FVector(Vertex));
+			const FVector Local = Leaf.GetComponentTransform().InverseTransformPosition(P);
+			if (Frame >= 150 && Frame <= 168) GapSquared = FMath::Min(GapSquared, Door.ComputeSquaredDistanceToPoint(Local));
+			Envelope += Local;
+			if (P.Z > GroundReference + 15.) continue;
+			const FIntPoint Cell(FMath::RoundToInt(P.X), FMath::RoundToInt(P.Y));
+			if (!Floor.Contains(Cell))
+			{
+				FHitResult Hit;
+				const FVector Top(Cell.X, Cell.Y, GroundReference + 18.);
+				Floor.Add(Cell, Shot.GetWorld()->LineTraceSingleByChannel(Hit, Top, Top - FVector(0,0,120), ECC_Visibility, Query)
+					? Hit.ImpactPoint.Z : -DBL_MAX);
+			}
+			const double Below = Floor[Cell] - P.Z;
+			Lowest = FMath::Min(Lowest, -Below);
+			if (Below > WorstFloor) { WorstFloor = Below; FloorFrame = Frame; }
+		}
+		// Disjoint intervals also exclude triangles spanning between the sampled vertices.
+		const double Overlap = FMath::Min((Door.Max - Envelope.Min).GetMin(), (Envelope.Max - Door.Min).GetMin());
+		if (Overlap > WorstDoor) { WorstDoor = Overlap; DoorFrame = Frame; }
+		FootGap = FMath::Max(FootGap, Lowest);
+		if (Frame >= 150 && Frame <= 168) GripGap = FMath::Max(GripGap, FMath::Sqrt(GapSquared));
+	}
+	Test.AddInfo(FString::Printf(TEXT("240 sampled poses: door depth %.2f cm, floor depth %.2f cm, grip gap %.2f cm, sole gap %.2f cm"), WorstDoor, WorstFloor, GripGap, FootGap));
+	Test.TestTrue(TEXT("At least one sole stays close to its supporting surface"), FootGap < 2.5);
+	Test.TestTrue(TEXT("Bear reaches the closing edge"), GripGap < 2.5);
+	Test.TestTrue(FString::Printf(TEXT("Door clears the bear mesh (depth %.2f cm at frame %d/60)"), WorstDoor, DoorFrame), WorstDoor < UE_KINDA_SMALL_NUMBER);
+	Test.TestTrue(FString::Printf(TEXT("Floor clears the bear mesh (depth %.2f cm at frame %d/60)"), WorstFloor, FloorFrame), WorstFloor < UE_KINDA_SMALL_NUMBER);
+}
+#endif
+
+static void CheckBearClosesDoor(FAutomationTestBase& Test, UWorld* World)
+{
+	auto* Entrance = ATBHumanEntrance::Find(World);
+	if (!Test.TestNotNull(TEXT("House entrance"), Entrance)) return;
+	auto* Shot = World->SpawnActor<ATBEntranceCamera>();
+	if (!Test.TestNotNull(TEXT("Bear shot"), Shot)) return;
+	ON_SCOPE_EXIT { Shot->Destroy(); };
+	Shot->Stage(*Entrance);
+	auto* Bear = Shot->FindComponentByClass<USkinnedMeshComponent>();
+	auto* Leaf = Cast<UStaticMeshComponent>(Shot->GetDefaultSubobjectByName(TEXT("MovingDoor")));
+	if (!Bear || !Leaf || Bear->GetBoneIndex(TEXT("arm_L")) == INDEX_NONE) { Test.AddError(TEXT("Missing bear arm or house door")); return; }
+	FVector Eye = FVector::ZeroVector;
+	FRotator Look = FRotator::ZeroRotator;
+	float FOV = 0.f;
+	Shot->Pose(0.f, Eye, Look, FOV);
+	const FQuat ClosedRotation = Leaf->GetComponentQuat();
+	const FBox Bounds = Leaf->GetStaticMesh()->GetBoundingBox();
+	double PreviousAngle = 180.;
+	double OpenAngle = 0., LoadedAngle = 0.;
+	for (float Time : {2.48f, 2.75f, 3.02f, 3.2f})
+	{
+		Shot->Pose(Time, Eye, Look, FOV);
+		// Measure at the free edge of this particular leaf, including the horizontal loft hatch.
+		const double FreeY = Bounds.GetCenter().Y > 0. ? Bounds.Max.Y : Bounds.Min.Y;
+		const auto EdgeDistance = [&](FName Bone)
+		{
+			const FVector Arm = Leaf->GetComponentTransform().InverseTransformPosition(Bear->GetSocketLocation(Bone));
+			return Entrance->StairwellExtent.IsNearlyZero()
+			    ? FVector2D(Arm.X - Bounds.GetCenter().X, Arm.Y - FreeY).Size()
+			    : FVector2D(Arm.Y - Bounds.Min.Y, Arm.Z - Bounds.Min.Z).Size();
+		};
+		if (Time <= 3.02f || !TBLobbySettings::IsResidentialStage(TBLobbySettings::StageIndex(World)))
+			Test.TestTrue(TEXT("A paw stays within reach of the moving edge"), FMath::Min(EdgeDistance(TEXT("arm_L")), EdgeDistance(TEXT("arm_R"))) < 14.);
+		if (Time == 2.48f && TBLobbySettings::IsResidentialStage(TBLobbySettings::StageIndex(World)))
+		{
+			FCollisionQueryParams Query(SCENE_QUERY_STAT(BearPeekSightline), true, Entrance);
+			for (TActorIterator<ATBCharacter> It(World); It; ++It) Query.AddIgnoredActor(*It);
+			FHitResult Blocker;
+			if (World->LineTraceSingleByChannel(Blocker, Eye, Bear->GetSocketLocation(TEXT("head")), ECC_Visibility, Query))
+				Test.AddError(FString::Printf(TEXT("Peek obscured by %s"), *GetNameSafe(Blocker.GetActor())));
+		}
+		const double Angle = FMath::RadiansToDegrees(ClosedRotation.AngularDistance(Leaf->GetComponentQuat()));
+		if (Time == 2.48f) OpenAngle = Angle;
+		if (Time == 3.2f) LoadedAngle = Angle;
+		Test.TestTrue(TEXT("Door swings toward its frame during the push"), Angle < PreviousAngle);
+		PreviousAngle = Angle;
+	}
+	Test.TestTrue(TEXT("Bear takes the weight before the fast shove"), LoadedAngle > .75 * OpenAngle);
+	Shot->Pose(3.56f, Eye, Look, FOV);
+	const double BeforeImpact = FMath::RadiansToDegrees(ClosedRotation.AngularDistance(Leaf->GetComponentQuat()));
+	Test.TestTrue(TEXT("Door accelerates into the frame"), BeforeImpact > .18 * OpenAngle && BeforeImpact < .45 * OpenAngle);
+	Shot->Pose(3.68f, Eye, Look, FOV);
+	Test.TestTrue(TEXT("House door shuts completely"), Leaf->GetComponentQuat().Equals(ClosedRotation, .001));
+#if WITH_EDITOR
+	CheckBearShoulders(Test, *Shot, *CastChecked<UPoseableMeshComponent>(Bear));
+	if (TBLobbySettings::IsResidentialStage(TBLobbySettings::StageIndex(World)))
+		CheckEntranceClearance(Test, *Shot, *Entrance, *CastChecked<UPoseableMeshComponent>(Bear), *Leaf);
+#endif
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPeekHandoffReview, "ToonStory.Entrance.PeekHandoff",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBPeekHandoffReview::RunTest(const FString&)
@@ -461,6 +893,10 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 	Mode->StartRound(First);
 	if (!TestTrue(FString(TEXT("A normal authored entrance starts: ")) + State->Reason, State->IsPreparing())) return false;
 	const auto At = State->HidePreparation.StartsAt;
+	if (TBLobbySettings::StageIndex(World) == TBLobbySettings::DemoStageId) CheckDemoDuckPath(*this, World);
+	else CheckBearClosesDoor(*this, World);
+	const bool Recording = RecordStageReel(World, 12.3f);
+	if (Recording) Viewport->SetForceDisableSplitscreen(true);
 	UE_LOG(LogTemp, Display, TEXT("FrontDoorReview begins"));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]()
 	{
@@ -469,15 +905,44 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 		TestFalse(TEXT("Toy never uses the human entrance shot"), Toy->IsShowingEntranceApproach());
 		for (auto* Human : {First, Second})
 		{
-			const auto* Shot = Cast<ATBEntranceCamera>(Human->GetViewTarget());
-			const auto* Bear = Shot ? Shot->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
-			TestTrue(TEXT("A view-private live bear performs at each human door"), Bear && Bear->GetSkeletalMeshAsset() && Bear->bOnlyOwnerSee);
+			auto* Shot = Cast<ATBEntranceCamera>(Human->GetViewTarget());
+			const auto* FeaturedToy = Shot ? Shot->FindComponentByClass<USkinnedMeshComponent>() : nullptr;
+			TestTrue(TEXT("A view-private live toy performs at each human door"), FeaturedToy && FeaturedToy->GetSkinnedAsset() && FeaturedToy->bOnlyOwnerSee);
+			if (FeaturedToy && TBLobbySettings::StageIndex(World) == TBLobbySettings::DemoStageId)
+			{
+				const auto* Fill = Shot->FindComponentByClass<UPointLightComponent>();
+				const auto* Leaf = Cast<UStaticMeshComponent>(Shot->GetDefaultSubobjectByName(TEXT("MovingDoor")));
+				const auto* Pawn = Toy->GetPawn<ATBToyCharacter>();
+				const auto* Duck = Pawn ? Pawn->ToyCatalogue.FindByPredicate([](const TSubclassOf<AActor>& Class)
+				{
+					return Class && Class->GetName() == TEXT("BP_Duck_Realistic_C");
+				}) : nullptr;
+				const auto* Model = Duck ? AActor::GetActorClassDefaultComponent<USkeletalMeshComponent>(*Duck) : nullptr;
+				TestTrue(TEXT("Peek uses the playable duck mesh, materials and size"), Model && Model->GetSkeletalMeshAsset() &&
+				    FeaturedToy->GetSkinnedAsset() == Model->GetSkeletalMeshAsset() &&
+				    FeaturedToy->GetMaterials() == Model->GetMaterials() &&
+				    FeaturedToy->GetComponentScale().Equals(Model->GetRelativeScale3D() * TBToyPresentation::SizeScale));
+				TestTrue(TEXT("Demo peek uses room lighting only"), !Fill || !Fill->IsVisible());
+				TestTrue(TEXT("Peeking toy clears the open door"), FeaturedToy->IsVisible() && Leaf &&
+				    !FeaturedToy->Bounds.GetBox().Intersect(Leaf->Bounds.GetBox()));
+			}
 		}
 		TestTrue(TEXT("Toy keeps its own camera"), Toy->GetViewTarget() == Toy->GetPawn());
 		TestTrue(TEXT("Same pose for both humans at the peek"), First->GetViewTarget()->GetActorTransform().Equals(Second->GetViewTarget()->GetActorTransform(),.1));
 		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("GardenDrive/peek-shared.png"),false,false);
 		return true;
 	}));
+	if (TBLobbySettings::StageIndex(World) == TBLobbySettings::DemoStageId)
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]()
+		{
+			if (State->GetServerWorldTimeSeconds() < At + 3.15f) return false;
+			const auto* Shot = Cast<ATBEntranceCamera>(First->GetViewTarget());
+			const auto* FeaturedToy = Shot ? Shot->FindComponentByClass<USkeletalMeshComponent>() : nullptr;
+			TestTrue(TEXT("Jamb occlusion uses a live mesh until the door shuts"), FeaturedToy && FeaturedToy->IsVisible());
+			return true;
+		}));
+	}
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]()
 	{
 		const float Progress = State->HideProgress();
@@ -507,6 +972,7 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 		}
 		TestTrue(TEXT("Both human cameras hand over to possessed pawns"), First->GetViewTarget()==First->GetPawn() && Second->GetViewTarget()==Second->GetPawn());
 		TestFalse(TEXT("Human enters playable state"), First->GetPawn<ATBCharacter>()->IsMovementLocked());
+		if (Recording) Viewport->SetForceDisableSplitscreen(false);
 		Viewport->SplitscreenInfo=OldLayout;Viewport->LayoutPlayers();
 		return true;
 	}));
@@ -553,8 +1019,14 @@ bool FTBTidyRoomReview::RunTest(const FString&)
 	const auto CheckedAudio = MakeShared<bool>(false);
 	const double Start = World->GetTimeSeconds();
 	auto Beats = MakeShared<int32>(0);
+	const bool Recording = RecordResultReel(State);
 	const FVector LeftStart = Left->GetPawn()->GetActorLocation();
 	const FVector RightStart = Right->GetPawn()->GetActorLocation();
+	const bool DemoRoom = TBLobbySettings::StageIndex(World) == TBLobbySettings::DemoStageId;
+	const int32 StageId = TBLobbySettings::StageIndex(World);
+	const bool TowardRug = StageId == TBLobbySettings::MapleHouseStageId || StageId == TBLobbySettings::MapleAtticStageId;
+	const FVector LeftMark = State->ResultShot.TransformPosition(TowardRug ? FVector(-103, 70, 0) : DemoRoom ? FVector(-125, -73, 0) : FVector(-152, -108, 0));
+	const FVector RightMark = State->ResultShot.TransformPosition(TowardRug ? FVector(102, 85, 0) : DemoRoom ? FVector(99, 84, 0) : FVector(88, -117, 0));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]()
 	{
 		const double T=World->GetTimeSeconds()-Start;
@@ -581,8 +1053,8 @@ bool FTBTidyRoomReview::RunTest(const FString&)
 			PC->SetControlRotation(Direction.Rotation());
 			Human->AddMovementInput(Direction, .42f);
 		};
-		if (T >= 8.05 && T < 10.9) WalkTo(Left, FVector(-106, 182, 0));
-		if (T >= 8.55 && T < 11.25) WalkTo(Right, FVector(134, 173, 0));
+		if (T >= 8.05 && T < 10.9) WalkTo(Left, LeftMark);
+		if (T >= 8.55 && T < 11.25) WalkTo(Right, RightMark);
 		if (T >= 11.35 && *Beats == 1)
 		{
 			TestTrue(TEXT("First human walks away from the rug"), FVector::Dist2D(LeftStart, Left->GetPawn()->GetActorLocation()) > 65.);
@@ -591,6 +1063,16 @@ bool FTBTidyRoomReview::RunTest(const FString&)
 				PC->SetControlRotation((Eye - PC->GetPawn()->GetActorLocation()).GetSafeNormal2D().Rotation());
 			TestTrue(TEXT("Both players share the parked camera"), Parked->Equals(Left->GetViewTarget()->GetActorTransform(), .01) &&
 			    Parked->Equals(Right->GetViewTarget()->GetActorTransform(), .01));
+			for (auto* PC : {Left, Right})
+			{
+				const FVector Subject = PC->GetPawn()->GetActorLocation();
+				TestTrue(TEXT("Moving winner stays inside the spectator's frame"), IsInsideShot(*Witness, Subject));
+				FCollisionQueryParams Query(SCENE_QUERY_STAT(TidyWinnerVisible), false, PC->GetPawn());
+				for (auto* Player : {Witness, Left, Right}) Query.AddIgnoredActor(Player->GetPawn());
+				FHitResult Blocker;
+				if (World->LineTraceSingleByChannel(Blocker, Eye, Subject, ECC_Visibility, Query))
+					AddError(FString::Printf(TEXT("Winner at %s hidden by %s from %s"), *Subject.ToString(), *GetNameSafe(Blocker.GetActor()), *Eye.ToString()));
+			}
 			TestTrue(TEXT("Boxed toy remains a spectator"), Witness->GetPawn<ATBCharacter>()->IsMovementLocked());
 			TestTrue(TEXT("Wave after walking"), Left->GetPawn<ATBCharacter>()->TryEmote(ETBEmoteKind::Wave));
 			++*Beats;
@@ -601,8 +1083,8 @@ bool FTBTidyRoomReview::RunTest(const FString&)
 			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("GardenDrive/tidy-free.png"), false, false);
 			++*Beats;
 		}
-		if (T >= 13.55 && T < 15.7) WalkTo(Left, FVector(-5, 228, 0));
-		if (T >= 14.05 && T < 16.15) WalkTo(Right, FVector(78, 277, 0));
+		if (T >= 13.55 && T < 15.7) WalkTo(Left, State->ResultShot.TransformPosition(FVector(-51, -62, 0)));
+		if (T >= 14.05 && T < 16.15) WalkTo(Right, State->ResultShot.TransformPosition(FVector(32, -13, 0)));
 		if (T >= 16.2 && *Beats == 3)
 		{
 			for (auto* PC : {Left, Right})
@@ -613,6 +1095,7 @@ bool FTBTidyRoomReview::RunTest(const FString&)
 		}
 		return T>17.85;
 	}));
+	if (Recording) WaitForRecordedResult(State);
 	return true;
 }
 

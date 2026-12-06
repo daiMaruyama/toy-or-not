@@ -111,10 +111,9 @@ void ATBGameMode::BeginPlay()
 	{
 		const FString Map = GetWorld()->GetMapName();
 		MatchInfo->PlayerLimit = GameSession ? GameSession->MaxPlayers : 0;
-		MatchInfo->StageName = Map.Contains(TEXT("StylizedHouse")) ? TBLobbySettings::StageDisplayName(TBLobbySettings::HouseStageId)
-		                       : Map.Contains(TEXT("ToyWorldDemo")) ? TBLobbySettings::StageDisplayName(TBLobbySettings::DemoStageId)
-		                       : Map.Contains(TEXT("ToyWorld"))   ? TEXT("紙のひみつクラブ")
-		                                                          : TEXT("Test Arena");
+		const int32 StageId = TBLobbySettings::StageIndex(GetWorld());
+		MatchInfo->StageName = StageId != INDEX_NONE ? TBLobbySettings::StageDisplayName(StageId)
+		    : Map.Contains(TEXT("ToyWorld")) ? TEXT("紙のひみつクラブ") : TEXT("Test Arena");
 		TActorIterator<ATBBox> It(GetWorld());
 		if (It)
 		{
@@ -1118,6 +1117,8 @@ void ATBGameMode::DestroyRoundCharacters()
 
 void ATBGameMode::ResetStageInteractions()
 {
+	if (GardenStage.IsValid()) GardenStage->Destroy();
+	GardenStage.Reset();
 	for (TActorIterator<ATBMomArrivalZone> It(GetWorld());It;++It) It->ResetEvent();
 	ItemSpawns->ResetRound();
 	for (TActorIterator<ATBRoomLighting> It(GetWorld()); It; ++It)
@@ -1509,25 +1510,25 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 			PrepareGarden(ResultExit.Get());
 			State->ResultGarden = GardenStage.IsValid() && GardenStage->HasStage() ? GardenStage.Get() : nullptr;
 			if (State->ResultGarden) State->ResultStyle = ETBResultStyle::GardenDrive;
-			FVector GatePass = ResultExit->ResultPassPoint();
-			if (State->ResultGarden) GatePass.Z = ResultVehicle->GetActorLocation().Z;
-			ResultVehicle->StartResultDrive(GatePass, State->ResultStartTime,
-			                                State->ResultGarden ? ATBGardenDrive::GateCut : Feel.CoverSeconds);
+			ResultVehicle->StartResultDrive(ResultExit->ResultPassPoint(), State->ResultStartTime, Feel.CoverSeconds);
 		}
 	}
 	else if (State->Winner == ETBWinner::Humans && Style == ETBResultStyle::TidyRoom)
 	{
 		State->ResultStyle = Style;
-		// The authored house frames the carpet. Other rooms frame their first human on the floor.
-		FVector Center = TB::TidyShot::HouseFloorMark;
-		if (!GetWorld()->GetMapName().Contains(TEXT("TB_StylizedHouse")))
+		const int32 Stage = TBLobbySettings::StageIndex(GetWorld());
+		State->ResultShot = Stage == TBLobbySettings::DemoStageId ? TB::TidyShot::DemoCarpet : FTransform(TB::TidyShot::HouseFloorMark);
+		// These three rooms sit on different storeys; their celebration marks are on the playable floor.
+		if (Stage == TBLobbySettings::MapleHouseStageId) State->ResultShot = TB::TidyShot::MapleLivingRoom;
+		else if (Stage == TBLobbySettings::CornerFlatStageId) State->ResultShot = TB::TidyShot::CornerBedroom;
+		else if (Stage == TBLobbySettings::MapleAtticStageId) State->ResultShot = TB::TidyShot::AtticRug;
+		else if (Stage == INDEX_NONE)
 			for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
 				if (It->IsHuman())
 				{
-					Center = It->GetActorLocation() - FVector(0, 0, It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+					State->ResultShot.SetLocation(It->GetActorLocation() - FVector(0, 0, It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
 					break;
 				}
-		State->ResultShot = FTransform(Center);
 	}
 	else if (State->Winner == ETBWinner::Humans && Style == ETBResultStyle::PictureBook)
 		State->ResultStyle = Style;
@@ -1576,7 +1577,7 @@ void ATBGameMode::PlaceResults()
 			const int32 Row = Index / 3;
 			const float Slot = Index % 3 - .5f * (FMath::Min(3, Humans.Num() - Row * 3) - 1);
 			const FVector Feet = State->ResultShot.TransformPosition(FVector(92 * Slot, 24 * Slot + 80 * Row, 0));
-			const FRotator Face(0, -70, 0);
+			const FRotator Face = State->ResultShot.TransformRotation(FRotator(0, -70, 0).Quaternion()).Rotator();
 			Human->TeleportTo(Feet + FVector(0, 0, Human->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), Face);
 			Human->GetCharacterMovement()->StopMovementImmediately();
 			if (AController* Controller = Human->GetController()) Controller->SetControlRotation(Face);
@@ -1597,11 +1598,10 @@ void ATBGameMode::PlaceResults()
 			ResultVehicle->ParkForResults(State->ResultGarden->RoadPose(ATBGardenDrive::ParkTime), false);
 		for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It; ++It)
 			if (*It != ResultVehicle.Get()) It->ReleasePassengers();
-		int32 Guest = 0;
 		for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
 		{
 			if (!State->EscapedInVehicle(It->TBPS()) || It->EscapeVehicle) continue;
-			const FTransform Spot = State->ResultGarden->GuestSpot(Guest++);
+			const FTransform Spot = State->ResultGarden->GuestSpot(State->EscapedPlayers.IndexOfByKey(It->TBPS()));
 			const FVector Feet = Spot.GetLocation() + FVector(0, 0, It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
 			It->TeleportTo(Feet, Spot.Rotator());
 			if (AController* Controller = It->GetController()) Controller->SetControlRotation(Spot.Rotator());
@@ -1644,22 +1644,17 @@ void ATBGameMode::DismountGardenPassengers()
 		const float Due = ATBGardenDrive::ParkTime + ATBGardenDrive::DismountWindow * Done / FMath::Max(1, Total);
 		if (State->ResultElapsed() < Due) break;
 		auto* Toy = ResultVehicle->Passengers.Last().Get();
-		if (!IsValid(Toy) || !ResultVehicle->Leave(Toy))
+		if (!IsValid(Toy))
 		{
-			// If every normal exit is occupied, place the remaining riders at separate spots on the lawn.
-			TArray<TObjectPtr<ATBCharacter>> Remaining = ResultVehicle->Passengers;
-			ResultVehicle->ReleasePassengers();
-			for (ATBCharacter* Rider : Remaining)
-			{
-				if (!IsValid(Rider)) continue;
-				const int32 Slot = State->EscapedPlayers.IndexOfByKey(Rider->TBPS());
-				const FVector Offset(202. + 61. * (FMath::Max(0, Slot) % 4), 156. - 39. * (FMath::Max(0, Slot) / 4), Rider->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
-				Rider->TeleportTo(State->ResultGarden->GetActorTransform().TransformPosition(Offset), ResultVehicle->GetActorRotation());
-			}
-			break;
+			ResultVehicle->Passengers.Pop();
+			continue;
 		}
+		const int32 Slot = FMath::Max(0, State->EscapedPlayers.IndexOfByKey(Toy->TBPS()));
+		const FVector Feet = State->ResultGarden->GuestSpot(Slot).GetLocation();
+		const FVector Stand = Feet + FVector::UpVector * (Toy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
+		if (!ResultVehicle->LeaveAt(Toy, Stand)) break;
 		// A short hop stays visible from the road camera before each player regains control.
-		Toy->LaunchCharacter(FVector(0, 0, 145), false, true);
+		Toy->LaunchCharacter(FVector(0, 0, 145), true, true);
 		if (AController* Controller = Toy->GetController()) Controller->SetControlRotation(ResultVehicle->GetActorRotation());
 	}
 }

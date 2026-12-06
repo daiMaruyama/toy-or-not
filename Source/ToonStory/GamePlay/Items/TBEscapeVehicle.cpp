@@ -127,6 +127,8 @@ bool ATBEscapeVehicle::Board(ATBCharacter* Toy)
 	Toy->GetCharacterMovement()->StopMovementImmediately();
 	Toy->GetCharacterMovement()->DisableMovement();
 	Toy->SetActorEnableCollision(false);
+	// The model car changes scale outside. Keep each rider at its own playable scale.
+	Toy->GetRootComponent()->SetUsingAbsoluteScale(true);
 	Toy->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
 	Toy->SetActorRelativeLocation(FVector(0, 0, 25));
 	Toy->SetActorHiddenInGame(true);
@@ -179,15 +181,24 @@ bool ATBEscapeVehicle::Leave(ATBCharacter* Toy)
 {
 	if (!HasAuthority() || !IsValid(Toy) || !Passengers.Contains(Toy)) return false;
 	FVector Destination;
-	if (!FindExitSpot(Toy, Destination)) return false;
+	return FindExitSpot(Toy, Destination) && LeaveAt(Toy, Destination);
+}
+
+bool ATBEscapeVehicle::LeaveAt(ATBCharacter* Toy, const FVector& Destination)
+{
+	if (!HasAuthority() || !IsValid(Toy) || !Passengers.Contains(Toy)) return false;
 	const bool bWasDriver = IsDriver(Toy);
 	Passengers.Remove(Toy);
 	Toy->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	Toy->GetRootComponent()->SetUsingAbsoluteScale(false);
+	Toy->SetBase(static_cast<UPrimitiveComponent*>(nullptr));
+	Toy->GetCharacterMovement()->StopMovementImmediately();
 	Toy->SetActorLocation(Destination, false, nullptr, ETeleportType::TeleportPhysics);
 	Toy->EscapeVehicle = nullptr;
 	Toy->VehicleExitStarted = -1;
 	Toy->SetActorHiddenInGame(false);
 	Toy->SetActorEnableCollision(true);
+	Toy->ApplyState();
 	Toy->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 	if (bWasDriver) DriveInput = FVector2D::ZeroVector;
 	Toy->ForceNetUpdate();
@@ -213,12 +224,9 @@ void ATBEscapeVehicle::Tick(float DeltaSeconds)
 		// 壁を抜けてもカメラの前を通れるよう、当たり判定なしで線の上を進める。
 		// 参加側も同じ式で動かし、届いた位置の同期を毎フレーム上書きしてカメラと暗転の時刻に合わせる。
 		const double Elapsed = Match ? Match->GetServerWorldTimeSeconds() - ResultStart : ResultCover;
-		if (Match && Match->ResultGarden && Elapsed >= ATBGardenDrive::GateCut)
+		if (Match && Match->ResultGarden)
 		{
-			if (HasAuthority()) EnterOutdoorScale();
-			const FTransform Pose = Match->ResultGarden->RoadPose(Elapsed);
-			SetActorLocationAndRotation(Pose.GetLocation() + FVector(0, 0, Collision->GetScaledBoxExtent().Z),
-			                           Pose.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+			ApplyGardenPose(Match->ResultGarden->RoadPose(Elapsed));
 			return;
 		}
 		const float Alpha = TBRuleMath::ResultCarProgress(float(Elapsed), ResultCover);
@@ -249,8 +257,16 @@ void ATBEscapeVehicle::StartResultDrive(const FVector& To, double StartTime, flo
 	VehicleMovement->ResetMotion();
 	ResultFrom = GetActorLocation();
 	ResultTo = FVector(To.X, To.Y, ResultFrom.Z);
-	const FVector Heading = (ResultTo - ResultFrom).GetSafeNormal2D();
-	if (!Heading.IsNearlyZero()) SetActorRotation(Heading.Rotation());
+	if (const auto* State = TB::GS(GetWorld()); State && State->ResultGarden)
+	{
+		EnterOutdoorScale();
+		ApplyGardenPose(State->ResultGarden->RoadPose(0.f));
+	}
+	else
+	{
+		const FVector Heading = (ResultTo - ResultFrom).GetSafeNormal2D();
+		if (!Heading.IsNearlyZero()) SetActorRotation(Heading.Rotation());
+	}
 	ResultStart = StartTime;
 	ResultCover = CoverSeconds;
 	ForceNetUpdate();
@@ -272,6 +288,12 @@ void ATBEscapeVehicle::EnterOutdoorScale()
 	bOutdoorScale = true;
 	OnRep_OutdoorScale();
 	ForceNetUpdate();
+}
+
+void ATBEscapeVehicle::ApplyGardenPose(const FTransform& Pose)
+{
+	const FVector Center = Pose.GetLocation() + FVector::UpVector * Collision->GetScaledBoxExtent().Z;
+	SetActorLocationAndRotation(Center, Pose.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
 }
 
 void ATBEscapeVehicle::ParkForResults(const FTransform& Where, bool bReleasePassengers)
@@ -318,11 +340,13 @@ void ATBEscapeVehicle::ReleasePassengers()
 			{
 				Passengers.Pop();
 				Toy->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+				Toy->GetRootComponent()->SetUsingAbsoluteScale(false);
 				Toy->VehicleExitStarted = -1;
 				Toy->SetActorHiddenInGame(false);
 				Toy->SetActorEnableCollision(true);
 				// Restoring collision inside the boarding area can trigger a synchronous overlap.
 				Toy->EscapeVehicle = nullptr;
+				Toy->ApplyState();
 				Toy->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 				Toy->ForceNetUpdate();
 			}

@@ -11,11 +11,9 @@ class TOONSTORY_API ATBGardenDrive : public AActor
 	GENERATED_BODY()
 public:
 	ATBGardenDrive();
-	static constexpr float GateCut = .8f;
 	static constexpr float ParkTime = 3.5f;
 	static constexpr float FreeTime = 5.f;
 	static constexpr float DismountWindow = .85f;
-	static float GateFlash(float Seconds);
 	static float CameraFieldOfView(float Seconds);
 
 	FTransform RoadPose(float Elapsed) const;
