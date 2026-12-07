@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
-#include "UI/TBHudGuide.h"
+#include "UI/TBHudControls.h"
 #include "ToonStory.h"
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
@@ -16,14 +16,14 @@ namespace
 	}
 }
 
-void UTBHudGuideRow::NativeOnInitialized()
+void UTBHudControlsRow::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 	bLayoutReady = KeyCap && KeyText && LabelText && HoldText;
-	if (!bLayoutReady) UE_LOG(LogToonStory, Error, TEXT("WBP_HudGuideRow に、BindWidget の部品が足りないので、行を出さない"));
+	if (!bLayoutReady) UE_LOG(LogToonStory, Error, TEXT("WBP_HudControlsRow に、BindWidget の部品が足りないので、行を出さない"));
 }
 
-void UTBHudGuideRow::Set(const FTBGuideLine& Line)
+void UTBHudControlsRow::Set(const FTBGuideLine& Line)
 {
 	if (!bLayoutReady) return;
 	SetGuideShown(KeyCap, !Line.Key.IsEmpty());
@@ -34,35 +34,35 @@ void UTBHudGuideRow::Set(const FTBGuideLine& Line)
 	SetRenderOpacity(Line.bDim ? DimOpacity : 1.f);
 }
 
-UTBHudGuide* UTBHudGuide::Create(APlayerController* Owner)
+UTBHudControls* UTBHudControls::Create(APlayerController* Owner)
 {
-	const TCHAR* Path = TEXT("/Game/UI/Designer/WBP_HudGuide.WBP_HudGuide_C");
-	UClass* WidgetClass = Owner ? LoadClass<UTBHudGuide>(nullptr, Path, nullptr, LOAD_Quiet | LOAD_NoWarn) : nullptr;
+	const TCHAR* Path = TEXT("/Game/UI/Designer/WBP_HudControls.WBP_HudControls_C");
+	UClass* WidgetClass = Owner ? LoadClass<UTBHudControls>(nullptr, Path, nullptr, LOAD_Quiet | LOAD_NoWarn) : nullptr;
 	if (Owner && !WidgetClass)
 	{
 		UE_LOG(LogToonStory, Error, TEXT("%s が読めないので、操作ガイドを出さない"), Path);
 	}
-	return WidgetClass ? CreateWidget<UTBHudGuide>(Owner, WidgetClass) : nullptr;
+	return WidgetClass ? CreateWidget<UTBHudControls>(Owner, WidgetClass) : nullptr;
 }
 
-void UTBHudGuide::NativeOnInitialized()
+void UTBHudControls::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 	bLayoutReady = RowClass && GuideTitleText && RowBox && HintKeyText && HintText && TalkingPanel && TalkingText &&
 	    WaveBox && EmotePanel && EmoteTitleText && EmoteBox;
 	if (!bLayoutReady)
 	{
-		UE_LOG(LogToonStory, Error, TEXT("WBP_HudGuide に、BindWidget の部品か RowClass が足りないので、操作ガイドを出さない"));
+		UE_LOG(LogToonStory, Error, TEXT("WBP_HudControls に、BindWidget の部品か RowClass が足りないので、操作ガイドを出さない"));
 	}
 	SetVisibility(ESlateVisibility::Collapsed);
 }
 
 // 行の部品は足りない分だけ作り、使い回す。余った分は隠す。
-void UTBHudGuide::Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, TSubclassOf<UTBHudGuideRow> Class)
+void UTBHudControls::Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, TSubclassOf<UTBHudControlsRow> Class)
 {
 	while (Box->GetChildrenCount() < Lines.Num())
 	{
-		UTBHudGuideRow* Row = CreateWidget<UTBHudGuideRow>(this, Class);
+		UTBHudControlsRow* Row = CreateWidget<UTBHudControlsRow>(this, Class);
 		if (!Row) break;
 		Box->AddChild(Row);
 	}
@@ -71,11 +71,11 @@ void UTBHudGuide::Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, TSu
 		UWidget* Child = Box->GetChildAt(Index);
 		const bool bUsed = Lines.IsValidIndex(Index);
 		SetGuideShown(Child, bUsed);
-		if (bUsed) Cast<UTBHudGuideRow>(Child)->Set(Lines[Index]);
+		if (bUsed) Cast<UTBHudControlsRow>(Child)->Set(Lines[Index]);
 	}
 }
 
-void UTBHudGuide::Show(const FTBGuideView& View)
+void UTBHudControls::Show(const FTBGuideView& View)
 {
 	if (!bLayoutReady) return;
 	SetGuideShown(this, true);
@@ -92,26 +92,28 @@ void UTBHudGuide::Show(const FTBGuideView& View)
 		EmoteTitleText->SetText(TBText::Get(TEXT("Guide.Emote")));
 		HintKeyText->SetText(FText::FromString(TEXT("H")));
 		HintText->SetText(TBText::Get(View.bExpanded ? TEXT("Guide.HintBack") : TEXT("Guide.HintAll")));
-		TalkingText->SetText(TBText::Get(TEXT("Guide.Talking")));
-		SetGuideShown(TalkingPanel, View.bTalking);
+		// プッシュトゥトークは押している間だけ「話している」と波。オープンマイクは声の大きさが取れないので、波は出さず「マイク ON」をいつも出す。
+		TalkingText->SetText(TBText::Get(View.bOpenMic ? TEXT("Guide.MicOn") : TEXT("Guide.Talking")));
+		SetGuideShown(WaveBox, !View.bOpenMic);
+		SetGuideShown(TalkingPanel, View.bOpenMic || View.bTalking);
 	}
 }
 
-void UTBHudGuide::Hide()
+void UTBHudControls::Hide()
 {
 	SetGuideShown(this, false);
 }
 
-void UTBHudGuide::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+void UTBHudControls::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
-	if (!bLayoutReady || !bHasShown || !Shown.bTalking) return;
+	if (!bLayoutReady || !bHasShown || !Shown.bTalking || Shown.bOpenMic) return;
 	WaveTime += InDeltaTime;
 	AnimateWave();
 }
 
 // 棒の高さの倍率を入れる。本物の声の大きさが渡されていればそれ、無ければ一定の揺れ。
-void UTBHudGuide::AnimateWave()
+void UTBHudControls::AnimateWave()
 {
 	const int32 Count = WaveBox->GetChildrenCount();
 	for (int32 Index = 0; Index < Count; ++Index)

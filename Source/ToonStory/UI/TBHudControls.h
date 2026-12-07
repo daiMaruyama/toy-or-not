@@ -4,15 +4,15 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "UI/TBGuideRow.h"
-#include "TBHudGuide.generated.h"
+#include "TBHudControls.generated.h"
 
 class APlayerController;
 class UPanelWidget;
 class UTextBlock;
 
-/** 操作ガイドの 1 行（キーの札・文言・「長押し」）。見た目は WBP（WBP_HudGuideRow）が持つ。 */
+/** 操作ガイドの 1 行（キーの札・文言・「長押し」）。見た目は WBP（WBP_HudControlsRow）が持つ。 */
 UCLASS()
-class TOONSTORY_API UTBHudGuideRow : public UUserWidget
+class TOONSTORY_API UTBHudControlsRow : public UUserWidget
 {
 	GENERATED_BODY()
 public:
@@ -38,15 +38,15 @@ private:
 	TObjectPtr<UTextBlock> HoldText;
 };
 
-/** 操作ガイド（右端の中ほど）。見た目と配置は WBP（WBP_HudGuide）が持つ。
+/** 操作ガイド（右端の中ほど）。見た目と配置は WBP（WBP_HudControls）が持つ。
     行は表（DataTable）から C++ が選ぶ。ここは行の部品を並べ、層（話している・エモート・H の案内）を出し分けるだけ。 */
 UCLASS()
-class TOONSTORY_API UTBHudGuide : public UUserWidget
+class TOONSTORY_API UTBHudControls : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	// WBP_HudGuide から作る。WBP が読めないときは、エラーを記録して nullptr を返す。
-	static UTBHudGuide* Create(APlayerController* Owner);
+	// WBP_HudControls から作る。WBP が読めないときは、エラーを記録して nullptr を返す。
+	static UTBHudControls* Create(APlayerController* Owner);
 	void Show(const FTBGuideView& View);
 	void Hide();
 
@@ -60,20 +60,20 @@ private:
 	bool bHasShown = false;
 	float VoiceLevel = -1.f;
 	float WaveTime = 0.f;
-	void Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, TSubclassOf<UTBHudGuideRow> Class);
+	void Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, TSubclassOf<UTBHudControlsRow> Class);
 	void AnimateWave();
 
-	// 操作の一覧の行（WBP_HudGuideRow）と、エモートの札の中身。エモート側が未設定なら行と同じ部品を使う。
+	// 操作の一覧の行（WBP_HudControlsRow）と、エモートの札の中身。エモート側が未設定なら行と同じ部品を使う。
 	UPROPERTY(EditDefaultsOnly, Category = "Guide")
-	TSubclassOf<UTBHudGuideRow> RowClass;
+	TSubclassOf<UTBHudControlsRow> RowClass;
 	UPROPERTY(EditDefaultsOnly, Category = "Guide")
-	TSubclassOf<UTBHudGuideRow> EmoteClass;
+	TSubclassOf<UTBHudControlsRow> EmoteClass;
 
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UTextBlock> GuideTitleText;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UPanelWidget> RowBox;
-	// 「H 押している間 全部」（押している間は「離すと戻る」）。
+	// 「H 押している間 すべての操作」（押している間は「離すと戻る」）。
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UTextBlock> HintKeyText;
 	UPROPERTY(Transient, meta = (BindWidget))

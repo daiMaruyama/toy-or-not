@@ -10,7 +10,7 @@
 #include "UI/TBHudBlackout.h"
 #include "UI/TBHudGazeShade.h"
 #include "UI/TBHudGuides.h"
-#include "UI/TBHudGuide.h"
+#include "UI/TBHudControls.h"
 #include "UI/TBGuideRow.h"
 #include "Engine/DataTable.h"
 #include "Engine/AssetManager.h"
@@ -169,7 +169,7 @@ void ATBHUD::PostRender()
 	bLobbyWanted = false;
 	bStagePickerWanted = false;
 	bGuidesWanted = false;
-	bGuideWanted = false;
+	bControlsWanted = false;
 	bGazeShadeWanted = false;
 	Super::PostRender();
 	if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
@@ -182,7 +182,7 @@ void ATBHUD::PostRender()
 	if (LobbyWidget && !bLobbyWanted) LobbyWidget->Hide();
 	if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
 	if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
-	if (GuideWidget && !bGuideWanted) GuideWidget->Hide();
+	if (ControlsWidget && !bControlsWanted) ControlsWidget->Hide();
 	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
 }
 
@@ -252,19 +252,19 @@ void ATBHUD::DrawHUD()
 	{
 		DrawLobby();
 		// ステージ設定の画面を開いている間は、ガイドを出さない。
-		if (!bLobbySettingsOpen && !bStagePickerOpen) DrawGuide(*State, *PC);
+		if (!bLobbySettingsOpen && !bStagePickerOpen) DrawControls(*State, *PC);
 		return;
 	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted)
 	{
 		DrawResults(*State);
 		// 結果の札が出ているときだけ。
-		if (bResultsWanted) DrawGuide(*State, *PC);
+		if (bResultsWanted) DrawControls(*State, *PC);
 	}
 	else
 	{
 		DrawMatch(*State, *PC);
-		DrawGuide(*State, *PC);
+		DrawControls(*State, *PC);
 		if (PC->IsLeaveMenuOpen()) DrawPause();
 	}
 }
@@ -341,8 +341,8 @@ void ATBHUD::NotifyHitBoxBeginCursorOver(FName BoxName)
         if (auto* Audio = PC->GetGameInstance()->GetSubsystem<UTBAudioSubsystem>()) Audio->PlaySoundEvent(ETBSoundEvent::UIHover);
 }
 
-// 今の場面と状態の札を集めて、WBP_HudGuide に渡す。どの行を出すかは表（DT_HudGuide）が決める。
-void ATBHUD::DrawGuide(const ATBGameState& MatchState, ATBController& Controller)
+// 今の場面と状態の札を集めて、WBP_HudControls に渡す。どの行を出すかは表（DT_HudGuide）が決める。
+void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Controller)
 {
 	FTBGuideContext Context;
 	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
@@ -374,34 +374,36 @@ void ATBHUD::DrawGuide(const ATBGameState& MatchState, ATBController& Controller
 		if (bCarrying || Character->ContactItem) Context.States.AddTag(TB::Guide::Tags::CanInteract);
 	}
 	Context.bTalking = Controller.IsTransmittingVoice();
+	Context.bOpenMic = Controller.IsOpenMic();
+	if (!Context.bOpenMic) Context.States.AddTag(TB::Guide::Tags::PushToTalk);
 	// H はまだ入力のアセットが無いので、キーを直接見る。チャットとメニューの最中は反応させない。
 	Context.bExpanded = !Controller.IsChatOpen() && !Controller.IsLeaveMenuOpen() && Controller.IsInputKeyDown(EKeys::H);
 
 	// 表の読み込みが終わるまで（または表が無いとき）は出さない。
 	if (!GuideTable) return;
-	if (UTBHudGuide* Guide = EnsureGuideWidget())
+	if (UTBHudControls* Controls = EnsureControlsWidget())
 	{
-		Guide->Show(TB::Guide::Build(GuideTable, &Controller, Context));
-		bGuideWanted = true;
+		Controls->Show(TB::Guide::Build(GuideTable, &Controller, Context));
+		bControlsWanted = true;
 	}
 }
 
-UTBHudGuide* ATBHUD::EnsureGuideWidget()
+UTBHudControls* ATBHUD::EnsureControlsWidget()
 {
-	if (GuideWidget) return GuideWidget;
-	if (bGuideWidgetFailed) return nullptr;
-	GuideWidget = UTBHudGuide::Create(GetOwningPlayerController());
-	if (!GuideWidget)
+	if (ControlsWidget) return ControlsWidget;
+	if (bControlsWidgetFailed) return nullptr;
+	ControlsWidget = UTBHudControls::Create(GetOwningPlayerController());
+	if (!ControlsWidget)
 	{
-		bGuideWidgetFailed = true;
+		bControlsWidgetFailed = true;
 		return nullptr;
 	}
 	// 上の 3 つと同じく、黒帯の内側で、確認やポーズの画面より下に出す。
-	GuideWidget->AddToPlayerScreen();
-	return GuideWidget;
+	ControlsWidget->AddToPlayerScreen();
+	return ControlsWidget;
 }
 
-// 操作ガイドの表（DT_HudGuide）。DrawGuide で同期に読むとカクつくので、HUD ができたときに非同期で読み始める。
+// 操作ガイドの表（DT_HudGuide）。DrawControls で同期に読むとカクつくので、HUD ができたときに非同期で読み始める。
 void ATBHUD::LoadGuideTable()
 {
 	const FSoftObjectPath Path(TEXT("/Game/UI/Guide/DT_HudGuide.DT_HudGuide"));

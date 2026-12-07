@@ -579,6 +579,12 @@ void ATBController::ClientEnableNetworkVoice_Implementation(bool bEnable)
 	UpdateVoiceTransmission();
 }
 
+bool ATBController::IsOpenMic() const
+{
+	const auto* Settings = UTBGameUserSettings::Get();
+	return Settings && bVoiceInitialized && bOpenMicAllowed && !Settings->UsesPushToTalk();
+}
+
 void ATBController::TalkPressed()
 {
 	const auto* HUD = GetHUD<ATBHUD>();

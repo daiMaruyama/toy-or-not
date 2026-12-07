@@ -10,6 +10,7 @@ namespace TB::Guide::Tags
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(CanInteract, "TB.Guide.State.CanInteract", "つかめる物が手元にある、または運んでいる（人間）");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(BoxHasToy, "TB.Guide.State.BoxHasToy", "箱に入れられたおもちゃがいる");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Host, "TB.Guide.State.Host", "自分がホスト");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(PushToTalk, "TB.Guide.State.PushToTalk", "V を押している間だけ話す設定（オープンマイクではない）");
 }
 
 bool FTBGuideRow::AppliesTo(ETBGuideScene Scene) const
@@ -30,6 +31,7 @@ FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* 
 	FTBGuideView View;
 	View.bExpanded = Context.bExpanded;
 	View.bTalking = Context.bTalking;
+	View.bOpenMic = Context.bOpenMic;
 	View.VoiceLevel = Context.VoiceLevel;
 	if (!Table || Context.Scene == ETBGuideScene::None) return View;
 
@@ -43,6 +45,8 @@ FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* 
 
 	for (const FTBGuideRow* Row : Rows)
 	{
+		// 濃さではなく有無で切り替える行。条件の札が無ければ、並べずに飛ばす。
+		if (Row->bHideUnlessCondition && Row->Condition.IsValid() && !Context.States.HasTag(Row->Condition)) continue;
 		FTBGuideLine Line;
 		if (!Row->Action.IsNone())
 		{

@@ -121,6 +121,22 @@ bool FTBGuideSelectTest::RunTest(const FString& Parameters)
 	const FTBGuideView TalkingView = Build(Table, nullptr, Talking);
 	TestTrue(TEXT("Talking passes through"), TalkingView.bTalking);
 	TestEqual(TEXT("Voice level passes through"), TalkingView.VoiceLevel, .5f);
+
+	// オープンマイク: 「マイク ON」の印が渡り、V（PushToTalk）の行は、濃さではなく有無で消える。プッシュトゥトークでは出る。
+	FTBGuideRow Voice = Row(TB::Keys::PushToTalk, TEXT("Guide.Talk"), 80, ETBGuideScene::Human, Tags::PushToTalk);
+	Voice.bHideUnlessCondition = true;
+	UDataTable* VoiceTable = MakeTable({Row(TB::Keys::HumanGaze, TEXT("Keys.Action.Human_Gaze"), 10, ETBGuideScene::Human), Voice});
+	const FTBGuideView PushToTalk = Build(VoiceTable, nullptr, Context(ETBGuideScene::Human, {Tags::PushToTalk}));
+	TestEqual(TEXT("Push to talk keeps the V row"), PushToTalk.Lines.Num(), 2);
+	TestFalse(TEXT("Push to talk is not open mic"), PushToTalk.bOpenMic);
+	FTBGuideContext OpenMicContext = Context(ETBGuideScene::Human);
+	OpenMicContext.bOpenMic = true;
+	const FTBGuideView OpenMic = Build(VoiceTable, nullptr, OpenMicContext);
+	TestEqual(TEXT("Open mic drops the V row"), OpenMic.Lines.Num(), 1);
+	TestTrue(TEXT("Open mic is passed to the view"), OpenMic.bOpenMic);
+	TestFalse(TEXT("Open mic changes the view"), OpenMic == PushToTalk);
+	// 札の無い行が「薄くなる」だけの行（bHideUnlessCondition なし）は、従来どおり残る。
+	TestEqual(TEXT("Without the flag, the row stays (dim)"), Build(MakeTable({Row(TB::Keys::PushToTalk, TEXT("Guide.Talk"), 80, ETBGuideScene::Human, Tags::PushToTalk)}), nullptr, Context(ETBGuideScene::Human)).Lines.Num(), 1);
 	return true;
 }
 
@@ -182,10 +198,12 @@ bool FTBGuideLanguageTest::RunTest(const FString& Parameters)
 	const FTBGuideView Japanese = TB::Guide::Build(Table, nullptr, Human);
 	TestEqual(TEXT("Japanese text"), Japanese.Lines[0].Text, FString(TEXT("移動")));
 	TestEqual(TEXT("Japanese text from the key table"), Japanese.Lines[1].Text, FString(TEXT("凝視")));
+	TestEqual(TEXT("Japanese mic on"), TBText::String(TEXT("Guide.MicOn")), FString(TEXT("マイク ON")));
 	if (!TestTrue(TEXT("English"), TBText::SetLanguage(TEXT("en")))) return false;
 	const FTBGuideView English = TB::Guide::Build(Table, nullptr, Human);
 	TestEqual(TEXT("English text"), English.Lines[0].Text, FString(TEXT("Move")));
 	TestNotEqual(TEXT("English text from the key table"), English.Lines[1].Text, Japanese.Lines[1].Text);
+	TestEqual(TEXT("English mic on"), TBText::String(TEXT("Guide.MicOn")), FString(TEXT("Mic on")));
 	TestFalse(TEXT("The view changes, so the widget refreshes"), Japanese == English);
 	return true;
 }
@@ -222,6 +240,7 @@ bool FTBGuideTableCsvTest::RunTest(const FString& Parameters)
 			const FString Text = TBText::String(*Item.Text.ToString());
 			TestTrue(*(Where + TEXT(" text exists")), !Item.Text.IsNone() && !Text.IsEmpty() && !Text.Contains(TEXT("MISSING")));
 			TestTrue(*(Where + TEXT(" has a scene")), Item.bLobby || Item.bHuman || Item.bToy || Item.bBox || Item.bResults);
+			TestTrue(*(Where + TEXT(" hide flag needs a condition")), !Item.bHideUnlessCondition || Item.Condition.IsValid());
 			TestTrue(*(Where + TEXT(" condition is registered")), !Item.Condition.IsValid() || Item.Condition.ToString().StartsWith(TEXT("TB.Guide.State.")));
 		});
 	}

@@ -16,6 +16,7 @@ namespace TB::Guide::Tags
 	TOONSTORY_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(CanInteract);
 	TOONSTORY_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(BoxHasToy);
 	TOONSTORY_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Host);
+	TOONSTORY_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(PushToTalk);
 }
 
 UENUM(BlueprintType)
@@ -73,6 +74,9 @@ struct TOONSTORY_API FTBGuideRow : public FTableRowBase
 	/** 濃くする条件。この札があるときだけ濃く、無いときは薄く出す。空ならいつも濃い。条件は1つだけ（かつ・またはは無い）。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (Categories = "TB.Guide.State"))
 	FGameplayTag Condition;
+	/** 条件の札が無いとき、薄くせずに出さない（V の行：オープンマイクでは押しても何も変わらない）。条件が空なら無視。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bHideUnlessCondition = false;
 	/** H を押している間だけ出す */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	bool bExpandedOnly = false;
@@ -111,6 +115,8 @@ struct TOONSTORY_API FTBGuideContext
 	bool bExpanded = false;
 	// 声を送っている最中（ATBController の送信の結果）。
 	bool bTalking = false;
+	// オープンマイク（V を押さなくても常に送る）。声の大きさが取れないので、波は出さず「マイク ON」だけ出す。
+	bool bOpenMic = false;
 	// 0〜1 の本物の声の大きさ。まだ取れないので、負なら「揺れる動き」で代用する。
 	float VoiceLevel = -1.f;
 };
@@ -121,12 +127,13 @@ struct TOONSTORY_API FTBGuideView
 	TArray<FTBGuideLine> Emotes;
 	bool bExpanded = false;
 	bool bTalking = false;
+	bool bOpenMic = false;
 	float VoiceLevel = -1.f;
 
 	bool operator==(const FTBGuideView& Other) const
 	{
 		return Lines == Other.Lines && Emotes == Other.Emotes && bExpanded == Other.bExpanded &&
-		       bTalking == Other.bTalking && VoiceLevel == Other.VoiceLevel;
+		       bTalking == Other.bTalking && bOpenMic == Other.bOpenMic && VoiceLevel == Other.VoiceLevel;
 	}
 };
 
