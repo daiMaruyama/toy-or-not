@@ -170,6 +170,7 @@ void ATBHUD::PostRender()
 	bStagePickerWanted = false;
 	bGuidesWanted = false;
 	bControlsWanted = false;
+	bLobbyControlsWanted = false;
 	bGazeShadeWanted = false;
 	Super::PostRender();
 	if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
@@ -183,6 +184,7 @@ void ATBHUD::PostRender()
 	if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
 	if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
 	if (ControlsWidget && !bControlsWanted) ControlsWidget->Hide();
+	if (LobbyControlsWidget && !bLobbyControlsWanted) LobbyControlsWidget->Hide();
 	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
 }
 
@@ -381,26 +383,28 @@ void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Control
 
 	// 表の読み込みが終わるまで（または表が無いとき）は出さない。
 	if (!GuideTable) return;
-	if (UTBHudControls* Controls = EnsureControlsWidget())
+	const bool bLobby = Context.Scene == ETBGuideScene::Lobby;
+	if (UTBHudControls* Controls = EnsureControlsWidget(bLobby))
 	{
 		Controls->Show(TB::Guide::Build(GuideTable, &Controller, Context));
-		bControlsWanted = true;
+		(bLobby ? bLobbyControlsWanted : bControlsWanted) = true;
 	}
 }
 
-UTBHudControls* ATBHUD::EnsureControlsWidget()
+UTBHudControls* ATBHUD::EnsureControlsWidget(bool bLobby)
 {
-	if (ControlsWidget) return ControlsWidget;
-	if (bControlsWidgetFailed) return nullptr;
-	ControlsWidget = UTBHudControls::Create(GetOwningPlayerController());
-	if (!ControlsWidget)
+	TObjectPtr<UTBHudControls>& Widget = bLobby ? LobbyControlsWidget : ControlsWidget;
+	bool& bFailed = bLobby ? bLobbyControlsWidgetFailed : bControlsWidgetFailed;
+	if (Widget) return Widget;
+	if (bFailed) return nullptr;
+	Widget = UTBHudControls::Create(GetOwningPlayerController(), bLobby);
+	if (!Widget)
 	{
-		bControlsWidgetFailed = true;
+		bFailed = true;
 		return nullptr;
 	}
-	// 上の 3 つと同じく、黒帯の内側で、確認やポーズの画面より下に出す。
-	ControlsWidget->AddToPlayerScreen();
-	return ControlsWidget;
+	Widget->AddToPlayerScreen();
+	return Widget;
 }
 
 // 操作ガイドの表（DT_HudGuide）。DrawControls で同期に読むとカクつくので、HUD ができたときに非同期で読み始める。

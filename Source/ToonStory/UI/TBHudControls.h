@@ -38,15 +38,15 @@ private:
 	TObjectPtr<UTextBlock> HoldText;
 };
 
-/** 操作ガイド（右端の中ほど）。見た目と配置は WBP（WBP_HudControls）が持つ。
+/** 操作ガイド。見た目と配置は WBP が持つ。試合と結果は WBP_HudControls（右端の中ほど）、ロビーは WBP_HudLobbyControls（左の中ほど）。
     行は表（DataTable）から C++ が選ぶ。ここは行の部品を並べ、層（話している・エモート・H の案内）を出し分けるだけ。 */
 UCLASS()
 class TOONSTORY_API UTBHudControls : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	// WBP_HudControls から作る。WBP が読めないときは、エラーを記録して nullptr を返す。
-	static UTBHudControls* Create(APlayerController* Owner);
+	// 場面に合う WBP から作る。WBP が読めないときは、エラーを記録して nullptr を返す。
+	static UTBHudControls* Create(APlayerController* Owner, bool bLobby);
 	void Show(const FTBGuideView& View);
 	void Hide();
 

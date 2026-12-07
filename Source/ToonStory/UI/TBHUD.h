@@ -115,15 +115,19 @@ private:
 	bool bGuidesWanted = false;
 	bool bGuidesWidgetFailed = false;
 	TWeakObjectPtr<class ATBEscapeExit> EscapeGuideExit;
-	// 操作ガイド（WBP_HudControls）。行は表（DT_HudGuide）から選ぶ。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
+	// 操作ガイド。ロビーと試合で WBP（見た目と位置）が違うので、別々に持つ。行は表（DT_HudGuide）から選ぶ。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawControls(const class ATBGameState& MatchState, class ATBController& Controller);
-	class UTBHudControls* EnsureControlsWidget();
+	class UTBHudControls* EnsureControlsWidget(bool bLobby);
 	UPROPERTY(Transient)
 	TObjectPtr<class UTBHudControls> ControlsWidget;
 	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudControls> LobbyControlsWidget;
+	UPROPERTY(Transient)
 	TObjectPtr<class UDataTable> GuideTable;
 	bool bControlsWanted = false;
+	bool bLobbyControlsWanted = false;
 	bool bControlsWidgetFailed = false;
+	bool bLobbyControlsWidgetFailed = false;
 	// 表は BeginPlay で非同期に読み始める。読み終わるまでガイドは出さない。
 	void LoadGuideTable();
 	TSharedPtr<struct FStreamableHandle> GuideTableHandle;

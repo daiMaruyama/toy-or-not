@@ -34,9 +34,10 @@ void UTBHudControlsRow::Set(const FTBGuideLine& Line)
 	SetRenderOpacity(Line.bDim ? DimOpacity : 1.f);
 }
 
-UTBHudControls* UTBHudControls::Create(APlayerController* Owner)
+UTBHudControls* UTBHudControls::Create(APlayerController* Owner, bool bLobby)
 {
-	const TCHAR* Path = TEXT("/Game/UI/Designer/WBP_HudControls.WBP_HudControls_C");
+	const TCHAR* Path = bLobby ? TEXT("/Game/UI/Designer/WBP_HudLobbyControls.WBP_HudLobbyControls_C")
+	                           : TEXT("/Game/UI/Designer/WBP_HudControls.WBP_HudControls_C");
 	UClass* WidgetClass = Owner ? LoadClass<UTBHudControls>(nullptr, Path, nullptr, LOAD_Quiet | LOAD_NoWarn) : nullptr;
 	if (Owner && !WidgetClass)
 	{
@@ -52,7 +53,7 @@ void UTBHudControls::NativeOnInitialized()
 	    WaveBox && EmotePanel && EmoteTitleText && EmoteBox;
 	if (!bLayoutReady)
 	{
-		UE_LOG(LogToonStory, Error, TEXT("WBP_HudControls に、BindWidget の部品か RowClass が足りないので、操作ガイドを出さない"));
+		UE_LOG(LogToonStory, Error, TEXT("%s に、BindWidget の部品か RowClass が足りないので、操作ガイドを出さない"), *GetClass()->GetName());
 	}
 	SetVisibility(ESlateVisibility::Collapsed);
 }
