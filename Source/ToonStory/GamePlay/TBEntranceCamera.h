@@ -12,7 +12,8 @@ class ATBEntranceCamera : public ACameraActor
 public:
 	ATBEntranceCamera();
 	void Stage(const ATBHumanEntrance& Entrance);
-	void Pose(float Seconds, FVector& Eye, FRotator& Look, float& FOV);
+	// 閉じる動きが完了したフレーム以降は true。演出がない場合も完了扱い。
+	bool Pose(float Seconds, FVector& Eye, FRotator& Look, float& FOV);
 	void HideOriginalDoor(TSet<FPrimitiveComponentId>& Hidden) const;
 private:
 	void PoseBear(float T, float Peek, float Shut, const FQuat& Swing);

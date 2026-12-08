@@ -20,6 +20,9 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
+#include "ActiveSound.h"
+#include "AudioDevice.h"
+#include "AudioThread.h"
 #include "Sound/SoundBase.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -860,6 +863,22 @@ static void CheckBearClosesDoor(FAutomationTestBase& Test, UWorld* World)
 		CheckEntranceClearance(Test, *Shot, *Entrance, *CastChecked<UPoseableMeshComponent>(Bear), *Leaf);
 #endif
 }
+static int32 CountDoorSounds(UWorld& World, const USoundBase& Sound)
+{
+	const FAudioDeviceHandle Device = World.GetAudioDevice();
+	if (!Device) return INDEX_NONE;
+	int32 Count = 0;
+	FAudioThread::RunCommandOnAudioThread([&]
+	{
+		for (const FActiveSound* Active : Device->GetActiveSounds())
+			if (Active->GetSound() == &Sound) ++Count;
+	});
+	FAudioCommandFence Fence;
+	Fence.BeginFence();
+	Fence.Wait();
+	return Count;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPeekHandoffReview, "ToonStory.Entrance.PeekHandoff",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBPeekHandoffReview::RunTest(const FString&)
@@ -942,6 +961,25 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 			TestTrue(TEXT("Jamb occlusion uses a live mesh until the door shuts"), FeaturedToy && FeaturedToy->IsVisible());
 			return true;
 		}));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("PeekAudioReview")))
+	{
+		const auto* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SE/Story/CloseDoor.CloseDoor"));
+		if (!TestNotNull(TEXT("The entrance door impact is available"), Sound)) return false;
+		const bool bDuck = TBLobbySettings::StageIndex(World) == TBLobbySettings::DemoStageId;
+		const float Impact = bDuck ? 3.84f : 3.66f;
+		for (const int32 Expected : {0, 1})
+		{
+			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
+			{
+				const float Seconds = TB::EntranceShot::Time(State->HideProgress());
+				if (Seconds < Impact + (Expected ? .12f : -.14f)) return false;
+				TestEqual(TEXT("Door impact voices on the shared output"), CountDoorSounds(*World, *Sound), Expected);
+				TestTrue(TEXT("The impact belongs to the humans' entrance shot"),
+				    First->IsShowingEntranceApproach() && Second->IsShowingEntranceApproach() && !Toy->IsShowingEntranceApproach());
+				return true;
+			}));
+		}
 	}
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]()
 	{

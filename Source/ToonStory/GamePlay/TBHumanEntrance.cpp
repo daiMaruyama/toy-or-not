@@ -1,4 +1,9 @@
 #include "TBHumanEntrance.h"
+#include "Audio/TBAudioSubsystem.h"
+#include "Engine/GameInstance.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Components/SceneComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -17,6 +22,8 @@ ATBHumanEntrance::ATBHumanEntrance()
 	PrimaryActorTick.bCanEverTick = true;
 	bReplicates = true;
 	bAlwaysRelevant = true;
+	static ConstructorHelpers::FObjectFinder<USoundBase> CloseSound(TEXT("/Game/Audio/SE/Story/CloseDoor.CloseDoor"));
+	DoorCloseSound = CloseSound.Object;
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
 	ApproachStart = CreateDefaultSubobject<USceneComponent>(TEXT("ApproachStart"));
@@ -31,6 +38,23 @@ ATBHumanEntrance::ATBHumanEntrance()
 	DoorLeaf->SetCollisionProfileName(TEXT("BlockAll"));
 	DoorLeaf->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	OpenDoorTransform = FTransform(FRotator(0, 90, 0));
+}
+
+void ATBHumanEntrance::UpdateLocalDoorCloseSound(uint32 Round, bool bShotDoorShut)
+{
+	// 分割画面の人間も同じドアを見る。閉じた後に参加した場合は音を後追いしない。
+	if (!LocalSoundRound.IsSet() || LocalSoundRound.GetValue() != Round)
+	{
+		LocalSoundRound = Round;
+		bAwaitingDoorClose = !bShotDoorShut;
+	}
+	if (!bAwaitingDoorClose || !bShotDoorShut) return;
+	bAwaitingDoorClose = false;
+	if (!DoorCloseSound) return;
+	const auto* Audio = GetGameInstance()->GetSubsystem<UTBAudioSubsystem>();
+	const float Volume = Audio ? Audio->GetMasterVolume() * Audio->GetEffectsVolume() : 1.f;
+	// CloseDoor の最初の打音は約0.16秒。戸板が枠に当たるフレームから聞かせる。
+	UGameplayStatics::PlaySound2D(this, DoorCloseSound, .65f * Volume, 1.f, .15f);
 }
 
 void ATBHumanEntrance::SetPreparing(bool Closed)

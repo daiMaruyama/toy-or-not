@@ -537,7 +537,7 @@ void ATBController::UpdateScreenTransition()
 		    (!bPreparationStartMask || PreparationStartRound == State->HidePreparation.Round))
 		{
 			if (!ApproachEntrance.IsValid()) ApproachEntrance = ATBHumanEntrance::Find(GetWorld());
-			if (const auto* Entrance = ApproachEntrance.Get())
+			if (auto* Entrance = ApproachEntrance.Get())
 			{
 				FVector Location; FRotator Rotation;
 				using namespace TB::EntranceShot;
@@ -554,7 +554,8 @@ void ATBController::UpdateScreenTransition()
 					if (EntranceCamera.IsValid())
 					{
 						float FOV;
-						EntranceCamera->Pose(Seconds, Location, Rotation, FOV);
+						const bool bDoorShut = EntranceCamera->Pose(Seconds, Location, Rotation, FOV);
+						Entrance->UpdateLocalDoorCloseSound(State->HidePreparation.Round, bDoorShut);
 						FMinimalViewInfo Eyes;
 						GetPawn()->CalcCamera(0.f, Eyes);
 						EntranceCamera->SetActorLocationAndRotation(FMath::Lerp(Location, Eyes.Location, Blend),

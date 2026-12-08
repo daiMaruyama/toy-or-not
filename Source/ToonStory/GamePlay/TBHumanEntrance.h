@@ -39,11 +39,16 @@ public:
 	FVector StairwellExtent = FVector::ZeroVector;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	void SetPreparing(bool Closed);
+	void UpdateLocalDoorCloseSound(uint32 Round, bool bShotDoorShut);
 	bool Validate(int32 Capacity, FString& Error) const;
 	bool ValidateGroup(int32 Capacity, FString& Error) const;
 	bool CameraPose(float Alpha, FVector& Location, FRotator& Rotation) const;
 	static ATBHumanEntrance* Find(const UWorld* World);
 private:
+	UPROPERTY()
+	TObjectPtr<USoundBase> DoorCloseSound;
+	TOptional<uint32> LocalSoundRound;
+	bool bAwaitingDoorClose = false;
 	bool IsStairwellClear() const;
 	UPROPERTY(Replicated)
 	bool bHatchSecured = false;

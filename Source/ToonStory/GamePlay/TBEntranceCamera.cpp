@@ -283,19 +283,17 @@ void ATBEntranceCamera::PoseHatch(float T, float Open, float Peek, float Shut, f
 	Aim = FMath::Lerp(Aim, FeaturedToy->GetSocketLocation(TEXT("head")) - FVector(0,0,5), Push);
 }
 
-void ATBEntranceCamera::Pose(float Seconds, FVector& Eye, FRotator& Look, float& FOV)
+bool ATBEntranceCamera::Pose(float Seconds, FVector& Eye, FRotator& Look, float& FOV)
 {
 	using namespace TB::EntranceShot;
 	if (!FeaturedToy)
 	{
 		FOV = CameraFOV;
-		return;
+		return true;
 	}
 	const float T = FMath::Clamp(Seconds / PeekEnd, 0.f, 1.f);
-	const float BearShut = BearDoorClosure(T);
-	const float Open = bPeekFromRightJamb
-	    ? FMath::SmoothStep(.06f,.30f,T) * (1.f-FMath::SmoothStep(.80f,.96f,T))
-	    : FMath::SmoothStep(.16f,.40f,T) * (1.f - BearShut);
+	const float Shut = bPeekFromRightJamb ? FMath::SmoothStep(.80f,.96f,T) : BearDoorClosure(T);
+	const float Open = (bPeekFromRightJamb ? FMath::SmoothStep(.06f,.30f,T) : FMath::SmoothStep(.16f,.40f,T)) * (1.f - Shut);
 	const float Out = bPeekFromRightJamb ? FMath::SmoothStep(.31f,.48f,T) : FMath::SmoothStep(.28f,.49f,T);
 	// Lens movement keeps its original, gentler pullback even as the bear slams the leaf.
 	const float Retreat = bPeekFromRightJamb ? FMath::SmoothStep(.65f,.78f,T) : FMath::SmoothStep(.62f, .96f, T);
@@ -317,11 +315,11 @@ void ATBEntranceCamera::Pose(float Seconds, FVector& Eye, FRotator& Look, float&
 		Face.Roll = 13.f * HopOut - 11.f * HopBack;
 		FeaturedToy->SetWorldLocationAndRotation(Feet, Face);
 		// The jamb, not a visibility cut, conceals the duck on its way in and out.
-		FeaturedToy->SetVisibility(T < .96f);
+		FeaturedToy->SetVisibility(Shut < 1.f);
 	}
 	else if (!bHatch)
 	{
-		PoseBear(T, Out, BearShut, Swing);
+		PoseBear(T, Out, Shut, Swing);
 		Fill->SetIntensity(18.f * (1.f-Pull));
 	}
 	// Settle the lens before the hop so the eyes do not smear across the frame.
@@ -334,7 +332,7 @@ void ATBEntranceCamera::Pose(float Seconds, FVector& Eye, FRotator& Look, float&
 	    ? Hinge - Toward * (Width * 1.10f) + Along * (Width * .83f) + FVector::UpVector * 11.f
 	    : Hinge - Toward * 11.f + Along * (Width * .84f) + FVector::UpVector * 42.f;
 	FVector Aim = FMath::Lerp(WideAim, PeekAim, Push);
-	if (bHatch) PoseHatch(T, Open, Out, BearShut, Push, Start, Aim);
+	if (bHatch) PoseHatch(T, Open, Out, Shut, Push, Start, Aim);
 	else if (bResidential && Push > 0.f)
 		Aim = FMath::Lerp(Aim, FeaturedToy->GetSocketLocation(TEXT("head")), .65f * Push);
 	// Match the stage exposure before the camera hands over to the player.
@@ -343,4 +341,5 @@ void ATBEntranceCamera::Pose(float Seconds, FVector& Eye, FRotator& Look, float&
 	Look = FQuat::Slerp((Aim-Start).Rotation().Quaternion(), Look.Quaternion(), Pull).Rotator();
 	const float CloseFOV = bHatch ? 45.f : bPeekFromRightJamb ? 28.f : (bResidential ? 36.f : 52.f);
 	FOV = FMath::Lerp(FMath::Lerp(67.f, CloseFOV, Push), CameraFOV, Pull);
+	return Shut >= 1.f;
 }
