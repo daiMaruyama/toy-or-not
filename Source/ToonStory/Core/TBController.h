@@ -195,6 +195,14 @@ private:
 	bool bInputModeInitialized = false;
 	double NoticeExpires = 0;
 	friend class FTBPushToTalkInputTest;
+	friend class FTBGuideToggleTest;
+public:
+	// 声を送っている最中か（UpdateVoiceTransmission の結果）。操作ガイドの「話している」表示に使う。
+	bool IsTransmittingVoice() const { return LastVoiceTransmission.Get(false); }
+	// オープンマイクで送っているか（V を押さなくても送る）。このとき V は何も変えない。サーバーが許していないときは V で話すので false。
+	bool IsOpenMic() const;
+private:
+	void ToggleGuide();
 	void TalkPressed();
 	void TalkReleased();
 	void UpdateVoiceTransmission();

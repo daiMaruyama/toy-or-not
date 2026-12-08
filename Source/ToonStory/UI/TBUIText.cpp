@@ -177,6 +177,21 @@ FText TBText::Get(const TCHAR* Key)
 
 FString TBText::String(const TCHAR* Key) { return Get(Key).ToString(); }
 
+TArray<FString> TBText::Keys(const FString& Code)
+{
+	TArray<FString> Result;
+	FStringTableRef Table = MakeShared<FStringTable, ESPMode::ThreadSafe>();
+	if (LoadCatalog(Code, *Table))
+	{
+		Table->EnumerateSourceStrings([&Result](const FString& Key, const FString& Value)
+		{
+			if (!Value.IsEmpty()) Result.Add(Key);
+			return true;
+		});
+	}
+	return Result;
+}
+
 const TCHAR* TBText::Literal(const TCHAR* Key)
 {
 	if (Language.IsEmpty()) SetLanguage(TEXT("ja"));

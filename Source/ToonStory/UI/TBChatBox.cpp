@@ -64,7 +64,6 @@ void UTBChatBox::NativeOnInitialized()
 	Input->OnTextCommitted.AddDynamic(this, &UTBChatBox::TextCommitted);
 	SendChatButton->OnClicked.AddDynamic(this, &UTBChatBox::SendClicked);
 	OpenChatButton->OnClicked.AddDynamic(this, &UTBChatBox::OpenClicked);
-	OpenChatCompactButton->OnClicked.AddDynamic(this, &UTBChatBox::OpenClicked);
 	ApplyTexts();
 	SetResultsLayout(false);
 	SetOpen(false);
@@ -75,7 +74,6 @@ void UTBChatBox::ApplyTexts()
 	Input->SetHintText(TBText::Get(TEXT("Root.Chat.Placeholder")));
 	SendCaption->SetText(TBText::Get(TEXT("Root.Chat.Send")));
 	OpenCaption->SetText(TBText::Get(TEXT("Root.Chat.EnterPrompt")));
-	OpenCompactCaption->SetText(TBText::Get(TEXT("Root.Chat.Open")));
 }
 
 void UTBChatBox::SetResultsLayout(bool bInResults)
@@ -100,7 +98,6 @@ void UTBChatBox::UpdatePanelLayout()
 	LogFace->SetVisibility(Compact ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	InputFace->SetVisibility(Compact ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	OpenChatButton->SetVisibility(bOpen || Compact ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
-	OpenChatCompactButton->SetVisibility(Compact ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 }
 
 void UTBChatBox::SetOpen(bool bInOpen)

@@ -579,6 +579,12 @@ void ATBController::ClientEnableNetworkVoice_Implementation(bool bEnable)
 	UpdateVoiceTransmission();
 }
 
+bool ATBController::IsOpenMic() const
+{
+	const auto* Settings = UTBGameUserSettings::Get();
+	return Settings && bVoiceInitialized && bOpenMicAllowed && !Settings->UsesPushToTalk();
+}
+
 void ATBController::TalkPressed()
 {
 	const auto* HUD = GetHUD<ATBHUD>();
@@ -593,6 +599,19 @@ void ATBController::TalkReleased()
 	if (!bTalkKeyHeld) return;
 	bTalkKeyHeld = false;
 	UpdateVoiceTransmission();
+}
+
+// チャットやメニューの最中は反応しない。選んだ状態は保存して、次の試合や起動でもそのまま。
+void ATBController::ToggleGuide()
+{
+	const auto* HUD = GetHUD<ATBHUD>();
+	auto* Settings = UTBGameUserSettings::Get();
+	// 途中終了の結果画面は入力がメニュー扱いになるが、ガイドは切り替えられる。
+	const auto* State = TB::GS(GetWorld());
+	const bool bMenu = bLobbyInput && !(State && State->Phase == ETBPhase::Aborted);
+	if (!Settings || bMenu || IsChatOpen() || IsLeaveMenuOpen() || (HUD && HUD->IsChatBlocked())) return;
+	Settings->SetGuideHidden(!Settings->IsGuideHidden());
+	Settings->SaveSettings();
 }
 
 void ATBController::FlushPressedKeys()
@@ -736,6 +755,10 @@ void ATBController::SetupInputComponent()
 		Enhanced->BindAction(Talk, ETriggerEvent::Started, this, &ATBController::TalkPressed);
 		Enhanced->BindAction(Talk, ETriggerEvent::Completed, this, &ATBController::TalkReleased);
 		Enhanced->BindAction(Talk, ETriggerEvent::Canceled, this, &ATBController::TalkReleased);
+	}
+	if (const UInputAction* Guide = Settings->GuideToggleAction.LoadSynchronous())
+	{
+		Enhanced->BindAction(Guide, ETriggerEvent::Started, this, &ATBController::ToggleGuide);
 	}
 	if (const UInputAction* Menu = Settings->MenuAction.LoadSynchronous())
 	{

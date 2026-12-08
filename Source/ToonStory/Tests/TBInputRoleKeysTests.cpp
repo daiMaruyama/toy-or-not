@@ -8,6 +8,7 @@
 #include "Core/TBPlayerState.h"
 #include "Character/TBCharacter.h"
 #include "Character/TBMovement.h"
+#include "Character/TBCharacterGeometry.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerInput.h"
@@ -89,12 +90,29 @@ namespace
 				if (OriginalMenu) PC->ToggleLeaveMenu();
 				Body->TBPS()->ToyState = ETBToyState::Free;
 				Body->TBPS()->bFrozen = false;
-				Body->TBPS()->Team = ETBTeam::Human;
+				// 準備の回を書き換える前に控える。
+				Playing.Emplace(*State);
+				TBTest::SetViewerTeam(*PC, *State, ETBTeam::Human);
 				PC->SyncInputContexts();
 			}
 			// 入力とメニューフォーカスを検査する間は自動勝敗判定を止め、終了時に元へ戻す。
 			if (!Playing.IsSet()) Playing.Emplace(*State);
 			Playing->Hold();
+			// 幕（ロード画面）が覆っている間は、キーもメニューも受け付けない。開くまで、フレームを進めずに待つ。
+			if (TBTest::WaitForCurtain(*PC, CurtainWaitStart)) return false;
+			// 前のテストが、陣営だけ入れ替えたキャラをしゃがんだまま終わらせていることがある（おもちゃの背丈のまま人間に戻すと、立つ高さが床に埋まる）。
+			// 立てる高さまで持ち上げて、立ってから、しゃがみの要求を確かめる。
+			if (Frame == PressHumanFrame && Body->bIsCrouched)
+			{
+				if (StandWaitFrom < 0)
+				{
+					StandWaitFrom = FPlatformTime::Seconds();
+					Body->SetActorLocation(Body->GetActorLocation() + FVector(0, 0, TBCharacterGeometry::HumanHalfHeight), false, nullptr, ETeleportType::TeleportPhysics);
+				}
+				Body->UnCrouch();
+				if (FPlatformTime::Seconds() - StandWaitFrom < 3.0) return false;
+				Test->AddError(TEXT("The pawn stays crouched before the test"));
+			}
 			switch (Frame)
 			{
 			case PressHumanFrame:
@@ -115,7 +133,7 @@ namespace
 				Test->TestFalse(TEXT("Human: releasing right click ends gaze"), Movement->bWantsToGaze);
 				break;
 			case SwitchToyFrame:
-				Body->TBPS()->Team = ETBTeam::Toy;
+				TBTest::SetViewerTeam(*PC, *State, ETBTeam::Toy);
 				PC->SyncInputContexts();
 				break;
 			case PressToyFrame:
@@ -167,7 +185,7 @@ namespace
 				if (PC->IsLeaveMenuOpen()) PC->ToggleLeaveMenu();
 				break;
 			case BackToHumanFrame:
-				Body->TBPS()->Team = ETBTeam::Human;
+				TBTest::SetViewerTeam(*PC, *State, ETBTeam::Human);
 				PC->SyncInputContexts();
 				break;
 			case PressHeldCrouchFrame:
@@ -177,7 +195,7 @@ namespace
 			case SwitchHeldCrouchFrame:
 				Test->TestTrue(TEXT("Held: Human crouch is requested before the switch"), Movement->bWantsToCrouch);
 				Test->TestTrue(TEXT("Held: Human gaze is requested before the switch"), Movement->bWantsToGaze);
-				Body->TBPS()->Team = ETBTeam::Toy;
+				TBTest::SetViewerTeam(*PC, *State, ETBTeam::Toy);
 				PC->SyncInputContexts();
 				break;
 			case CheckHeldCrouchFrame:
@@ -192,7 +210,7 @@ namespace
 				break;
 			case SwitchHeldSprintFrame:
 				Test->TestTrue(TEXT("Held: Toy sprint is requested before the switch"), Movement->bWantsToSprint);
-				Body->TBPS()->Team = ETBTeam::Human;
+				TBTest::SetViewerTeam(*PC, *State, ETBTeam::Human);
 				PC->SyncInputContexts();
 				break;
 			case CheckHeldSprintFrame:
@@ -218,7 +236,8 @@ namespace
 			if (auto* Body = Cast<ATBCharacter>(PC->GetPawn()); Body && bStarted)
 			{
 				Body->UnCrouch();
-				Body->TBPS()->Team = OriginalTeam;
+				Playing.Reset();
+				if (auto* Live = PC->GetWorld()->GetGameState<ATBGameState>()) TBTest::RestoreViewerTeam(*PC, *Live, OriginalTeam);
 				Body->TBPS()->ToyState = OriginalToyState;
 				Body->TBPS()->bFrozen = OriginalFrozen;
 				Body->ApplyState();
@@ -239,6 +258,8 @@ namespace
 		TWeakObjectPtr<ATBController> PC;
 		FAutomationTestBase* Test;
 		int32 Frame = 0;
+		double CurtainWaitStart = -1;
+		double StandWaitFrom = -1;
 		double GroundWaitStarted = -1;
 		ETBToyState OriginalToyState = ETBToyState::Free;
 		bool OriginalFrozen = false;

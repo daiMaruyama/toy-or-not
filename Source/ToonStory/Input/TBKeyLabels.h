@@ -20,6 +20,7 @@ namespace TB::Keys
 	inline const FName EmoteDance(TEXT("Common_EmoteDance"));
 	inline const FName EmoteSurprise(TEXT("Common_EmoteSurprise"));
 	inline const FName EmoteHairDisappear(TEXT("Common_EmoteHairDisappear"));
+	inline const FName GuideToggle(TEXT("Common_GuideToggle"));
 	inline const FName HumanCrouch(TEXT("Human_Crouch"));
 	inline const FName HumanInteract(TEXT("Human_Interact"));
 	inline const FName HumanDrop(TEXT("Human_Drop"));
