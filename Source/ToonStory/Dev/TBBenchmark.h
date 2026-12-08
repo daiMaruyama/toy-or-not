@@ -17,6 +17,13 @@ class TOONSTORY_API UTBBenchCameraModifier : public UCameraModifier
 public:
 	virtual bool ModifyCamera(float DeltaTime, FMinimalViewInfo& InOutPOV) override;
 	APlayerCameraManager* GetOwner() const { return CameraOwner; }
+	void SetView(const FVector& InLocation, const FRotator& InRotation)
+	{
+		Location = InLocation;
+		Rotation = InRotation;
+	}
+
+private:
 	FVector Location = FVector::ZeroVector;
 	FRotator Rotation = FRotator::ZeroRotator;
 };
@@ -57,6 +64,16 @@ private:
 		int32 Direction = 0;
 		TArray<FSample> Samples;
 	};
+	// 測る前の設定。終わったら戻す。
+	struct FSavedSettings
+	{
+		FString MaxFPS;
+		FString VSync;
+		bool bSmoothFrameRate = false;
+		FIntPoint Resolution = FIntPoint::ZeroValue;
+		int32 WindowMode = 0;
+		bool bSaved = false;
+	};
 
 	bool IsReady(const UWorld& World, double Now);
 	void Prepare(UWorld& World);
@@ -64,8 +81,10 @@ private:
 	void BeginView(int32 Index);
 	void Finish();
 	void Abort(const TCHAR* Reason);
-	// 隠した体と操作を戻し、視点の上書きをやめて待機に戻る。消した UI は戻らない（マップを開き直す）。
+	// 設定・隠した体・操作を戻し、視点の上書きをやめて待機に戻る。消した UI は戻らない（マップを開き直す）。
 	void Restore();
+	void SaveSettings();
+	void RestoreSettings();
 	// 体と UI を隠し、視点を今の FView に合わせる。プレイヤーの出し直しやカメラの作り直しにも追いつく。
 	void HoldView();
 	static FSample ReadSample();
@@ -84,4 +103,6 @@ private:
 	TWeakObjectPtr<UWorld> TargetWorld;
 	TWeakObjectPtr<UTBBenchCameraModifier> Modifier;
 	FString OutputStem;
+	FSavedSettings Saved;
+	bool bRegionOpen = false;
 };

@@ -19,6 +19,7 @@
 #include "RenderTimer.h"
 #include "Scalability.h"
 #include "UnrealClient.h"
+#include "UnrealEngine.h"
 
 namespace
 {
@@ -37,7 +38,12 @@ namespace
 	constexpr double ViewPitch = -5.;
 	constexpr float HitchMilliseconds = 50.f;
 	// 測る解像度。どのPCでも同じ大きさの絵で比べる。
-	const TCHAR* const Resolution = TEXT("r.SetRes 1920x1080w");
+	const FIntPoint Resolution(1920, 1080);
+
+	IConsoleVariable* FindCVar(const TCHAR* Name)
+	{
+		return IConsoleManager::Get().FindConsoleVariable(Name);
+	}
 
 	// Insights で視点ごとに切り出す区間の名前（例 TBBench S2D0）。
 	FString RegionName(int32 Spot, int32 Direction)
@@ -65,7 +71,7 @@ bool UTBBenchmark::ShouldCreateSubsystem(UObject* Outer) const
 
 void UTBBenchmark::Deinitialize()
 {
-	Step = EStep::Idle;
+	if (Step != EStep::Idle) Restore();
 	Super::Deinitialize();
 }
 
@@ -133,6 +139,7 @@ void UTBBenchmark::Tick(float DeltaTime)
 		HoldView();
 		if (Elapsed < WarmupSeconds) return;
 		TRACE_BEGIN_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction));
+		bRegionOpen = true;
 		Step = EStep::Record;
 		StepStarted = Now;
 		return;
@@ -141,6 +148,7 @@ void UTBBenchmark::Tick(float DeltaTime)
 		Views[Current].Samples.Add(ReadSample());
 		if (Elapsed < SecondsPerView) return;
 		TRACE_END_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction));
+		bRegionOpen = false;
 		if (Current + 1 < Views.Num()) BeginView(Current + 1);
 		else Finish();
 		return;
@@ -167,11 +175,11 @@ bool UTBBenchmark::IsReady(const UWorld& World, double Now)
 void UTBBenchmark::Prepare(UWorld& World)
 {
 	// 上限や VSync で待たされると、本当の重さが見えない。
-	IConsoleManager& Console = IConsoleManager::Get();
-	if (IConsoleVariable* MaxFPS = Console.FindConsoleVariable(TEXT("t.MaxFPS"))) MaxFPS->Set(0.f, ECVF_SetByConsole);
-	if (IConsoleVariable* VSync = Console.FindConsoleVariable(TEXT("r.VSync"))) VSync->Set(0, ECVF_SetByConsole);
+	SaveSettings();
+	if (IConsoleVariable* MaxFPS = FindCVar(TEXT("t.MaxFPS"))) MaxFPS->Set(0.f, ECVF_SetByConsole);
+	if (IConsoleVariable* VSync = FindCVar(TEXT("r.VSync"))) VSync->Set(0, ECVF_SetByConsole);
 	GEngine->bSmoothFrameRate = false;
-	GEngine->Exec(&World, Resolution);
+	FSystemResolution::RequestResolutionChange(Resolution.X, Resolution.Y, EWindowMode::Windowed);
 	if (APlayerController* PC = World.GetFirstPlayerController())
 	{
 		PC->SetIgnoreMoveInput(true);
@@ -263,8 +271,7 @@ void UTBBenchmark::HoldView()
 		Modifier = Override;
 	}
 	if (!Override) return;
-	Override->Location = Views[Current].Location;
-	Override->Rotation = Views[Current].Rotation;
+	Override->SetView(Views[Current].Location, Views[Current].Rotation);
 }
 
 UTBBenchmark::FSample UTBBenchmark::ReadSample()
@@ -317,6 +324,11 @@ void UTBBenchmark::Abort(const TCHAR* Reason)
 
 void UTBBenchmark::Restore()
 {
+	// 記録の途中で止めたときも、Insights の区間を閉じる。
+	if (bRegionOpen && Views.IsValidIndex(Current))
+		TRACE_END_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction));
+	bRegionOpen = false;
+	RestoreSettings();
 	if (UTBBenchCameraModifier* Override = Modifier.Get(); Override && Override->GetOwner())
 		Override->GetOwner()->RemoveCameraModifier(Override);
 	Modifier.Reset();
@@ -330,6 +342,29 @@ void UTBBenchmark::Restore()
 	}
 	Views.Reset();
 	Step = EStep::Idle;
+}
+
+void UTBBenchmark::SaveSettings()
+{
+	const IConsoleVariable* MaxFPS = FindCVar(TEXT("t.MaxFPS"));
+	const IConsoleVariable* VSync = FindCVar(TEXT("r.VSync"));
+	Saved.MaxFPS = MaxFPS ? MaxFPS->GetString() : FString();
+	Saved.VSync = VSync ? VSync->GetString() : FString();
+	Saved.bSmoothFrameRate = GEngine->bSmoothFrameRate;
+	Saved.Resolution = FIntPoint(GSystemResolution.ResX, GSystemResolution.ResY);
+	Saved.WindowMode = GSystemResolution.WindowMode;
+	Saved.bSaved = true;
+}
+
+void UTBBenchmark::RestoreSettings()
+{
+	if (!Saved.bSaved) return;
+	Saved.bSaved = false;
+	if (IConsoleVariable* MaxFPS = FindCVar(TEXT("t.MaxFPS")); MaxFPS && !Saved.MaxFPS.IsEmpty()) MaxFPS->Set(*Saved.MaxFPS, ECVF_SetByConsole);
+	if (IConsoleVariable* VSync = FindCVar(TEXT("r.VSync")); VSync && !Saved.VSync.IsEmpty()) VSync->Set(*Saved.VSync, ECVF_SetByConsole);
+	if (GEngine) GEngine->bSmoothFrameRate = Saved.bSmoothFrameRate;
+	if (Saved.Resolution.X > 0 && Saved.Resolution.Y > 0)
+		FSystemResolution::RequestResolutionChange(Saved.Resolution.X, Saved.Resolution.Y, EWindowMode::ConvertIntToWindowMode(Saved.WindowMode));
 }
 
 FString UTBBenchmark::Describe(const UWorld& World) const
