@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Tests/TBTestMatch.h"
+#include "Audio/TBAudioSubsystem.h"
 #include "Character/TBCharacter.h"
 #include "Character/TBToyCharacter.h"
 #include "Character/TBToyPresentation.h"
@@ -635,7 +636,18 @@ bool FTBGardenStageTest::RunTest(const FString&)
 	}));
 	return true;
 }
-// Capture real local views at the entrance and exercise the same release as a network match.
+static void CheckDoorImpactTransition(FAutomationTestBase& Test, ATBEntranceCamera& Shot)
+{
+	FVector Eye = FVector::ZeroVector;
+	FRotator Look = FRotator::ZeroRotator;
+	float FOV = 0.f;
+	const float End = TB::EntranceShot::PeekEnd;
+	Test.TestFalse(TEXT("Joining after the door shuts skips the impact"), Shot.Pose(End, Eye, Look, FOV));
+	Test.TestFalse(TEXT("An open door is silent"), Shot.Pose(End * .5f, Eye, Look, FOV));
+	Test.TestTrue(TEXT("Crossing the impact between frames still signals it"), Shot.Pose(End, Eye, Look, FOV));
+	Test.TestFalse(TEXT("A closed door does not signal another impact"), Shot.Pose(End, Eye, Look, FOV));
+}
+
 // Sample the actual stage meshes, including non-colliding trim which still occludes the performance.
 static void CheckDemoDuckPath(FAutomationTestBase& Test, UWorld* World)
 {
@@ -648,6 +660,7 @@ static void CheckDemoDuckPath(FAutomationTestBase& Test, UWorld* World)
 	const auto* Duck = Shot->FindComponentByClass<USkeletalMeshComponent>();
 	const auto* Leaf = Cast<UStaticMeshComponent>(Shot->GetDefaultSubobjectByName(TEXT("MovingDoor")));
 	if (!Duck || !Leaf) { Test.AddError(TEXT("Missing duck or door mesh")); return; }
+	CheckDoorImpactTransition(Test, *Shot);
 	TArray<const UStaticMeshComponent*> Solids;
 	TSet<FPrimitiveComponentId> Hidden;
 	Shot->HideOriginalDoor(Hidden);
@@ -815,6 +828,7 @@ static void CheckBearClosesDoor(FAutomationTestBase& Test, UWorld* World)
 	auto* Bear = Shot->FindComponentByClass<USkinnedMeshComponent>();
 	auto* Leaf = Cast<UStaticMeshComponent>(Shot->GetDefaultSubobjectByName(TEXT("MovingDoor")));
 	if (!Bear || !Leaf || Bear->GetBoneIndex(TEXT("arm_L")) == INDEX_NONE) { Test.AddError(TEXT("Missing bear arm or house door")); return; }
+	CheckDoorImpactTransition(Test, *Shot);
 	FVector Eye = FVector::ZeroVector;
 	FRotator Look = FRotator::ZeroRotator;
 	float FOV = 0.f;
@@ -966,15 +980,26 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 	{
 		const auto* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SE/Story/CloseDoor.CloseDoor"));
 		if (!TestNotNull(TEXT("The entrance door impact is available"), Sound)) return false;
-		const bool bDuck = TBLobbySettings::StageIndex(World) == TBLobbySettings::DemoStageId;
-		const float Impact = bDuck ? 3.84f : 3.66f;
-		for (const int32 Expected : {0, 1})
+		const auto* Entrance = ATBHumanEntrance::Find(World);
+		if (!TestNotNull(TEXT("The stage has a door"), Entrance)) return false;
+		const FQuat Closed = (Entrance->ClosedDoorTransform * Entrance->GetActorTransform()).GetRotation();
+		const auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(World->GetGameInstance());
+		if (!TestNotNull(TEXT("The local sound mix is available"), Audio)) return false;
+		const float Volume = Audio->GetCategoryVolume(ETBAudioCategory::Effects);
+		AddInfo(FString::Printf(TEXT("Door effect volume: %.3f"), Volume));
+		for (const bool bAfterImpact : {false, true})
 		{
 			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
 			{
-				const float Seconds = TB::EntranceShot::Time(State->HideProgress());
-				if (Seconds < Impact + (Expected ? .12f : -.14f)) return false;
-				TestEqual(TEXT("Door impact voices on the shared output"), CountDoorSounds(*World, *Sound), Expected);
+				auto* Shot = Cast<ATBEntranceCamera>(First->GetViewTarget());
+				const auto* Leaf = Shot ? Cast<UStaticMeshComponent>(Shot->GetDefaultSubobjectByName(TEXT("MovingDoor"))) : nullptr;
+				if (!TestNotNull(TEXT("The human sees the moving door"), Leaf)) return true;
+				const double Angle = FMath::RadiansToDegrees(Closed.AngularDistance(Leaf->GetComponentQuat()));
+				const bool bClosed = Angle < .001;
+				if ((bAfterImpact ? !bClosed : Angle > 12.) && State->IsPreparing()) return false;
+				TestEqual(TEXT("Impact coincides with the leaf reaching the frame"), bClosed, bAfterImpact);
+				TestEqual(TEXT("Door impact voices on the shared output"), CountDoorSounds(*World, *Sound),
+				    bAfterImpact && Volume > 0.f ? 1 : 0);
 				TestTrue(TEXT("The impact belongs to the humans' entrance shot"),
 				    First->IsShowingEntranceApproach() && Second->IsShowingEntranceApproach() && !Toy->IsShowingEntranceApproach());
 				return true;

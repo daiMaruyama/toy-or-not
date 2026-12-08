@@ -289,7 +289,7 @@ bool ATBEntranceCamera::Pose(float Seconds, FVector& Eye, FRotator& Look, float&
 	if (!FeaturedToy)
 	{
 		FOV = CameraFOV;
-		return true;
+		return false;
 	}
 	const float T = FMath::Clamp(Seconds / PeekEnd, 0.f, 1.f);
 	const float Shut = bPeekFromRightJamb ? FMath::SmoothStep(.80f,.96f,T) : BearDoorClosure(T);
@@ -341,5 +341,7 @@ bool ATBEntranceCamera::Pose(float Seconds, FVector& Eye, FRotator& Look, float&
 	Look = FQuat::Slerp((Aim-Start).Rotation().Quaternion(), Look.Quaternion(), Pull).Rotator();
 	const float CloseFOV = bHatch ? 45.f : bPeekFromRightJamb ? 28.f : (bResidential ? 36.f : 52.f);
 	FOV = FMath::Lerp(FMath::Lerp(67.f, CloseFOV, Push), CameraFOV, Pull);
-	return Shut >= 1.f;
+	const bool bDoorJustClosed = bAwaitingDoorImpact && Shut >= 1.f;
+	bAwaitingDoorImpact = Shut < 1.f;
+	return bDoorJustClosed;
 }

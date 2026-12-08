@@ -39,7 +39,7 @@ public:
 	FVector StairwellExtent = FVector::ZeroVector;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	void SetPreparing(bool Closed);
-	void UpdateLocalDoorCloseSound(uint32 Round, bool bShotDoorShut);
+	void PlayLocalDoorCloseSound(uint32 Round);
 	bool Validate(int32 Capacity, FString& Error) const;
 	bool ValidateGroup(int32 Capacity, FString& Error) const;
 	bool CameraPose(float Alpha, FVector& Location, FRotator& Rotation) const;
@@ -47,8 +47,7 @@ public:
 private:
 	UPROPERTY()
 	TObjectPtr<USoundBase> DoorCloseSound;
-	TOptional<uint32> LocalSoundRound;
-	bool bAwaitingDoorClose = false;
+	TOptional<uint32> LastDoorSoundRound;
 	bool IsStairwellClear() const;
 	UPROPERTY(Replicated)
 	bool bHatchSecured = false;

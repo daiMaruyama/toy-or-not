@@ -12,7 +12,7 @@ class ATBEntranceCamera : public ACameraActor
 public:
 	ATBEntranceCamera();
 	void Stage(const ATBHumanEntrance& Entrance);
-	// 閉じる動きが完了したフレーム以降は true。演出がない場合も完了扱い。
+	// このカメラで扉が閉じる瞬間をまたいだときだけ true。
 	bool Pose(float Seconds, FVector& Eye, FRotator& Look, float& FOV);
 	void HideOriginalDoor(TSet<FPrimitiveComponentId>& Hidden) const;
 private:
@@ -41,6 +41,7 @@ private:
 	float HatchHalfLength = 0.f;
 	double StandingZ = 0.;
 	bool bPeekFromRightJamb = false;
+	bool bAwaitingDoorImpact = false;
 	bool bResidential = false;
 	bool bHatch = false;
 };

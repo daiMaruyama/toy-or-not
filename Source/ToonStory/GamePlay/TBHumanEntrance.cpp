@@ -40,19 +40,14 @@ ATBHumanEntrance::ATBHumanEntrance()
 	OpenDoorTransform = FTransform(FRotator(0, 90, 0));
 }
 
-void ATBHumanEntrance::UpdateLocalDoorCloseSound(uint32 Round, bool bShotDoorShut)
+void ATBHumanEntrance::PlayLocalDoorCloseSound(uint32 Round)
 {
-	// 分割画面の人間も同じドアを見る。閉じた後に参加した場合は音を後追いしない。
-	if (!LocalSoundRound.IsSet() || LocalSoundRound.GetValue() != Round)
-	{
-		LocalSoundRound = Round;
-		bAwaitingDoorClose = !bShotDoorShut;
-	}
-	if (!bAwaitingDoorClose || !bShotDoorShut) return;
-	bAwaitingDoorClose = false;
-	if (!DoorCloseSound) return;
-	const auto* Audio = GetGameInstance()->GetSubsystem<UTBAudioSubsystem>();
-	const float Volume = Audio ? Audio->GetMasterVolume() * Audio->GetEffectsVolume() : 1.f;
+	// 分割画面のカメラが同じ扉を閉じても、端末のスピーカーでは一度だけ鳴らす。
+	if (!DoorCloseSound || (LastDoorSoundRound.IsSet() && LastDoorSoundRound.GetValue() == Round)) return;
+	LastDoorSoundRound = Round;
+	const auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(GetGameInstance());
+	const float Volume = Audio ? Audio->GetCategoryVolume(ETBAudioCategory::Effects) : 1.f;
+	if (Volume <= 0.f) return;
 	// CloseDoor の最初の打音は約0.16秒。戸板が枠に当たるフレームから聞かせる。
 	UGameplayStatics::PlaySound2D(this, DoorCloseSound, .65f * Volume, 1.f, .15f);
 }

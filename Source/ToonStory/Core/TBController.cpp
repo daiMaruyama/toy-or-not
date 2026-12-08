@@ -554,8 +554,8 @@ void ATBController::UpdateScreenTransition()
 					if (EntranceCamera.IsValid())
 					{
 						float FOV;
-						const bool bDoorShut = EntranceCamera->Pose(Seconds, Location, Rotation, FOV);
-						Entrance->UpdateLocalDoorCloseSound(State->HidePreparation.Round, bDoorShut);
+						const bool bDoorJustClosed = EntranceCamera->Pose(Seconds, Location, Rotation, FOV);
+						if (bDoorJustClosed) Entrance->PlayLocalDoorCloseSound(State->HidePreparation.Round);
 						FMinimalViewInfo Eyes;
 						GetPawn()->CalcCamera(0.f, Eyes);
 						EntranceCamera->SetActorLocationAndRotation(FMath::Lerp(Location, Eyes.Location, Blend),
