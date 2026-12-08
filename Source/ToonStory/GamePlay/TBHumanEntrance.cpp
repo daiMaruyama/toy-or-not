@@ -1,5 +1,7 @@
 #include "TBHumanEntrance.h"
 #include "Audio/TBAudioSubsystem.h"
+#include "Components/AudioComponent.h"
+#include "Data/TBCinematicShots.h"
 #include "Engine/GameInstance.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
@@ -24,6 +26,8 @@ ATBHumanEntrance::ATBHumanEntrance()
 	bAlwaysRelevant = true;
 	static ConstructorHelpers::FObjectFinder<USoundBase> CloseSound(TEXT("/Game/Audio/SE/Story/CloseDoor.CloseDoor"));
 	DoorCloseSound = CloseSound.Object;
+	static ConstructorHelpers::FObjectFinder<USoundBase> Peek(TEXT("/Game/UI/Endings/Entrance/S_HumanPeek"));
+	PeekFoley = Peek.Object;
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
 	ApproachStart = CreateDefaultSubobject<USceneComponent>(TEXT("ApproachStart"));
@@ -38,6 +42,20 @@ ATBHumanEntrance::ATBHumanEntrance()
 	DoorLeaf->SetCollisionProfileName(TEXT("BlockAll"));
 	DoorLeaf->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	OpenDoorTransform = FTransform(FRotator(0, 90, 0));
+}
+
+void ATBHumanEntrance::PlayLocalPeekSound(uint32 Round, float Seconds, double PreparationSeconds)
+{
+	using namespace TB::EntranceShot;
+	if (!PeekFoley || LastPeekSoundRound == Round) return;
+	LastPeekSoundRound = Round;
+	if (PeekSound.IsValid()) PeekSound->Stop();
+	const auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(GetGameInstance());
+	const float Volume = Audio ? Audio->GetCategoryVolume(ETBAudioCategory::Effects) : 1.f;
+	if (Volume <= 0.f) return;
+	const float SourceRate = RecordedPeekSeconds / PeekEnd;
+	const float Pitch = SourceRate * AuthoredSeconds / FMath::Max(.1, PreparationSeconds);
+	PeekSound = UGameplayStatics::SpawnSound2D(this, PeekFoley, Volume, Pitch, Seconds * SourceRate);
 }
 
 void ATBHumanEntrance::PlayLocalDoorCloseSound(uint32 Round)
@@ -65,6 +83,11 @@ void ATBHumanEntrance::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	const auto* State = TB::GS(GetWorld());
 	const bool Preparing = State && State->IsPreparing();
+	if (!Preparing && PeekSound.IsValid())
+	{
+		PeekSound->Stop();
+		PeekSound.Reset();
+	}
 	if (HasAuthority() && StairwellExtent.GetMin() > 0.)
 	{
 		const bool Active = State && State->Phase == ETBPhase::Playing && State->HidePreparation.bValid;

@@ -39,6 +39,7 @@ public:
 	FVector StairwellExtent = FVector::ZeroVector;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	void SetPreparing(bool Closed);
+	void PlayLocalPeekSound(uint32 Round, float Seconds, double PreparationSeconds);
 	void PlayLocalDoorCloseSound(uint32 Round);
 	bool Validate(int32 Capacity, FString& Error) const;
 	bool ValidateGroup(int32 Capacity, FString& Error) const;
@@ -48,6 +49,9 @@ private:
 	UPROPERTY()
 	TObjectPtr<USoundBase> DoorCloseSound;
 	TOptional<uint32> LastDoorSoundRound;
+	TOptional<uint32> LastPeekSoundRound;
+	TWeakObjectPtr<class UAudioComponent> PeekSound;
+	UPROPERTY() TObjectPtr<USoundBase> PeekFoley;
 	bool IsStairwellClear() const;
 	UPROPERTY(Replicated)
 	bool bHatchSecured = false;

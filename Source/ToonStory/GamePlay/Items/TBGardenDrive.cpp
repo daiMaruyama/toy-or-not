@@ -1,4 +1,13 @@
 #include "GamePlay/Items/TBGardenDrive.h"
+#include "Core/TBGameState.h"
+#include "Core/TBPlayerState.h"
+#include "Character/TBCharacter.h"
+#include "GamePlay/Items/TBEscapeVehicle.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Components/PointLightComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/PostProcessComponent.h"
@@ -147,4 +156,95 @@ void ATBGardenDrive::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (Stage) Stage->SetIsRequestingUnloadAndRemoval(true);
 	Super::EndPlay(Reason);
+}
+
+bool FTBGardenView::Update(APlayerController& Player, const ATBGameState& State, TWeakObjectPtr<ACameraActor>& Camera, bool& Fading)
+{
+	const float Seconds = State.ResultElapsed();
+	const bool Revealed = State.IsResultRevealed();
+	const auto* Garden = State.ResultGarden.Get();
+	const bool StageVisible = Garden && Garden->IsStageVisible();
+	const bool bWaitingForWalk = RevealAt < 0.f && Seconds < ATBGardenDrive::ParkTime && (!Garden || (!StageVisible && Garden->HasStage()));
+	if (!Camera.IsValid())
+	{
+		Camera = Player.GetWorld()->SpawnActor<ACameraActor>();
+		// Hold the last indoor framing while the car and its attached pawn move to the walk.
+		if (Camera.IsValid() && Player.PlayerCameraManager)
+		{
+			const auto& LastView = Player.PlayerCameraManager->GetCameraCacheView();
+			Camera->SetActorLocationAndRotation(LastView.Location, LastView.Rotation);
+			Camera->GetCameraComponent()->SetFieldOfView(LastView.FOV);
+			Player.SetViewTarget(Camera.Get());
+		}
+	}
+	const bool bInside = Seconds < ATBGardenDrive::GateCoverSeconds || bWaitingForWalk;
+	if (!bInside && RevealAt < 0.f)
+	{
+		RevealAt = Seconds;
+		if (Player.PlayerCameraManager) Player.PlayerCameraManager->SetGameCameraCutThisFrame();
+	}
+	const float Shade = bInside ? FMath::SmoothStep(0.f, ATBGardenDrive::GateCoverSeconds, Seconds)
+	    : 1.f - FMath::SmoothStep(RevealAt, RevealAt + ATBGardenDrive::GateRevealSeconds, Seconds);
+	if (Player.PlayerCameraManager && Shade > 0.f)
+	{
+		Player.PlayerCameraManager->SetManualCameraFade(Shade, FLinearColor::Black, false);
+		Fading = true;
+	}
+	else if (Player.PlayerCameraManager && Fading)
+	{
+		Player.PlayerCameraManager->StopCameraFade();
+		Fading = false;
+	}
+	if (bInside)
+	{
+		return false;
+	}
+	if (Camera.IsValid())
+	{
+		const bool Fixed = Revealed;
+		if (!Fixed || !bFixed || Player.GetViewTarget() != Camera.Get())
+		{
+			Camera->SetActorTransform(Garden ? Garden->CameraPose(Seconds) : State.ResultShot);
+			Camera->GetCameraComponent()->SetFieldOfView(ATBGardenDrive::CameraFieldOfView(Seconds));
+		}
+		bFixed = Fixed;
+		if (Revealed) Player.SetControlRotation(FRotator(0, Camera->GetActorRotation().Yaw, 0));
+		if (Player.GetViewTarget() != Camera.Get())
+		{
+			Player.SetViewTarget(Camera.Get());
+			if (Player.PlayerCameraManager) Player.PlayerCameraManager->SetGameCameraCutThisFrame();
+		}
+	}
+	return Revealed;
+}
+
+void ATBGardenDrive::DismountPassengers(const ATBGameState& State, ATBEscapeVehicle& Vehicle) const
+{
+	const int32 Total = State.EscapedPlayers.Num();
+	// Spread the exits over the same short interval even with a full car or a late server tick.
+	while (!Vehicle.Passengers.IsEmpty())
+	{
+		const int32 Done = Total - Vehicle.Passengers.Num();
+		const float Due = ATBGardenDrive::ParkTime + ATBGardenDrive::DismountWindow * Done / FMath::Max(1, Total);
+		if (State.ResultElapsed() < Due) break;
+		auto* Toy = Vehicle.Passengers.Last().Get();
+		if (!IsValid(Toy))
+		{
+			Vehicle.Passengers.Pop();
+			continue;
+		}
+		const int32 Slot = FMath::Max(0, State.EscapedPlayers.IndexOfByKey(Toy->TBPS()));
+		const FVector Feet = GuestSpot(Slot).GetLocation();
+		const FVector Stand = Feet + FVector::UpVector * (Toy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
+		const FBox CarBounds = Vehicle.Collision->Bounds.GetBox();
+		const FVector ExitDirection = (Stand - CarBounds.GetCenter()).GetSafeNormal2D();
+		const FVector Roof = FVector(CarBounds.GetCenter().X, CarBounds.GetCenter().Y, CarBounds.Max.Z);
+		const FVector Takeoff = Roof + ExitDirection * 6. + FVector::UpVector * (Toy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
+		if (!Vehicle.LeaveAt(Toy, Takeoff)) break;
+		// Start at the car and cover the distance to this passenger's mark during the hop.
+		constexpr float Flight = ATBGardenDrive::HopSeconds;
+		const FVector Launch = (Stand - Takeoff) / Flight - FVector::UpVector * (.5f * Toy->GetCharacterMovement()->GetGravityZ() * Flight);
+		Toy->LaunchCharacter(Launch, true, true);
+		if (AController* Controller = Toy->GetController()) Controller->SetControlRotation(Vehicle.GetActorRotation());
+	}
 }

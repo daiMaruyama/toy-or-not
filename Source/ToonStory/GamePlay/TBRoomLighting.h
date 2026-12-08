@@ -30,6 +30,7 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Room")
 	void SetLightsOn(bool bOn);
 	void ResetLighting();
+	static void TurnOnAll(UWorld* World);
 	/** Limit the reach of the reviewed fixtures when their authored stage is loaded. */
 	static void ApplyStageLightRanges(ULevel& Level);
 	bool Contains(const FVector& Position) const;

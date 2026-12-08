@@ -7,6 +7,7 @@
 #include "Audio/TBAudioTypes.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Core/TBChat.h"
+#include "GamePlay/Items/TBGardenDrive.h"
 #include "TBController.generated.h"
 
 class UInputMappingContext;
@@ -151,8 +152,8 @@ private:
 	bool bResultFade = false;
 	bool bResultCut = false;
 	bool bResultRevealed = false;
-	bool bGardenCameraFixed = false;
-	// 車の演出で、降ろして並べた様子が届いたときの経過秒。届くまでは負。
+	FTBGardenView GardenView;
+	// 車の演出で次のカット（歩道、または通常の降車位置）をこの端末で映せるようになった時刻。
 	float ResultPlacedAt = -1.f;
 	bool IsCarResultPlacedHere(const class ATBGameState& State) const;
 	friend class FTBResultViewTest;
@@ -165,7 +166,6 @@ private:
 	bool bEntranceApproach = false;
 	TWeakObjectPtr<class ATBHumanEntrance> ApproachEntrance;
 	TWeakObjectPtr<class ATBEntranceCamera> EntranceCamera;
-	TWeakObjectPtr<class UAudioComponent> EntranceFoley;
 	void UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents) override;
 	bool bPreparationTravelFailed = false;
 	uint32 PreparationStartRound = 0;

@@ -2,6 +2,11 @@
 #pragma once
 #include "CoreMinimal.h"
 
+class APlayerController;
+class APawn;
+class ATBGameState;
+class ACameraActor;
+
 // Entrance playback is authored on a ten-second timeline. Match preparation can run at a different duration.
 namespace TB::EntranceShot
 {
@@ -18,9 +23,38 @@ namespace TB::EntranceShot
 
 namespace TB::BookShot
 {
-	inline constexpr float Duration = 5.f;
+	inline constexpr float ShutterTime = .16f, FlashRise = .07f, FlashHold = .10f, FlashFall = .29f;
 	inline constexpr float TurnStart = 1.65f, TurnEnd = 3.25f;
+	inline constexpr float PullStart = TurnEnd + .16f, PullSeconds = 3.6f;
+	inline constexpr float Duration = PullStart + PullSeconds, EmotePullSeconds = .65f;
+	inline constexpr float BookFOV = 42.f, FreeFOV = 78.f;
 	inline constexpr float EmotePitch = -19.f, EmoteYawOffset = 150.f;
+
+	float MovementYaw(const APawn& Pawn);
+
+	struct FRoom
+	{
+		FVector Tabletop;
+		float Yaw;
+		FVector Floor;
+		float TableSide;
+
+		FTransform TablePose() const { return FTransform(FRotator(0, Yaw, 0), Tabletop); }
+		FTransform FloorPose() const { return FTransform(FRotator(0, Yaw, 0), Floor); }
+		FVector FreeAim() const { return FloorPose().TransformPosition(FVector(15, -32 * TableSide, 66)); }
+		FTransform FreeView() const
+		{
+			const FVector Eye = FloorPose().TransformPosition(FVector(-230, -20 * TableSide, 158));
+			return FTransform((FreeAim() - Eye).Rotation(), Eye);
+		}
+	};
+	const FRoom* FindRoom(const UWorld* World);
+
+	inline float FlashOpacity(float SinceShutter)
+	{
+		return FMath::SmoothStep(0.f, FlashRise, SinceShutter) *
+		    (1.f - FMath::SmoothStep(FlashRise + FlashHold, FlashRise + FlashHold + FlashFall, SinceShutter));
+	}
 }
 
 // Camera positions and sparkle rays are relative to the same floor mark.
@@ -50,4 +84,7 @@ namespace TB::TidyShot
 	inline constexpr float StartYaw = -20.f, EndYaw = 21.f;
 	inline constexpr float PanFOV = 75.f, FreeTimeFOV = 68.f;
 	inline constexpr float AimDistance = 600.f;
+
+	FTransform PanOrigin(int32 StageId);
+	bool UpdateCamera(APlayerController& Player, const ATBGameState& State, TWeakObjectPtr<ACameraActor>& Camera, bool WasRevealed);
 }

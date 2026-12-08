@@ -11,6 +11,12 @@
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 
+void ATBRoomLighting::TurnOnAll(UWorld* World)
+{
+	for (TActorIterator<ATBRoomLighting> Room(World); Room; ++Room)
+		if (!Room->bLightsOn) Room->SetLightsOn(true);
+}
+
 void ATBRoomLighting::ApplyStageLightRanges(ULevel& Level)
 {
 	struct FFixtureRange

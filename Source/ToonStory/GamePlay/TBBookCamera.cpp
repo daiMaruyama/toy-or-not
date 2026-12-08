@@ -1,5 +1,10 @@
 #include "GamePlay/TBBookCamera.h"
+#include "Core/TBGameHelpers.h"
+#include "Core/TBGameState.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
 #include "Data/TBCinematicShots.h"
+#include "Core/TBLobbySettings.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -7,6 +12,25 @@
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
+
+const TB::BookShot::FRoom* TB::BookShot::FindRoom(const UWorld* World)
+{
+	// Surface of the existing furniture, viewing direction, clear floor for the winners, camera side.
+	static const FRoom Demo{{-40,103.7,42.2},180,{-40,279,-6.5},-1};
+	static const FRoom House{{-165,-250,123.1},270,{10,-250,21},1};
+	static const FRoom Maple{{-2247.7,9904.6,89.2},90,{-2108,9905,61.2},-1};
+	static const FRoom Flat{{625.2,373.9,80.7},0,{625,514,23.9},1};
+	static const FRoom Attic{{-2149.7,9869.7,618.2},330,{-2080,9991,580.4},1};
+	switch (TBLobbySettings::StageIndex(World))
+	{
+	case TBLobbySettings::DemoStageId: return &Demo;
+	case TBLobbySettings::HouseStageId: return &House;
+	case TBLobbySettings::MapleHouseStageId: return &Maple;
+	case TBLobbySettings::CornerFlatStageId: return &Flat;
+	case TBLobbySettings::MapleAtticStageId: return &Attic;
+	default: return nullptr;
+	}
+}
 
 ATBBookCamera::ATBBookCamera()
 {
@@ -54,7 +78,7 @@ ATBBookCamera::ATBBookCamera()
 	Key->SetupAttachment(Root); Key->SetRelativeLocation({-28,-38,60});
 	Key->SetIntensityUnits(ELightUnits::Candelas); Key->SetIntensity(8);
 	Key->SetAttenuationRadius(320); Key->SetSourceRadius(5); Key->SetLightingChannels(false,true,false);
-	auto* Cam = GetCameraComponent(); Cam->SetFieldOfView(42); Cam->bConstrainAspectRatio = true;
+	auto* Cam = GetCameraComponent(); Cam->SetFieldOfView(TB::BookShot::BookFOV); Cam->bConstrainAspectRatio = true;
 	auto& PP = Cam->PostProcessSettings;
 	PP.bOverride_AutoExposureMethod = true; PP.AutoExposureMethod = AEM_Manual;
 	PP.bOverride_AutoExposureApplyPhysicalCameraExposure = true; PP.AutoExposureApplyPhysicalCameraExposure = false;
@@ -64,19 +88,20 @@ ATBBookCamera::ATBBookCamera()
 	PP.bOverride_MotionBlurAmount = true; PP.MotionBlurAmount = 0;
 }
 
-void ATBBookCamera::Print(UTexture2D* Photograph, bool English)
+void ATBBookCamera::Print(UTexture* Photograph, bool English)
 {
 	if (!Surface || !Photograph) return;
 	TInlineComponentArray<UStaticMeshComponent*> Parts(this);
 	for (auto* Part : Parts)
 	{
-		auto* Ink = Part->CreateDynamicMaterialInstance(0, Surface);
+		auto* Ink = Cast<UMaterialInstanceDynamic>(Part->GetMaterial(0));
+		if (!Ink) Ink = Part->CreateDynamicMaterialInstance(0, Surface);
 		if (!Ink) continue;
 		if (Part == LeftPage || Part == RightPage)
 		{
 			Ink->SetTextureParameterValue(TEXT("Surface"), English ? PaperEN : Paper);
 			Ink->SetTextureParameterValue(TEXT("PlayerView"),Photograph);
-			const float Aspect = float(Photograph->GetSizeX()) / FMath::Max(1,Photograph->GetSizeY());
+			const float Aspect = Photograph->GetSurfaceWidth() / FMath::Max(1.f, Photograph->GetSurfaceHeight());
 			const float PrintAspect = (16.1f*2*696/800) / (22.15f*732/1080);
 			Ink->SetVectorParameterValue(TEXT("Page"),FLinearColor(1,Part==RightPage ? 1.f : 0.f,
 			    FMath::Min(1.f,PrintAspect/Aspect),FMath::Min(1.f,Aspect/PrintAspect)));
@@ -102,9 +127,75 @@ UMaterialInstanceDynamic* ATBBookCamera::PrintedPage() const
 void ATBBookCamera::Pose(float Seconds)
 {
 	using namespace TB::BookShot;
+	if (bFramingRoom) return;
 	const float Closed = FMath::SmoothStep(TurnStart,TurnEnd,Seconds);
 	Hinge->SetRelativeRotation(FRotator(0,0,179.8f * Closed));
 	const FVector Focus(0,8.f*Closed,2.f);
-	const FVector Eye = Focus + FVector(-29,-3,54);
-	GetCameraComponent()->SetRelativeLocationAndRotation(Eye,(Focus-Eye).Rotation());
+	const FVector CloseEye = Focus + FVector(-29,-3,54);
+	const float Pull = FMath::SmoothStep(PullStart, Duration, Seconds);
+	auto* Camera = GetCameraComponent();
+	if (!StageRoom || Seconds <= PullStart)
+	{
+		const FVector Eye = FMath::Lerp(CloseEye, Focus + FVector(-48,-4,69), Pull);
+		Camera->SetRelativeLocationAndRotation(Eye, (Focus-Eye).Rotation());
+		return;
+	}
+
+	// Back away along the cover's sightline before tilting up toward the winners.
+	const FTransform& TablePose = GetActorTransform();
+	const FVector Start = TablePose.TransformPosition(CloseEye);
+	const FVector Bend = TablePose.TransformPosition(Focus + FVector(-65,-5,100));
+	const FVector End = StageRoom->FreeView().GetLocation();
+	const FVector Eye = FMath::Lerp(FMath::Lerp(Start, Bend, Pull), FMath::Lerp(Bend, End, Pull), Pull);
+	const FVector Aim = FMath::Lerp(TablePose.TransformPosition(Focus), StageRoom->FreeAim(), Pull * Pull);
+	Camera->SetWorldLocationAndRotation(Eye, (Aim-Eye).Rotation());
+	Camera->SetFieldOfView(FMath::Lerp(BookFOV, FreeFOV, Pull));
+	bFramingRoom = Seconds >= Duration;
+}
+
+void ATBBookCamera::PlaceOnTable(const TB::BookShot::FRoom& Room)
+{
+	StageRoom = &Room;
+	SetActorTransform(Room.TablePose());
+	Table->SetVisibility(false);
+	FindComponentByClass<UPointLightComponent>()->SetVisibility(false);
+	TInlineComponentArray<UStaticMeshComponent*> Parts(this);
+	for (auto* Part : Parts) Part->SetLightingChannels(true, false, false);
+	GetCameraComponent()->PostProcessBlendWeight = 0.f;
+}
+
+bool ATBBookCamera::HoldFinalView(APlayerController& Player, TWeakObjectPtr<ACameraActor>& Camera)
+{
+	if (Camera.IsValid() && Player.GetViewTarget() == Camera.Get()) return true;
+	if (const auto* Room = TB::BookShot::FindRoom(Player.GetWorld()))
+	{
+		if (auto* Book = Cast<ATBBookCamera>(Player.GetViewTarget()))
+		{
+			Book->Pose(TB::BookShot::Duration);
+			Camera = Book;
+		}
+		else
+		{
+			// Also frame the winners if a spectator joins after the book has closed.
+			if (!Camera.IsValid()) Camera = Player.GetWorld()->SpawnActor<ACameraActor>();
+			if (!Camera.IsValid()) return false;
+			Camera->SetActorTransform(Room->FreeView());
+			Camera->GetCameraComponent()->SetFieldOfView(TB::BookShot::FreeFOV);
+			Player.SetViewTarget(Camera.Get());
+		}
+		Player.SetControlRotation(FRotator(0, Room->Yaw + 180.f, 0));
+		return true;
+	}
+	return false;
+}
+
+float TB::BookShot::MovementYaw(const APawn& Pawn)
+{
+	// The winner can face the audience while moving across the fixed book shot.
+	const auto* Match = TB::GS(Pawn.GetWorld());
+	const auto* PC = Cast<APlayerController>(Pawn.GetController());
+	if (Match && Match->Phase == ETBPhase::Results && Match->ResultStyle == ETBResultStyle::PictureBook &&
+	    PC && PC->GetViewTarget() != &Pawn && PC->PlayerCameraManager)
+		return PC->PlayerCameraManager->GetCameraRotation().Yaw;
+	return Pawn.GetControlRotation().Yaw;
 }

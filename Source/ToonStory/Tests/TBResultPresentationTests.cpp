@@ -15,6 +15,7 @@
 #include "GamePlay/Items/TBGardenDrive.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
 #include "GamePlay/TBBoxLid.h"
+#include "GamePlay/TBRoomLighting.h"
 #include "GamePlay/TBPickup.h"
 #include "GamePlay/TBDummyToy.h"
 #include "Components/CapsuleComponent.h"
@@ -33,6 +34,7 @@
 #endif
 #include "Components/PointLightComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Light.h"
 #include "Engine/LevelStreaming.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Engine.h"
@@ -44,6 +46,8 @@
 #include "GamePlay/TBHumanEntrance.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/Texture2D.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "UI/TBGameViewportClient.h"
 #include "Misc/Crc.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/GameViewportClient.h"
@@ -51,6 +55,33 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/ScopeExit.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
+
+// 決着まで全室を消灯し、同じフレーム内で部屋の状態と実際の照明を確認する。
+static void CheckLightsAtVictory(FAutomationTestBase& Test, UWorld* World, TFunctionRef<void()> Finish)
+{
+	TArray<ATBRoomLighting*> Rooms;
+	for (TActorIterator<ATBRoomLighting> Room(World); Room; ++Room)
+	{
+		Room->SetLightsOn(false);
+		Rooms.Add(*Room);
+	}
+	Finish();
+	int32 Fixtures = 0;
+	for (const ATBRoomLighting* Room : Rooms)
+	{
+		Test.TestTrue(*Room->GetName(), Room->bLightsOn);
+		for (const ALight* Light : Room->Lights)
+			if (IsValid(Light))
+			{
+				++Fixtures;
+				Test.TestTrue(*Light->GetName(), Light->GetLightComponent()->IsVisible());
+			}
+	}
+	Test.AddInfo(FString::Printf(TEXT("Victory lighting: %d rooms, %d fixtures"), Rooms.Num(), Fixtures));
+	const int32 Stage = TBLobbySettings::StageIndex(World);
+	if (Stage == TBLobbySettings::DemoStageId || Stage == TBLobbySettings::HouseStageId)
+		Test.TestTrue(TEXT("The authored switchable rooms were exercised"), Rooms.Num() > 1 && Fixtures >= Rooms.Num());
+}
 
 // Headless runs have no projection viewport. Check the same camera's frustum there.
 static bool IsInsideShot(APlayerController& Viewer, const FVector& Subject)
@@ -206,7 +237,6 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	State->bVehicleEscapeResult = true;
 	Mode->Finish(ETBWinner::Toys, TEXT("test"));
 	TestEqual(TEXT("Car style"), State->ResultStyle, ETBResultStyle::GardenDrive);
-	TestTrue(TEXT("Shot is the exit camera"), State->ResultShot.GetLocation().Equals(Exit->ResultCamera->GetComponentLocation(), 1.f));
 	TestTrue(TEXT("Result time grows by the presentation"),
 	         FMath::IsNearlyEqual(State->EndTime - State->ResultStartTime, double(ATBGardenDrive::FreeTime + 10.f), .01));
 	TestTrue(TEXT("Still in the car before the cover"), Toy->EscapeVehicle == Vehicle);
@@ -214,12 +244,24 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 
 	if (!TestNotNull(TEXT("Garden set"), State->ResultGarden.Get())) return false;
 	auto* Garden = State->ResultGarden.Get();
+	TestTrue(TEXT("The fallback view frames the outdoor winners"), State->ResultShot.Equals(Garden->CameraPose(ATBGardenDrive::FreeTime)));
 	const auto Start = Garden->RoadPose(0.f);
 	const auto Park = Garden->RoadPose(ATBGardenDrive::ParkTime);
 	TestTrue(TEXT("The first result frame puts the car on the sidewalk"), FVector::Dist2D(Vehicle->GetActorLocation(), Start.GetLocation()) < 1.);
 	TestTrue(TEXT("The drive opens in motion"), FVector::Dist2D(Start.GetLocation(), Garden->RoadPose(.1f).GetLocation()) > 5.);
 	TestTrue(TEXT("Road bends through the garden"), !Start.GetRotation().Equals(Park.GetRotation(), .01));
 	World->FlushLevelStreaming(EFlushLevelStreamingType::Full);
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGardenDrive::GateCoverSeconds * .5f;
+	PC->UpdateResultView();
+	const FVector IndoorEye = PC->GetViewTarget()->GetActorLocation();
+	TestTrue(TEXT("The indoor framing holds while the gate darkens"), PC->bResultFade &&
+	    FVector::Dist(IndoorEye, Garden->CameraPose(0.f).GetLocation()) > 1000.);
+	State->ResultGarden = nullptr;
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 1.;
+	PC->UpdateResultView();
+	TestTrue(TEXT("Delayed garden replication keeps the covered view indoors"),
+	    PC->GetViewTarget()->GetActorLocation().Equals(IndoorEye) && !PC->IsResultShown());
+	State->ResultGarden = Garden;
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 2.;
 	PC->UpdateResultView();
 	const auto* Shot = Cast<ACameraActor>(PC->GetViewTarget());
@@ -228,6 +270,10 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	Mode->PlaceResults();
 	Mode->DismountGardenPassengers();
 	TestNull(TEXT("Escaped toy leaves the car"), Toy->EscapeVehicle.Get());
+	TestTrue(TEXT("The hop starts at the car before crossing to the sidewalk"), FVector::Dist2D(Toy->GetActorLocation(), Park.GetLocation()) < 12.);
+	TestTrue(TEXT("The hop carries the toy toward their landing mark"),
+	    FVector::DotProduct(Toy->GetCharacterMovement()->PendingLaunchVelocity.GetSafeNormal2D(),
+	        (Garden->GuestSpot(0).GetLocation() - Toy->GetActorLocation()).GetSafeNormal2D()) > .95);
 	TestFalse(TEXT("Escaped toy is visible"), Toy->IsHidden());
 	TestTrue(TEXT("Car is empty"), Vehicle->Passengers.IsEmpty());
 	TestTrue(TEXT("Toy lands beside the parked vehicle"), FVector::Dist2D(Toy->GetActorLocation(), Park.GetLocation()) < 280.f);
@@ -240,6 +286,22 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	TestTrue(TEXT("Framing stays fixed throughout free time"),
 	    Garden->CameraPose(ATBGardenDrive::FreeTime).Equals(Garden->CameraPose(ATBGardenDrive::FreeTime + 8.f)));
 	TestTrue(TEXT("Escaped toy celebrates"), Toy->IsCelebrating() && !Toy->IsMovementLocked());
+	// The local level and the replicated actor reference can each be unavailable.
+	const auto* Stream = FindFProperty<FObjectPropertyBase>(Garden->GetClass(), TEXT("Stage"));
+	if (!TestNotNull(TEXT("Garden stream exists"), Stream)) return false;
+	auto* SavedStream = Stream->GetObjectPropertyValue_InContainer(Garden);
+	Stream->SetObjectPropertyValue_InContainer(Garden, nullptr);
+	PC->EndResultPresentation();
+	PC->UpdateResultView();
+	TestTrue(TEXT("Missing scenery keeps the camera by the escaped toy"),
+	    FVector::Dist(PC->GetViewTarget()->GetActorLocation(), Toy->GetActorLocation()) < 1000.);
+	Stream->SetObjectPropertyValue_InContainer(Garden, SavedStream);
+	State->ResultGarden = nullptr;
+	PC->EndResultPresentation();
+	PC->UpdateResultView();
+	TestTrue(TEXT("An unresolved garden actor uses the replicated outdoor view"),
+	    PC->GetViewTarget()->GetActorTransform().Equals(State->ResultShot));
+	State->ResultGarden = Garden;
 	Info->Team = ETBTeam::Human;
 	TestTrue(TEXT("Losing human can only watch the toys"), Toy->IsMovementLocked() && PC->IsSpectatingResults() && !Toy->TryEmote(ETBEmoteKind::Wave));
 	Info->Team = ETBTeam::Toy;
@@ -273,8 +335,8 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	Mode->CheckWin();
 	TestEqual(TEXT("Expired clock chooses the book"), State->ResultStyle, ETBResultStyle::PictureBook);
 	TestEqual(TEXT("The humans win at zero"), State->Winner, ETBWinner::Humans);
-	TestTrue(TEXT("Closing the book adds five seconds before the ten-second celebration"),
-	         FMath::IsNearlyEqual(State->EndTime - State->ResultStartTime, 15., .01));
+	TestTrue(TEXT("The ten-second celebration starts when the book camera settles"),
+	         FMath::IsNearlyEqual(State->EndTime - State->ResultStartTime, ATBGameState::BookSeconds + 10., .01));
 	PC->UpdateResultView();
 	TestFalse(TEXT("No result banner over the book"), PC->IsResultShown());
 	TestTrue(TEXT("Toy is held for the last page"), Toy->IsMovementLocked());
@@ -313,6 +375,8 @@ bool FTBPictureBookReview::RunTest(const FString&)
 	if (!State || !Mode || !Pawn || !Pawn->TBPS()) return false;
 	auto* Other = FParse::Param(FCommandLine::Get(), TEXT("PictureBookSplit")) ?
 	    Cast<ATBController>(UGameplayStatics::CreatePlayer(World, -1, true)) : nullptr;
+	auto* GameViewport = CastChecked<UTBGameViewportClient>(World->GetGameViewport());
+	const bool HideHUD = FParse::Param(FCommandLine::Get(), TEXT("PictureBookHideHUD")) && !GameViewport->IsUIHidden();
 	if (FParse::Param(FCommandLine::Get(), TEXT("PictureBookSplit")) &&
 	    (!Other || !Other->GetPawn<ATBCharacter>() || !Other->GetPawn<ATBCharacter>()->TBPS())) return false;
 	TBTest::BeginPlaying(*State);
@@ -339,9 +403,12 @@ bool FTBPictureBookReview::RunTest(const FString&)
 		if (World->GetTimeSeconds() < Warmup) return false;
 		if (UTBLoadingScreenSubsystem::IsCovering(World->GetGameInstance()) && World->GetTimeSeconds() < ReadyDeadline) return false;
 		TestFalse(TEXT("The stage is visible before the clock expires"), UTBLoadingScreenSubsystem::IsCovering(World->GetGameInstance()));
+		if (HideHUD) GameViewport->ToggleUI();
 		State->EndTime = World->GetTimeSeconds() - 1.;
-		Mode->CheckWin();
+		CheckLightsAtVictory(*this, World, [Mode] { Mode->CheckWin(); });
 		TestEqual(TEXT("Clock ends this round"), State->ResultStyle, ETBResultStyle::PictureBook);
+		if (FParse::Param(FCommandLine::Get(), TEXT("PictureBookLate")))
+			State->ResultStartTime -= .5; // Simulate a client receiving the finish after the normal flash.
 		RecordResultReel(State);
 		if (Other)
 		{
@@ -372,36 +439,108 @@ bool FTBPictureBookReview::RunTest(const FString&)
 			TestTrue(TEXT("Both cameras can capture again in the next result"),
 			    First->BookPicture != First->DefaultBookPhoto && Second->BookPicture != Second->DefaultBookPhoto);
 			TestTrue(TEXT("Each player owns a different photograph"), First->BookPicture != Second->BookPicture);
-			const auto PhotoHash = [](UTexture2D* Photo)
+			TestTrue(TEXT("Photographs are at most 2560 pixels wide"), First->BookPicture->GetSurfaceWidth() <= 2560 &&
+			    Second->BookPicture->GetSurfaceWidth() <= 2560);
+			const auto PhotoHash = [](UTexture* Photo)
 			{
-				auto& Data = Photo->GetPlatformData()->Mips[0].BulkData;
-				const void* Pixels = Data.LockReadOnly();
-				const uint32 Hash = Pixels ? FCrc::MemCrc32(Pixels, Data.GetBulkDataSize()) : 0;
-				Data.Unlock();
-				return Hash;
+				auto* Target = Cast<UTextureRenderTarget2D>(Photo);
+				TArray<FColor> Pixels;
+				if (!Target || !Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels) || Pixels.IsEmpty()) return uint32(0);
+				return FCrc::MemCrc32(Pixels.GetData(), Pixels.Num() * sizeof(FColor));
 			};
-			TestNotEqual(TEXT("Opposing cameras print different pixels in the same match"),
-			    PhotoHash(First->BookPicture), PhotoHash(Second->BookPicture));
+			const uint32 FirstHash = PhotoHash(First->BookPicture), SecondHash = PhotoHash(Second->BookPicture);
+			TestTrue(TEXT("Both photographs contain GPU pixels"), FirstHash != 0 && SecondHash != 0);
+			TestNotEqual(TEXT("Opposing cameras print different pixels in the same match"), FirstHash, SecondHash);
 			TestTrue(TEXT("Printing one player's photo cannot update the other book"), First->BookCamera->PrintedPage() != Second->BookCamera->PrintedPage());
 			return true;
 		}));
 	}
-	for (const auto& Mark : {TPair<float, FString>(1.25f, TEXT("spread")), {3.75f, TEXT("cover")}, {5.65f, TEXT("free")}})
+	const auto* Room = TB::BookShot::FindRoom(World);
+	if (!TestNotNull(TEXT("The playable stage has a table and a celebration floor"), Room)) return false;
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
 	{
-		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, Mark]()
+		if (State->ResultElapsed() < 1.f) return false;
+		const auto* Hud = Cast<ATBHUD>(PC->GetHUD());
+		TestTrue(TEXT("A shutter sound is assigned and the local shutter has fired"), Hud && Hud->BookShutterSound && Hud->BookShutterAt >= 0.f);
+		if (FParse::Param(FCommandLine::Get(), TEXT("PictureBookLate")))
+			TestTrue(TEXT("Late notification starts the shutter locally before the page turns"), Hud && Hud->BookShutterAt >= .5f);
+		return true;
+	}));
+	const auto PreviousEye = MakeShared<TOptional<FVector>>();
+	const float PullStart = TB::BookShot::PullStart;
+	const float PullSeconds = TB::BookShot::PullSeconds;
+	for (const auto& Mark : {TPair<float, FString>(1.25f, TEXT("spread")), {PullStart, TEXT("cover")},
+	     {PullStart + PullSeconds * .25f, TEXT("pull-quarter")}, {PullStart + PullSeconds * .5f, TEXT("pull-half")},
+	     {PullStart + PullSeconds * .75f, TEXT("pull-wide")}, {ATBGameState::BookSeconds + .25f, TEXT("free")}})
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
 		{
 			if (State->ResultElapsed() < Mark.Key) return false;
+			if (Mark.Value == TEXT("cover"))
+			{
+				const auto* Book = Cast<ATBBookCamera>(PC->GetViewTarget());
+				TestTrue(TEXT("Book stands on the stage tabletop"), Book && Book->GetActorLocation().Equals(Room->Tabletop, .2));
+				FHitResult Top;
+				TestTrue(TEXT("Existing furniture supports the book"), World->LineTraceSingleByChannel(Top,
+				    Room->Tabletop + FVector::UpVector * 4., Room->Tabletop - FVector::UpVector * 5., ECC_Visibility,
+				    FCollisionQueryParams(SCENE_QUERY_STAT(BookTable), true, Book)) && Top.ImpactNormal.Z > .85f);
+			}
+			if (Mark.Key >= PullStart)
+			{
+				const auto* Hud = Cast<ATBHUD>(PC->GetHUD());
+				const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
+				TestTrue(TEXT("The same book camera carries the viewer into free time"),
+				    Hud && Hud->BookCamera.IsValid() && PC->GetViewTarget() == Hud->BookCamera.Get());
+				if (PreviousEye->IsSet())
+				{
+					const FVector From = PreviousEye->GetValue();
+					TestTrue(TEXT("Each sampled frame pulls farther from the book"),
+					    FVector::Dist(Eye, Room->Tabletop) > FVector::Dist(From, Room->Tabletop) + 1.);
+					FHitResult Hit;
+					if (World->SweepSingleByObjectType(Hit, From, Eye, FQuat::Identity,
+					    FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(4.f),
+					    FCollisionQueryParams(SCENE_QUERY_STAT(BookDolly), true, PC->GetViewTarget())))
+						AddError(FString::Printf(TEXT("Book camera crosses %s during %s"), *GetNameSafe(Hit.GetActor()), *Mark.Value));
+				}
+				*PreviousEye = Eye;
+				TestEqual(TEXT("The wide shot settles only at the end of the dolly"),
+				    Eye.Equals(Room->FreeView().GetLocation(), 1.), Mark.Key >= ATBGameState::BookSeconds);
+			}
 			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("PictureBook") / (Mark.Value + TEXT(".png")), true, false);
 			return true;
 		}));
 	}
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]()
 	{
-		if (State->ResultElapsed() < 6.f) return false;
-		TestTrue(TEXT("The book cuts to the winning player"), PC->GetViewTarget() == Pawn);
+		if (State->ResultElapsed() < ATBGameState::BookSeconds + 1.f) return false;
+		TestTrue(TEXT("The winner is possessed and visible beside the table"), PC->GetPawn() == Pawn &&
+		    Cast<ATBBookCamera>(PC->GetViewTarget()) && IsInsideShot(*PC, Pawn->GetActorLocation()) &&
+		    FVector::Dist2D(Pawn->GetActorLocation(), Room->Floor) < 55.);
+		if (Other)
+			TestTrue(TEXT("The losing toy watches the same framing and cannot emote"),
+			    Other->PlayerCameraManager->GetCameraLocation().Equals(Room->FreeView().GetLocation(), 1.) &&
+			    !Other->GetPawn<ATBCharacter>()->TryEmote(ETBEmoteKind::Wave));
 		const float Pitch = PC->PlayerCameraManager->GetCameraRotation().GetNormalized().Pitch;
 		TestTrue(TEXT("Emotes are viewed from a shallow downward angle"), Pitch < -10.f && Pitch > -30.f);
+		TestTrue(TEXT("The winner faces the audience for their first emote"),
+		    FVector::DotProduct(Pawn->GetActorForwardVector(), (Room->FreeView().GetLocation() - Pawn->GetActorLocation()).GetSafeNormal2D()) > .75);
 		TestTrue(TEXT("The winner can wave after the book closes"), Pawn->TryEmote(ETBEmoteKind::Wave));
+		return true;
+	}));
+	const auto WalkStart = MakeShared<TOptional<FVector>>();
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
+	{
+		if (State->ResultElapsed() < ATBGameState::BookSeconds + 2.4f) return false;
+		if (State->ResultElapsed() < ATBGameState::BookSeconds + 2.85f)
+		{
+			if (!WalkStart->IsSet()) *WalkStart = Pawn->GetActorLocation();
+			Pawn->Right(1.f);
+			return false;
+		}
+		TestTrue(TEXT("The human can move while the camera remains fixed"), WalkStart->IsSet() &&
+		    FVector::DotProduct(Pawn->GetActorLocation() - WalkStart->GetValue(), Room->FreeView().GetUnitAxis(EAxis::Y)) > 8. &&
+		    PC->PlayerCameraManager->GetCameraLocation().Equals(Room->FreeView().GetLocation(), 1.) &&
+		    PC->PlayerCameraManager->GetCameraRotation().Equals(Room->FreeView().Rotator(), .1f));
 		return true;
 	}));
 	FString StageReelDirectory;
@@ -413,8 +552,16 @@ bool FTBPictureBookReview::RunTest(const FString&)
 	{
 		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, Other]()
 		{
-			if (State->ResultElapsed() < 14.9f && State->Phase == ETBPhase::Results) return false;
+			if (State->ResultElapsed() < ATBGameState::BookSeconds + 9.9f && State->Phase == ETBPhase::Results) return false;
 			UGameplayStatics::RemovePlayer(Other, true);
+			return true;
+		}));
+	}
+	if (HideHUD)
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([GameViewport]()
+		{
+			if (GameViewport->IsUIHidden()) GameViewport->ToggleUI();
 			return true;
 		}));
 	}
@@ -502,7 +649,10 @@ static bool CaptureSidewalkDrive(FAutomationTestBase& Test, UWorld* World, ATBGa
 	Car->SetActorLocation(Entry, false, nullptr, ETeleportType::TeleportPhysics);
 	Gate->ExitArea->UpdateOverlaps();
 	// A residential pet flap must rise before the car can pass it.
-	for (int32 Frame = 0; Frame < 60 && State->Phase == ETBPhase::Playing; ++Frame) Gate->Tick(1.f / 60.f);
+	CheckLightsAtVictory(Test, World, [State, Gate]
+	{
+		for (int32 Frame = 0; Frame < 60 && State->Phase == ETBPhase::Playing; ++Frame) Gate->Tick(1.f / 60.f);
+	});
 	if (!Test.TestEqual(TEXT("The authored gate starts the garden drive"), State->ResultStyle, ETBResultStyle::GardenDrive)) return false;
 	const auto* Garden = State->ResultGarden.Get();
 	if (!Garden || !Test.TestTrue(TEXT("The sidewalk is visible before the first shot"), Garden->IsStageVisible())) return false;
@@ -931,6 +1081,24 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 	const bool Recording = RecordStageReel(World, 12.3f);
 	if (Recording) Viewport->SetForceDisableSplitscreen(true);
 	UE_LOG(LogTemp, Display, TEXT("FrontDoorReview begins"));
+	if (FParse::Param(FCommandLine::Get(), TEXT("PeekAudioReview")))
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
+		{
+			if (!First->IsShowingEntranceApproach() || !Second->IsShowingEntranceApproach())
+			{
+				if (State->IsPreparing()) return false;
+				AddError(TEXT("Both humans must reach the entrance before preparation ends"));
+				return true;
+			}
+			const auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(World->GetGameInstance());
+			const bool Audible = !Audio || Audio->GetCategoryVolume(ETBAudioCategory::Effects) > 0.f;
+			const auto* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/UI/Endings/Entrance/S_HumanPeek.S_HumanPeek"));
+			if (TestNotNull(TEXT("Entrance foley exists"), Sound))
+				TestEqual(TEXT("Two local humans hear one entrance foley"), CountDoorSounds(*World, *Sound), Audible ? 1 : 0);
+			return true;
+		}));
+	}
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]()
 	{
 		if (State->GetServerWorldTimeSeconds() < At + 2.f) return false;
@@ -1074,7 +1242,7 @@ bool FTBTidyRoomReview::RunTest(const FString&)
 			    TEXT("/Game/MetaHumans/Kid03/BP_Kid03.BP_Kid03_C"):TEXT("/Game/MetaHumans/Kid01/BP_Kid01.BP_Kid01_C")));
 		P->ApplyState(); PC->ClientPreparationRole(State->HidePreparation.Round,Info->Team);
 	}
-	Mode->CheckWin();
+	CheckLightsAtVictory(*this, World, [Mode] { Mode->CheckWin(); });
 	if (!TestEqual(TEXT("Last toy selects the tidy room"), State->ResultStyle, ETBResultStyle::TidyRoom)) return false;
 	TestTrue(TEXT("Eight second pan and ten seconds of play"), FMath::IsNearlyEqual(State->EndTime - State->ResultStartTime, 18., .01));
 	TestTrue(TEXT("Humans wait for the pan"), Left->GetPawn<ATBCharacter>()->IsMovementLocked());

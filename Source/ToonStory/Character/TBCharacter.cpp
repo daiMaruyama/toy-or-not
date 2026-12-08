@@ -975,10 +975,17 @@ void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 		HideFirstPersonHands();
 		const FVector Focus = GetActorLocation() + FVector(0, 0, BaseEyeHeight * .5f);
 		const auto* Match = TB::GS(GetWorld());
-		const FRotator View = Match && Match->ResultStyle == ETBResultStyle::PictureBook
+		const bool bAfterBook = Match && Match->ResultStyle == ETBResultStyle::PictureBook;
+		const FRotator View = bAfterBook
 		    ? FRotator(TB::BookShot::EmotePitch, GetActorRotation().Yaw + TB::BookShot::EmoteYawOffset, 0.f)
 		    : GetBaseAimRotation();
-		const FVector Desired = Focus - View.Vector() * (IsHuman() ? 240.f : 130.f);
+		float Distance = IsHuman() ? 240.f : 130.f;
+		if (bAfterBook)
+		{
+			using namespace TB::BookShot;
+			Distance *= FMath::Lerp(.8f, 1.f, FMath::SmoothStep(Duration, Duration + EmotePullSeconds, float(Match->ResultElapsed())));
+		}
+		const FVector Desired = Focus - View.Vector() * Distance;
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(TBCelebrationCamera), false, this);
 		if (HumanVisual->GetChildActor()) Query.AddIgnoredActor(HumanVisual->GetChildActor());
 		FHitResult Hit;
@@ -1442,7 +1449,7 @@ void ATBCharacter::Forward(float InputValue)
 	if (EscapeVehicle) return;
 	if (!IsMovementLocked())
 	{
-		AddMovementInput(FRotator(0, GetControlRotation().Yaw, 0).Vector(), InputValue);
+		AddMovementInput(FRotator(0, TB::BookShot::MovementYaw(*this), 0).Vector(), InputValue);
 	}
 }
 
@@ -1470,7 +1477,7 @@ void ATBCharacter::Right(float InputValue)
 	if (EscapeVehicle) return;
 	if (!IsMovementLocked())
 	{
-		AddMovementInput(FRotationMatrix(FRotator(0, GetControlRotation().Yaw, 0)).GetUnitAxis(EAxis::Y), InputValue);
+		AddMovementInput(FRotationMatrix(FRotator(0, TB::BookShot::MovementYaw(*this), 0)).GetUnitAxis(EAxis::Y), InputValue);
 	}
 }
 

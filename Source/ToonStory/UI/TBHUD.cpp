@@ -177,6 +177,10 @@ void ATBHUD::PostRender()
 	bControlsWanted = false;
 	bLobbyControlsWanted = false;
 	bGazeShadeWanted = false;
+	const auto* Match = TB::GS(GetWorld());
+	if (Canvas && Match && Match->Phase == ETBPhase::Results && Match->ResultStyle == ETBResultStyle::PictureBook)
+		DrawPictureBook(*Match);
+	else ClearPictureBook();
 	Super::PostRender();
 	if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
 	if (PlayersWidget && !bPlayersWanted) PlayersWidget->Hide();
@@ -211,7 +215,7 @@ void ATBHUD::DrawTidySparkles(const ATBGameState& State)
 	const float Time = State.ResultElapsed();
 	using namespace TB::TidyShot;
 	if (Time > PanEnd) return;
-	const FRotationMatrix Axes(ScanDirection.Rotation());
+	const FTransform Origin = PanOrigin(TBLobbySettings::StageIndex(GetWorld()));
 	const float Focal = 480.f / FMath::Tan(FMath::DegreesToRadians(41.f));
 	TArray<FCanvasUVTri> Triangles;
 	for (const FGlint& Glint : Glints)
@@ -219,8 +223,8 @@ void ATBHUD::DrawTidySparkles(const ATBGameState& State)
 		const float Peak = FMath::Lerp(PanStart, PanEnd, Glint.PanProgress);
 		const float Delta = (Time - Peak) / .48f;
 		if (FMath::Abs(Delta) >= 1.f) continue;
-		const FVector Ray = Axes.TransformVector(FVector(1, (Glint.X - 480) / Focal, (270 - Glint.Y) / Focal));
-		const FVector Pixel = Project(State.ResultShot.TransformPosition(Corner + Ray * AimDistance));
+		const FVector Ray = Origin.TransformVectorNoScale(FVector(1, (Glint.X - 480) / Focal, (270 - Glint.Y) / Focal));
+		const FVector Pixel = Project(State.ResultShot.TransformPosition(Origin.GetLocation() + Ray * AimDistance));
 		if (Pixel.Z <= 0) continue;
 		const float Alpha = .5f + .5f * FMath::Cos(PI * Delta);
 		const float Radius = Glint.Radius * (.35f + .65f * Alpha) * Canvas->ClipX / 1280.f;
@@ -257,12 +261,7 @@ void ATBHUD::DrawHUD()
 		return;
 	}
 	if (PC->IsShowingEntranceApproach()) return;
-	if (State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::PictureBook && !State->IsResultRevealed())
-	{
-		DrawPictureBook(*State);
-		return;
-	}
-	ClearPictureBook();
+	if (State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::PictureBook && !State->IsResultRevealed()) return;
 	if (State->Phase != ETBPhase::Lobby || State->bTravelPending)
 	{
 		bLobbySettingsOpen = false;

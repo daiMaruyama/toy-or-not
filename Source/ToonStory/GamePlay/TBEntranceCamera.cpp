@@ -142,40 +142,42 @@ void ATBEntranceCamera::Stage(const ATBHumanEntrance& Entrance)
 	Toward = FVector::CrossProduct(FVector::UpVector, Along);
 	if (FVector::DotProduct(Toward, Entrance.ApproachStart->GetComponentLocation() - Closed.GetLocation()) < 0) Toward *= -1;
 	Fill->SetWorldLocation(Closed.GetLocation() + Along * Width * .82 + Toward * 20. + FVector(0,0,69));
-	if (!bPeekFromRightJamb)
+	if (!bPeekFromRightJamb) StageBear(Entrance);
+}
+
+void ATBEntranceCamera::StageBear(const ATBHumanEntrance& Entrance)
+{
+	FeaturedToy->SetWorldScale3D(FVector(3.35));
+	auto& Bear = *CastChecked<UPoseableMeshComponent>(FeaturedToy);
+	Bear.SetSkinnedAssetAndUpdate(BearMesh);
+	// Use the paw nearest the hinge so the bear's face stays on the gap side.
+	if (bResidential && FVector::DotProduct(Toward.Rotation().RotateVector(FVector::RightVector), Along) > 0.)
+		PawSide = -1.f;
+	PawBone = PawSide > 0.f ? TEXT("arm_L") : TEXT("arm_R");
+	FreeArmBone = PawSide > 0.f ? TEXT("arm_R") : TEXT("arm_L");
+	RestArm = Bear.GetBoneTransformByName(PawBone, EBoneSpaces::ComponentSpace);
+	RestFreeArm = Bear.GetBoneTransformByName(FreeArmBone, EBoneSpaces::ComponentSpace);
+	RestHead = Bear.GetBoneTransformByName(BearHead, EBoneSpaces::ComponentSpace);
+	if (bResidential)
 	{
-		FeaturedToy->SetWorldScale3D(FVector(3.35));
-		auto& Bear = *CastChecked<UPoseableMeshComponent>(FeaturedToy);
-		Bear.SetSkinnedAssetAndUpdate(BearMesh);
-		// Use the paw nearest the hinge so the bear's face stays on the gap side.
-		if (bResidential && FVector::DotProduct(Toward.Rotation().RotateVector(FVector::RightVector), Along) > 0.)
-			PawSide = -1.f;
-		PawBone = PawSide > 0.f ? TEXT("arm_L") : TEXT("arm_R");
-		FreeArmBone = PawSide > 0.f ? TEXT("arm_R") : TEXT("arm_L");
-		RestArm = Bear.GetBoneTransformByName(PawBone, EBoneSpaces::ComponentSpace);
-		RestFreeArm = Bear.GetBoneTransformByName(FreeArmBone, EBoneSpaces::ComponentSpace);
-		RestHead = Bear.GetBoneTransformByName(BearHead, EBoneSpaces::ComponentSpace);
-		if (bResidential)
+		// Sample the surface the bear walks on once, on the far side of the doorway.
+		const FVector Mark = bHatch ? DoorBase - Toward * (HatchHalfLength + 18.) + Along * (Width * .43f)
+			: DoorBase + Along * (Width * .90f) - Toward * (Width * .55f);
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(EntranceBearFloor), true, &Entrance);
+		Query.AddIgnoredActor(this);
+		const auto SurfaceZ = [&](const FVector& Point)
 		{
-			// Sample the surface the bear walks on once, on the far side of the doorway.
-			const FVector Mark = bHatch ? DoorBase - Toward * (HatchHalfLength + 18.) + Along * (Width * .43f)
-				: DoorBase + Along * (Width * .90f) - Toward * (Width * .55f);
-			FCollisionQueryParams Query(SCENE_QUERY_STAT(EntranceBearFloor), true, &Entrance);
-			Query.AddIgnoredActor(this);
-			const auto SurfaceZ = [&](const FVector& Point)
-			{
-				FHitResult Floor;
-				return GetWorld()->LineTraceSingleByObjectType(Floor, Point + FVector(0,0,16), Point - FVector(0,0,45),
-					FCollisionObjectQueryParams(ECC_WorldStatic), Query) ? Floor.ImpactPoint.Z : Point.Z;
-			};
-			// The front sole can land on the raised timber edging around the stair opening.
-			double Support = SurfaceZ(Mark);
-			if (bHatch) Support = FMath::Max(Support, SurfaceZ(Mark + Toward * 16.f));
-			StandingZ = Support - BearMesh->GetImportedBounds().GetBox().Min.Z * Bear.GetComponentScale().Z + .5;
-		}
-		for (int32 Leg = 0; Leg < UE_ARRAY_COUNT(BearThighs); ++Leg)
-			RestThighs[Leg] = Bear.GetBoneTransformByName(BearThighs[Leg], EBoneSpaces::ComponentSpace);
+			FHitResult Floor;
+			return GetWorld()->LineTraceSingleByObjectType(Floor, Point + FVector(0,0,16), Point - FVector(0,0,45),
+				FCollisionObjectQueryParams(ECC_WorldStatic), Query) ? Floor.ImpactPoint.Z : Point.Z;
+		};
+		// The front sole can land on the raised timber edging around the stair opening.
+		double Support = SurfaceZ(Mark);
+		if (bHatch) Support = FMath::Max(Support, SurfaceZ(Mark + Toward * 16.f));
+		StandingZ = Support - BearMesh->GetImportedBounds().GetBox().Min.Z * Bear.GetComponentScale().Z + .5;
 	}
+	for (int32 Leg = 0; Leg < UE_ARRAY_COUNT(BearThighs); ++Leg)
+		RestThighs[Leg] = Bear.GetBoneTransformByName(BearThighs[Leg], EBoneSpaces::ComponentSpace);
 }
 
 void ATBEntranceCamera::HideOriginalDoor(TSet<FPrimitiveComponentId>& Hidden) const

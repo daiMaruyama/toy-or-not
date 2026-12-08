@@ -1284,7 +1284,9 @@ void ATBGameMode::Tick(float DeltaSeconds)
 	    !Result->bTravelPending && !Result->IsLobbyReturnStopped())
 	{
 		const bool bGarden = Result->ResultStyle == ETBResultStyle::GardenDrive;
-		if (!bResultPlaced && Result->ResultElapsed() >= (bGarden ? ATBGardenDrive::ParkTime : TB::PresentationData().Result.CoverSeconds))
+		const float PlaceAt = bGarden ? ATBGardenDrive::ParkTime : Result->ResultStyle == ETBResultStyle::PictureBook
+		    ? TB::BookShot::TurnEnd : TB::PresentationData().Result.CoverSeconds;
+		if (!bResultPlaced && Result->ResultElapsed() >= PlaceAt)
 			PlaceResults();
 		if (bGarden && bResultPlaced) DismountGardenPassengers();
 		if (Result->EndTime <= 0) // A failed placement can also enter Aborted.
@@ -1457,7 +1459,11 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort, ETBRe
 	MatchInfo->HidePreparation = FTBHidePreparation();
 	MatchInfo->Reason = Why;
 	MatchInfo->Phase = Abort ? ETBPhase::Aborted : ETBPhase::Results;
-	if (!Abort) BeginResultPresentation(Style);
+	if (!Abort)
+	{
+		if (Winner != ETBWinner::None) ATBRoomLighting::TurnOnAll(GetWorld());
+		BeginResultPresentation(Style);
+	}
 	for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 		if (auto* PC = Cast<ATBController>(It->Get())) PC->ClientPreparationCancelled(PreparationRound);
 	MatchInfo->ForceNetUpdate();
@@ -1509,7 +1515,12 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 			State->ResultShot.SetScale3D(FVector::OneVector);
 			PrepareGarden(ResultExit.Get());
 			State->ResultGarden = GardenStage.IsValid() && GardenStage->HasStage() ? GardenStage.Get() : nullptr;
-			if (State->ResultGarden) State->ResultStyle = ETBResultStyle::GardenDrive;
+			if (State->ResultGarden)
+			{
+				State->ResultStyle = ETBResultStyle::GardenDrive;
+				// A client can receive the result before the streamed garden actor.
+				State->ResultShot = State->ResultGarden->CameraPose(ATBGardenDrive::FreeTime);
+			}
 			ResultVehicle->StartResultDrive(ResultExit->ResultPassPoint(), State->ResultStartTime, Feel.CoverSeconds);
 		}
 	}
@@ -1531,7 +1542,10 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 				}
 	}
 	else if (State->Winner == ETBWinner::Humans && Style == ETBResultStyle::PictureBook)
+	{
 		State->ResultStyle = Style;
+		if (const auto* Room = TB::BookShot::FindRoom(GetWorld())) State->ResultShot = Room->FloorPose();
+	}
 	else if (State->Winner == ETBWinner::Humans)
 	{
 		FTransform Shot;
@@ -1557,15 +1571,25 @@ void ATBGameMode::PlaceResults()
 	auto* State = TB::GS(GetWorld());
 	if (bResultPlaced || !State) return;
 	bResultPlaced = true;
-	if (State->ResultStyle == ETBResultStyle::TidyRoom)
+	const bool bBook = State->ResultStyle == ETBResultStyle::PictureBook;
+	if (State->ResultStyle == ETBResultStyle::TidyRoom || bBook)
 	{
 		for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It; ++It) It->ReleasePassengers();
-		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+		if (bBook)
 		{
-			if (!It->IsA<ATBPickup>() && !It->IsA<ATBDummyToy>()) continue;
-			if (!It->IsHidden()) { TidyHiddenProps.Add(*It); It->SetActorHiddenInGame(true); }
-			if (It->GetActorEnableCollision()) { TidyDisabledProps.Add(*It); It->SetActorEnableCollision(false); }
-			It->ForceNetUpdate();
+			for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
+				if (It->HasCarriedToy()) It->DropToy();
+			if (!TB::BookShot::FindRoom(GetWorld())) return;
+		}
+		else
+		{
+			for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+			{
+				if (!It->IsA<ATBPickup>() && !It->IsA<ATBDummyToy>()) continue;
+				if (!It->IsHidden()) { TidyHiddenProps.Add(*It); It->SetActorHiddenInGame(true); }
+				if (It->GetActorEnableCollision()) { TidyDisabledProps.Add(*It); It->SetActorEnableCollision(false); }
+				It->ForceNetUpdate();
+			}
 		}
 		TArray<ATBCharacter*> Humans;
 		for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
@@ -1576,20 +1600,14 @@ void ATBGameMode::PlaceResults()
 			ATBCharacter* Human = Humans[Index];
 			const int32 Row = Index / 3;
 			const float Slot = Index % 3 - .5f * (FMath::Min(3, Humans.Num() - Row * 3) - 1);
-			const FVector Feet = State->ResultShot.TransformPosition(FVector(92 * Slot, 24 * Slot + 80 * Row, 0));
-			const FRotator Face = State->ResultShot.TransformRotation(FRotator(0, -70, 0).Quaternion()).Rotator();
+			const FVector Offset = bBook ? FVector(72 * Row, 72 * Slot, 0) : FVector(92 * Slot, 24 * Slot + 80 * Row, 0);
+			const FVector Feet = State->ResultShot.TransformPosition(Offset);
+			const FRotator Face = State->ResultShot.TransformRotation(FRotator(0, bBook ? 180 : -70, 0).Quaternion()).Rotator();
 			Human->TeleportTo(Feet + FVector(0, 0, Human->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), Face);
 			Human->GetCharacterMovement()->StopMovementImmediately();
 			if (AController* Controller = Human->GetController()) Controller->SetControlRotation(Face);
 			Human->ForceNetUpdate();
 		}
-		return;
-	}
-	if (State->ResultStyle == ETBResultStyle::PictureBook)
-	{
-		for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It; ++It) It->ReleasePassengers();
-		for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
-			if (It->HasCarriedToy()) It->DropToy();
 		return;
 	}
 	if (State->ResultGarden)
@@ -1636,27 +1654,7 @@ void ATBGameMode::DismountGardenPassengers()
 {
 	const auto* State = TB::GS(GetWorld());
 	if (!State || !State->ResultGarden || !ResultVehicle.IsValid()) return;
-	const int32 Total = State->EscapedPlayers.Num();
-	// Spread the exits over the same short interval even with a full car or a late server tick.
-	while (!ResultVehicle->Passengers.IsEmpty())
-	{
-		const int32 Done = Total - ResultVehicle->Passengers.Num();
-		const float Due = ATBGardenDrive::ParkTime + ATBGardenDrive::DismountWindow * Done / FMath::Max(1, Total);
-		if (State->ResultElapsed() < Due) break;
-		auto* Toy = ResultVehicle->Passengers.Last().Get();
-		if (!IsValid(Toy))
-		{
-			ResultVehicle->Passengers.Pop();
-			continue;
-		}
-		const int32 Slot = FMath::Max(0, State->EscapedPlayers.IndexOfByKey(Toy->TBPS()));
-		const FVector Feet = State->ResultGarden->GuestSpot(Slot).GetLocation();
-		const FVector Stand = Feet + FVector::UpVector * (Toy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
-		if (!ResultVehicle->LeaveAt(Toy, Stand)) break;
-		// A short hop stays visible from the road camera before each player regains control.
-		Toy->LaunchCharacter(FVector(0, 0, 145), true, true);
-		if (AController* Controller = Toy->GetController()) Controller->SetControlRotation(ResultVehicle->GetActorRotation());
-	}
+	State->ResultGarden->DismountPassengers(*State, *ResultVehicle);
 }
 
 void ATBGameMode::ClearResultPresentation()

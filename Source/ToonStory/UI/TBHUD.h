@@ -82,10 +82,16 @@ private:
 	void DrawPictureBook(const ATBGameState& State);
 	void SelectBookPhoto(double StartTime, class FRenderTarget* Target, FIntRect View);
 	double BookPhotoStartTime = -1.;
+	float BookShutterAt = -1.f;
+	UPROPERTY()
+	TObjectPtr<class USoundBase> BookShutterSound;
 	UPROPERTY()
 	TObjectPtr<class UTexture2D> DefaultBookPhoto;
 	UPROPERTY(Transient)
-	TObjectPtr<class UTexture2D> BookPicture;
+	TObjectPtr<class UTexture> BookPicture;
+	UPROPERTY(Transient)
+	TObjectPtr<class UTextureRenderTarget2D> PendingBookPhoto;
+	TSharedPtr<TAtomic<bool>, ESPMode::ThreadSafe> PhotoCopied;
 	TWeakObjectPtr<class ATBBookCamera> BookCamera;
 	class UTBHudResults* EnsureResultsWidget();
 	UPROPERTY(Transient)

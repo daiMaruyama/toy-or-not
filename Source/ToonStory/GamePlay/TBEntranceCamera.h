@@ -16,6 +16,7 @@ public:
 	bool Pose(float Seconds, FVector& Eye, FRotator& Look, float& FOV);
 	void HideOriginalDoor(TSet<FPrimitiveComponentId>& Hidden) const;
 private:
+	void StageBear(const ATBHumanEntrance& Entrance);
 	void PoseBear(float T, float Peek, float Shut, const FQuat& Swing);
 	void PlaceBearAtEdge(const FVector& Edge, const FVector& Inward, const FVector& Paw, float Engage, float HideDistance);
 	FVector PoseBearPush(float T, float Shut, float Engage);

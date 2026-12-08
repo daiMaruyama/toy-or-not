@@ -225,6 +225,7 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FTBHumanLookTest;
 	friend class FTBEmoteTest;
+	friend class FTBPictureBookReview;
 	friend class FTBToyFallTest;
 	friend class FTBLobbyExplorationTest;
 #endif
