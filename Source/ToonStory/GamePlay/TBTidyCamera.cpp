@@ -1,4 +1,5 @@
 #include "Data/TBCinematicShots.h"
+#include "Data/TBPresentationData.h"
 #include "Core/TBGameState.h"
 #include "Core/TBLobbySettings.h"
 #include "Camera/CameraActor.h"
@@ -6,40 +7,37 @@
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
 
-FTransform TB::TidyShot::PanOrigin(int32 StageId)
+const FTBTidyRoom& TB::TidyShot::Room(int32 StageId)
 {
-	if (!TBLobbySettings::IsResidentialStage(StageId)) return FTransform(ScanDirection.Rotation(), Corner);
-	const FVector Eye = StageId == TBLobbySettings::MapleHouseStageId ? MapleCorner : ResidentialCorner;
-	return FTransform((ResidentialPanAim - Eye).Rotation(), Eye);
+	static const FTBTidyRoom Default;
+	const auto* Stage = TB::PresentationData().StageFraming.Find(StageId);
+	return Stage ? Stage->Tidy : Default;
 }
 
 bool TB::TidyShot::UpdateCamera(APlayerController& Player, const ATBGameState& State, TWeakObjectPtr<ACameraActor>& Camera, bool WasRevealed)
 {
 	const bool Revealed = State.IsResultRevealed();
 	if (Revealed && WasRevealed && Camera.IsValid() && Player.GetViewTarget() == Camera.Get()) return true;
-	const int32 StageId = TBLobbySettings::StageIndex(Player.GetWorld());
-	const bool DemoRoom = StageId == TBLobbySettings::DemoStageId;
+	const auto& Shot = Room(TBLobbySettings::StageIndex(Player.GetWorld()));
 	const float Time = State.ResultElapsed();
 	const float Return = FMath::SmoothStep(PanEnd, FreeTimeStart, Time);
-	const bool Residential = TBLobbySettings::IsResidentialStage(StageId);
-	const FTransform Origin = PanOrigin(StageId);
+	const FTransform Origin = Shot.PanOrigin();
 	const FVector PanEye = Origin.GetLocation();
-	const FVector LandingEye = StageId == TBLobbySettings::MapleHouseStageId ? MapleFreeEye : Residential ? ResidentialFreeEye : DemoRoom ? DemoFreeTimeEye : FreeTimeEye;
 	FRotator Scan = Origin.Rotator();
 	Scan.Yaw += FMath::Lerp(StartYaw, EndYaw, FMath::SmoothStep(PanStart, PanEnd, Time));
-	const FVector Eye = FMath::Lerp(PanEye, LandingEye, Return);
-	const FVector Look = FMath::Lerp(PanEye + Scan.Vector() * AimDistance, Residential ? ResidentialFreeAim : (DemoRoom ? DemoFreeTimeAim : FreeTimeAim), Return);
+	const FVector Eye = FMath::Lerp(PanEye, Shot.FreeEye, Return);
+	const FVector Look = FMath::Lerp(PanEye + Scan.Vector() * AimDistance, Shot.FreeTarget, Return);
 	const FTransform Pose = FTransform((Look - Eye).Rotation(), Eye) * State.ResultShot;
 	if (!Camera.IsValid())
 	{
 		Camera = Player.GetWorld()->SpawnActor<ACameraActor>();
-		if (Camera.IsValid() && DemoRoom)
+		if (Camera.IsValid() && Shot.bOverrideExposure)
 		{
 			auto& Settings = Camera->GetCameraComponent()->PostProcessSettings;
 			Settings.bOverride_AutoExposureBias = true;
-			Settings.AutoExposureBias = DemoExposureBias;
+			Settings.AutoExposureBias = Shot.ExposureBias;
 			Settings.bOverride_BloomIntensity = true;
-			Settings.BloomIntensity = DemoBloomIntensity;
+			Settings.BloomIntensity = Shot.Bloom;
 			Settings.bOverride_ColorGamma = true;
 			Settings.ColorGamma = FVector4(1.f, 1.f, 1.f, 1.12f);
 		}
@@ -47,7 +45,7 @@ bool TB::TidyShot::UpdateCamera(APlayerController& Player, const ATBGameState& S
 	if (Camera.IsValid())
 	{
 		Camera->SetActorTransform(Pose);
-		Camera->GetCameraComponent()->SetFieldOfView(FMath::Lerp(PanFOV, Residential ? ResidentialFreeFOV : FreeTimeFOV, Return));
+		Camera->GetCameraComponent()->SetFieldOfView(FMath::Lerp(PanFOV, Shot.FreeFOV, Return));
 		if (Player.GetViewTarget() != Camera.Get()) Player.SetViewTarget(Camera.Get());
 		if (!WasRevealed && Revealed) Player.SetControlRotation(FRotator(0, Pose.Rotator().Yaw, 0));
 	}

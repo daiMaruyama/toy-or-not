@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "PrimitiveComponentId.h"
 #include "GameFramework/Actor.h"
 #include "TBHumanEntrance.generated.h"
 
@@ -41,11 +42,14 @@ public:
 	void SetPreparing(bool Closed);
 	void PlayLocalPeekSound(uint32 Round, float Seconds, double PreparationSeconds);
 	void PlayLocalDoorCloseSound(uint32 Round);
+	void HideHumansForEntrance(TSet<FPrimitiveComponentId>& Hidden);
 	bool Validate(int32 Capacity, FString& Error) const;
 	bool ValidateGroup(int32 Capacity, FString& Error) const;
 	bool CameraPose(float Alpha, FVector& Location, FRotator& Rotation) const;
 	static ATBHumanEntrance* Find(const UWorld* World);
 private:
+	uint64 HiddenHumansFrame = MAX_uint64;
+	TArray<FPrimitiveComponentId> HiddenHumanParts;
 	UPROPERTY()
 	TObjectPtr<USoundBase> DoorCloseSound;
 	TOptional<uint32> LastDoorSoundRound;

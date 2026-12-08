@@ -2,6 +2,7 @@
 
 #include "TBHUD.h"
 #include "Data/TBCinematicShots.h"
+#include "Data/TBPresentationData.h"
 #include "ToonStory.h"
 #include "UI/TBGameViewportClient.h"
 #include "UI/TBHudConfirm.h"
@@ -216,7 +217,7 @@ void ATBHUD::DrawTidySparkles(const ATBGameState& State)
 	const float Time = State.ResultElapsed();
 	using namespace TB::TidyShot;
 	if (Time > PanEnd) return;
-	const FTransform Origin = PanOrigin(TBLobbySettings::StageIndex(GetWorld()));
+	const FTransform Origin = Room(TBLobbySettings::StageIndex(GetWorld())).PanOrigin();
 	const float Focal = 480.f / FMath::Tan(FMath::DegreesToRadians(41.f));
 	TArray<FCanvasUVTri> Triangles;
 	for (const FGlint& Glint : Glints)

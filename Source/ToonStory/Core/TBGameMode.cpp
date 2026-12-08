@@ -1290,7 +1290,7 @@ void ATBGameMode::Tick(float DeltaSeconds)
 	{
 		const bool bGarden = Result->ResultStyle == ETBResultStyle::GardenDrive;
 		const float PlaceAt = bGarden ? ATBGardenDrive::ParkTime : Result->ResultStyle == ETBResultStyle::PictureBook
-		    ? TB::BookShot::TurnEnd : TB::PresentationData().Result.CoverSeconds;
+		    ? TB::PresentationData().BookTiming.TurnEnd() : TB::PresentationData().Result.CoverSeconds;
 		if (!bResultPlaced && Result->ResultElapsed() >= PlaceAt)
 			PlaceResults();
 		if (bGarden && bResultPlaced) DismountGardenPassengers();
@@ -1533,12 +1533,8 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 	{
 		State->ResultStyle = Style;
 		const int32 Stage = TBLobbySettings::StageIndex(GetWorld());
-		State->ResultShot = Stage == TBLobbySettings::DemoStageId ? TB::TidyShot::DemoCarpet : FTransform(TB::TidyShot::HouseFloorMark);
-		// These three rooms sit on different storeys; their celebration marks are on the playable floor.
-		if (Stage == TBLobbySettings::MapleHouseStageId) State->ResultShot = TB::TidyShot::MapleLivingRoom;
-		else if (Stage == TBLobbySettings::CornerFlatStageId) State->ResultShot = TB::TidyShot::CornerBedroom;
-		else if (Stage == TBLobbySettings::MapleAtticStageId) State->ResultShot = TB::TidyShot::AtticRug;
-		else if (Stage == INDEX_NONE)
+		State->ResultShot = TB::TidyShot::Room(Stage).FloorMark;
+		if (Stage == INDEX_NONE)
 			for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
 				if (It->IsHuman())
 				{
@@ -1566,7 +1562,7 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 	const float IntroSeconds = State->ResultStyle == ETBResultStyle::TidyRoom ? ATBGameState::TidyRoomSeconds :
 	    State->ResultGarden ? ATBGardenDrive::FreeTime : TransitionSeconds;
 	State->EndTime = State->ResultStartTime +
-	    (State->ResultStyle == ETBResultStyle::PictureBook ? ATBGameState::BookSeconds : IntroSeconds) + ResultDurationSeconds;
+	    (State->ResultStyle == ETBResultStyle::PictureBook ? ATBGameState::BookSeconds() : IntroSeconds) + ResultDurationSeconds;
 	State->ForceNetUpdate();
 }
 

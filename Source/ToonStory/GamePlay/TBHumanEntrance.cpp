@@ -19,6 +19,25 @@
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 
+void ATBHumanEntrance::HideHumansForEntrance(TSet<FPrimitiveComponentId>& Hidden)
+{
+	// Human split-screen views share the roster and attachments for this rendered frame.
+	if (HiddenHumansFrame != GFrameCounter)
+	{
+		HiddenHumansFrame = GFrameCounter;
+		HiddenHumanParts.Reset();
+		for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsHuman()) continue;
+			It->ForEachComponent<UPrimitiveComponent>(true, [this](UPrimitiveComponent* Part)
+			{
+				HiddenHumanParts.Add(Part->GetPrimitiveSceneId());
+			});
+		}
+	}
+	Hidden.Append(HiddenHumanParts);
+}
+
 ATBHumanEntrance::ATBHumanEntrance()
 {
 	PrimaryActorTick.bCanEverTick = true;

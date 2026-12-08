@@ -439,14 +439,7 @@ void ATBController::UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPr
 	Super::UpdateHiddenComponents(ViewLocation, HiddenComponents);
 	if (!bEntranceApproach) return;
 	if (EntranceCamera.IsValid()) EntranceCamera->HideOriginalDoor(HiddenComponents);
-	for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
-	{
-		const auto* Info = It->TBPS();
-		if (!Info || Info->Team != ETBTeam::Human) continue;
-		TInlineComponentArray<UPrimitiveComponent*> Parts;
-		It->GetComponents(Parts, true);
-		for (const auto* Part : Parts) HiddenComponents.Add(Part->GetPrimitiveSceneId());
-	}
+	if (auto* Entrance = ApproachEntrance.Get()) Entrance->HideHumansForEntrance(HiddenComponents);
 }
 
 void ATBController::UpdateScreenTransition()

@@ -331,16 +331,19 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	AddInfo(FString::Printf(TEXT("Box lid in this map: %d"), bLid));
 	TestEqual(TEXT("Human win uses the lid when the box room exists"), State->ResultStyle, bLid ? ETBResultStyle::Lid : ETBResultStyle::None);
 
+	// An editor timing change must move both the reveal and the server's end-of-round deadline.
+	auto& Timing = const_cast<UTBPresentationData&>(TB::PresentationData()).BookTiming;
+	TGuardValue<float> LongerPull(Timing.PullSeconds, Timing.PullSeconds + .5f);
 	Playing.Hold(State->GetServerWorldTimeSeconds() - 1.);
 	Mode->CheckWin();
 	TestEqual(TEXT("Expired clock chooses the book"), State->ResultStyle, ETBResultStyle::PictureBook);
 	TestEqual(TEXT("The humans win at zero"), State->Winner, ETBWinner::Humans);
 	TestTrue(TEXT("The ten-second celebration starts when the book camera settles"),
-	         FMath::IsNearlyEqual(State->EndTime - State->ResultStartTime, ATBGameState::BookSeconds + 10., .01));
+	         FMath::IsNearlyEqual(State->EndTime - State->ResultStartTime, ATBGameState::BookSeconds() + 10., .01));
 	PC->UpdateResultView();
 	TestFalse(TEXT("No result banner over the book"), PC->IsResultShown());
 	TestTrue(TEXT("Toy is held for the last page"), Toy->IsMovementLocked());
-	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGameState::BookSeconds;
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGameState::BookSeconds();
 	PC->UpdateResultView();
 	TestTrue(TEXT("Losing toy watches the human winners"), PC->IsResultShown() && PC->IsSpectatingResults() && Toy->IsMovementLocked() && !Toy->TryEmote(ETBEmoteKind::Wave));
 	Info->Team = ETBTeam::Human;
@@ -467,11 +470,11 @@ bool FTBPictureBookReview::RunTest(const FString&)
 		return true;
 	}));
 	const auto PreviousEye = MakeShared<TOptional<FVector>>();
-	const float PullStart = TB::BookShot::PullStart;
-	const float PullSeconds = TB::BookShot::PullSeconds;
+	const float PullStart = TB::PresentationData().BookTiming.PullStart();
+	const float PullSeconds = TB::PresentationData().BookTiming.PullSeconds;
 	for (const auto& Mark : {TPair<float, FString>(1.25f, TEXT("spread")), {PullStart, TEXT("cover")},
 	     {PullStart + PullSeconds * .25f, TEXT("pull-quarter")}, {PullStart + PullSeconds * .5f, TEXT("pull-half")},
-	     {PullStart + PullSeconds * .75f, TEXT("pull-wide")}, {ATBGameState::BookSeconds + .25f, TEXT("free")}})
+	     {PullStart + PullSeconds * .75f, TEXT("pull-wide")}, {ATBGameState::BookSeconds() + .25f, TEXT("free")}})
 	{
 		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
 		{
@@ -504,7 +507,7 @@ bool FTBPictureBookReview::RunTest(const FString&)
 				}
 				*PreviousEye = Eye;
 				TestEqual(TEXT("The wide shot settles only at the end of the dolly"),
-				    Eye.Equals(Room->FreeView().GetLocation(), 1.), Mark.Key >= ATBGameState::BookSeconds);
+				    Eye.Equals(Room->FreeView().GetLocation(), 1.), Mark.Key >= ATBGameState::BookSeconds());
 			}
 			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("PictureBook") / (Mark.Value + TEXT(".png")), true, false);
 			return true;
@@ -512,7 +515,7 @@ bool FTBPictureBookReview::RunTest(const FString&)
 	}
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]()
 	{
-		if (State->ResultElapsed() < ATBGameState::BookSeconds + 1.f) return false;
+		if (State->ResultElapsed() < ATBGameState::BookSeconds() + 1.f) return false;
 		TestTrue(TEXT("The winner is possessed and visible beside the table"), PC->GetPawn() == Pawn &&
 		    Cast<ATBBookCamera>(PC->GetViewTarget()) && IsInsideShot(*PC, Pawn->GetActorLocation()) &&
 		    FVector::Dist2D(Pawn->GetActorLocation(), Room->Floor) < 55.);
@@ -530,8 +533,8 @@ bool FTBPictureBookReview::RunTest(const FString&)
 	const auto WalkStart = MakeShared<TOptional<FVector>>();
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
 	{
-		if (State->ResultElapsed() < ATBGameState::BookSeconds + 2.4f) return false;
-		if (State->ResultElapsed() < ATBGameState::BookSeconds + 2.85f)
+		if (State->ResultElapsed() < ATBGameState::BookSeconds() + 2.4f) return false;
+		if (State->ResultElapsed() < ATBGameState::BookSeconds() + 2.85f)
 		{
 			if (!WalkStart->IsSet()) *WalkStart = Pawn->GetActorLocation();
 			Pawn->Right(1.f);
@@ -552,7 +555,7 @@ bool FTBPictureBookReview::RunTest(const FString&)
 	{
 		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, Other]()
 		{
-			if (State->ResultElapsed() < ATBGameState::BookSeconds + 9.9f && State->Phase == ETBPhase::Results) return false;
+			if (State->ResultElapsed() < ATBGameState::BookSeconds() + 9.9f && State->Phase == ETBPhase::Results) return false;
 			UGameplayStatics::RemovePlayer(Other, true);
 			return true;
 		}));
@@ -1106,6 +1109,11 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 		TestFalse(TEXT("Toy never uses the human entrance shot"), Toy->IsShowingEntranceApproach());
 		for (auto* Human : {First, Second})
 		{
+			TSet<FPrimitiveComponentId> Hidden;
+			Human->BuildHiddenComponentList(Human->GetViewTarget()->GetActorLocation(), Hidden);
+			for (const auto* Other : {First, Second})
+				TestTrue(TEXT("Both humans stay hidden in each entrance view"),
+				    Hidden.Contains(Other->GetPawn<ATBCharacter>()->GetCapsuleComponent()->GetPrimitiveSceneId()));
 			auto* Shot = Cast<ATBEntranceCamera>(Human->GetViewTarget());
 			const auto* FeaturedToy = Shot ? Shot->FindComponentByClass<USkinnedMeshComponent>() : nullptr;
 			TestTrue(TEXT("A view-private live toy performs at each human door"), FeaturedToy && FeaturedToy->GetSkinnedAsset() && FeaturedToy->bOnlyOwnerSee);

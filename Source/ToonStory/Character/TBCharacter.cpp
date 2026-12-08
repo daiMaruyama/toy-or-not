@@ -989,7 +989,8 @@ void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 		if (bAfterBook)
 		{
 			using namespace TB::BookShot;
-			Distance *= FMath::Lerp(.8f, 1.f, FMath::SmoothStep(Duration, Duration + EmotePullSeconds, float(Match->ResultElapsed())));
+			const float RevealAt = ATBGameState::BookSeconds();
+			Distance *= FMath::Lerp(.8f, 1.f, FMath::SmoothStep(RevealAt, RevealAt + EmotePullSeconds, float(Match->ResultElapsed())));
 		}
 		const FVector Desired = Focus - View.Vector() * Distance;
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(TBCelebrationCamera), false, this);

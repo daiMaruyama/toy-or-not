@@ -141,10 +141,15 @@ double ATBGameState::ResultElapsed() const
 	return Phase == ETBPhase::Results ? FMath::Max(0.0, GetServerWorldTimeSeconds() - ResultStartTime) : 0.0;
 }
 
+float ATBGameState::BookSeconds()
+{
+	return TB::PresentationData().BookTiming.Duration();
+}
+
 bool ATBGameState::IsResultRevealed() const
 {
 	if (ResultStyle == ETBResultStyle::TidyRoom) return Phase == ETBPhase::Results && ResultElapsed() >= TidyRoomSeconds;
-	if (ResultStyle == ETBResultStyle::PictureBook) return Phase == ETBPhase::Results && ResultElapsed() >= BookSeconds;
+	if (ResultStyle == ETBResultStyle::PictureBook) return Phase == ETBPhase::Results && ResultElapsed() >= BookSeconds();
 	return Phase == ETBPhase::Results &&
 	    (ResultStyle == ETBResultStyle::None || ResultElapsed() >= (ResultStyle == ETBResultStyle::GardenDrive ?
 	        ATBGardenDrive::FreeTime : TB::PresentationData().Result.CoverSeconds));

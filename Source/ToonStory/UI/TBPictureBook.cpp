@@ -99,7 +99,7 @@ void ATBHUD::DrawPictureBook(const ATBGameState& State)
 	if (Canvas->ClipX < 1 || Canvas->ClipY < 1) return;
 	auto* PC = GetOwningPlayerController();
 	const float Seconds = State.ResultElapsed();
-	if (Seconds >= Duration)
+	if (Seconds >= ATBGameState::BookSeconds())
 	{
 		if (!BookCamera.IsValid() || !BookCamera->IsFramingRoom()) ClearPictureBook();
 		return;
@@ -112,7 +112,7 @@ void ATBHUD::DrawPictureBook(const ATBGameState& State)
 	if (BookShutterAt < 0.f)
 	{
 		// A delayed result packet can still show a complete flash while the spread is open.
-		const bool bCanTakePhoto = Seconds + FlashRise + FlashHold + FlashFall < TurnStart;
+		const bool bCanTakePhoto = Seconds + FlashRise + FlashHold + FlashFall < TB::PresentationData().BookTiming.OpenSeconds;
 		BookShutterAt = bCanTakePhoto && Seconds >= ShutterTime + FlashRise ? Seconds : ShutterTime;
 		if (bCanTakePhoto && BookShutterSound && PC->IsPrimaryPlayer())
 		{
@@ -127,11 +127,11 @@ void ATBHUD::DrawPictureBook(const ATBGameState& State)
 		PendingBookPhoto = nullptr;
 		if (BookCamera.IsValid()) BookCamera->Print(BookPicture, TBText::GetLanguage() == TEXT("en"));
 	}
-	if (!BookCamera.IsValid())
+	if (!BookCamera.IsValid() && TB::PresentationData().BookCameraClass)
 	{
 		const int32 Slot = GetGameInstance()->GetLocalPlayers().IndexOfByKey(PC->GetLocalPlayer());
 		const FVector TableLocation(1000.*Slot,0,75000.);
-		BookCamera = GetWorld()->SpawnActor<ATBBookCamera>(TableLocation,FRotator::ZeroRotator);
+		BookCamera = GetWorld()->SpawnActor<ATBBookCamera>(TB::PresentationData().BookCameraClass, TableLocation, FRotator::ZeroRotator);
 		if (BookCamera.IsValid())
 		{
 			if (const auto* Room = FindRoom(GetWorld())) BookCamera->PlaceOnTable(*Room);

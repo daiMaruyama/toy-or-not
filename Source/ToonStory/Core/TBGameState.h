@@ -117,7 +117,7 @@ public:
 	/** 演出が終わり、結果の画面を出してよい */
 	bool IsResultRevealed() const;
 	static constexpr float TidyRoomSeconds = TB::TidyShot::FreeTimeStart;
-	static constexpr float BookSeconds = TB::BookShot::Duration;
+	static float BookSeconds();
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	int32 BoxedCount = 0;
 	UPROPERTY(Replicated, BlueprintReadOnly)
