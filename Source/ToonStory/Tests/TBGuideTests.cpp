@@ -405,6 +405,10 @@ bool FTBGuideTableTest::RunTest(const FString& Parameters)
 	const auto* Next = Table->FindRow<FTBGuideRow>(TEXT("ResultsNext"), TEXT("Test"));
 	TestTrue(TEXT("Next player is shown only when there is someone to switch to"),
 	         Next && Next->Condition == TB::Guide::Tags::CanSwitchView && Next->bHideUnlessCondition);
+	const auto* Place = Table->FindRow<FTBGuideRow>(TEXT("HumanPlaceItem"), TEXT("Test"));
+	TestTrue(TEXT("Put down tool is a human row shown only while holding one"),
+	         Place && Place->bHuman && !Place->bToy && Place->Action == TB::Keys::HumanInteract &&
+	             Place->Condition == TB::Guide::Tags::CarryingItem && Place->bHideUnlessCondition);
 	Table->ForeachRow<FTBGuideRow>(TEXT("Test"), [&](const FName& Name, const FTBGuideRow& Item)
 	{
 		if (Item.Group == ETBGuideGroup::Emote) TestFalse(FString::Printf(TEXT("%s is not offered in the box"), *Name.ToString()), Item.bBox);

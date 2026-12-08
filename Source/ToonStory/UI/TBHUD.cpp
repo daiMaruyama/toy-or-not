@@ -31,6 +31,7 @@
 #include "TBOptionsMenu.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Character/TBCharacter.h"
+#include "GamePlay/Items/TBCarryableItem.h"
 #include "GamePlay/Items/TBInteractionTarget.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
@@ -435,8 +436,11 @@ void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Control
 	if (Character && Context.Scene == ETBGuideScene::Human)
 	{
 		const bool bCarrying = Character->HasCarriedToy();
-		if (bCarrying) Context.States.AddTag(TB::Guide::Tags::Carrying);
-		if (bCarrying || HasInteractionTarget(*Character)) Context.States.AddTag(TB::Guide::Tags::CanInteract);
+		// 道具を持っている間のEは、置く操作だけになる。
+		const bool bItem = IsValid(Character->CarriedItem);
+		if (bItem) Context.States.AddTag(TB::Guide::Tags::CarryingItem);
+		if (bCarrying || bItem) Context.States.AddTag(TB::Guide::Tags::Carrying);
+		if (bCarrying || (!bItem && HasInteractionTarget(*Character))) Context.States.AddTag(TB::Guide::Tags::CanInteract);
 	}
 	if (Context.Scene == ETBGuideScene::Results && Controller.IsResultShown() && Controller.ResultViewCandidates().Num() > 1)
 		Context.States.AddTag(TB::Guide::Tags::CanSwitchView);

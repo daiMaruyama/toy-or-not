@@ -34,6 +34,7 @@ namespace
 		{TEXT("NPCの移動経路を準備できませんでした。"), TEXT("Notice.NPCNavigationFailed")},
 		{TEXT("Same room. Choose your role and ready up for another round."), TEXT("Notice.SameRoom")},
 		{TEXT("No toy in reach."), TEXT("Notice.NoToy")},
+		{TEXT("ここには置けません。"), TEXT("Notice.PlaceFailed")},
 		{TEXT("Lights on"), TEXT("Notice.LightsOn")},
 		{TEXT("Lights off"), TEXT("Notice.LightsOff")},
 		{TEXT("部屋が見つかりませんでした。"), TEXT("Notice.NoRooms")},

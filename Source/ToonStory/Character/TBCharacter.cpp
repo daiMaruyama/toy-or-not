@@ -28,6 +28,7 @@
 #include "GamePlay/TBPickup.h"
 #include "GamePlay/Items/TBInteractable.h"
 #include "GamePlay/Items/TBInteractionTarget.h"
+#include "GamePlay/Items/TBCarryableItem.h"
 #include "GamePlay/Items/TBWalkieTalkie.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
 #include "Data/TBEscapeVehicleData.h"
@@ -524,6 +525,10 @@ void ATBCharacter::OnEmoteVisualEndPlay(AActor* Visual, EEndPlayReason::Type Rea
 
 void ATBCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (EndPlayReason == EEndPlayReason::Destroyed && HasAuthority() && IsValid(CarriedItem))
+	{
+		CarriedItem->ReturnToPlacement();
+	}
 	CancelEmote();
 	RestoreEmoteHair();
 	TBToyPresentation::RestoreEmoteOwner(this);
@@ -779,6 +784,7 @@ void ATBCharacter::PossessedBy(AController* PlayerController)
 
 void ATBCharacter::UnPossessed()
 {
+	if (HasAuthority() && IsValid(CarriedItem)) CarriedItem->ReturnToPlacement();
 	HideFirstPersonHands();
 	InvalidateHumanLook();
 	Super::UnPossessed();
@@ -786,7 +792,7 @@ void ATBCharacter::UnPossessed()
 
 bool ATBCharacter::CanBeFrozenBy(const ATBCharacter* Observer) const
 {
-	return !EscapeVehicle && Observer && !ATBRoomLighting::ProtectsFromGaze(GetWorld(), GetActorLocation(), Observer->GetActorLocation());
+	return !EscapeVehicle && Observer && !ATBRoomLighting::ProtectsFromGaze(GetWorld(), GetActorLocation(), Observer->GetActorLocation(), this);
 }
 
 void ATBCharacter::SetFrozen(bool bFrozen)
@@ -1081,6 +1087,7 @@ void ATBCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ATBCharacter, Carrier);
 	DOREPLIFETIME(ATBCharacter, CarriedToy);
 	DOREPLIFETIME(ATBCharacter, CarriedDummy);
+	DOREPLIFETIME(ATBCharacter, CarriedItem);
 	DOREPLIFETIME(ATBCharacter, EscapeVehicle);
 	DOREPLIFETIME(ATBCharacter, HumanLook);
 	DOREPLIFETIME(ATBCharacter, Emote);
@@ -1246,6 +1253,14 @@ void ATBCharacter::ServerInteract_Implementation()
 		return;
 	}
 	LastRequest = Now;
+	if (IsValid(CarriedItem))
+	{
+		if (!CarriedItem->PutDown(this))
+		{
+			TB::Notice(this, TEXT("ここには置けません。"));
+		}
+		return;
+	}
 	const FTBInteractionTarget Target = TB::FindInteractionTarget(this);
 	if (auto* Item = Cast<ITBInteractable>(Target.Actor))
 	{
@@ -1331,6 +1346,11 @@ void ATBCharacter::ServerDrop_Implementation()
 {
 	if (TB::Playing(GetWorld()))
 	{
+		if (IsValid(CarriedItem))
+		{
+			CarriedItem->PutDown(this);
+			return;
+		}
 		DropToy();
 	}
 }

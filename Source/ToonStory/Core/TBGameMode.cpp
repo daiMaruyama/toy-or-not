@@ -9,6 +9,7 @@
 #include "GamePlay/Events/TBMomArrivalZone.h"
 #include "GamePlay/Items/TBItemSpawnDirector.h"
 #include "GamePlay/TBRoomLighting.h"
+#include "GamePlay/Items/TBItemBase.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "TBLobbySettings.h"
@@ -1121,6 +1122,10 @@ void ATBGameMode::ResetStageInteractions()
 	GardenStage.Reset();
 	for (TActorIterator<ATBMomArrivalZone> It(GetWorld());It;++It) It->ResetEvent();
 	ItemSpawns->ResetRound();
+	for (TActorIterator<ATBItemBase> It(GetWorld()); It; ++It)
+	{
+		It->ResetForRound();
+	}
 	for (TActorIterator<ATBRoomLighting> It(GetWorld()); It; ++It)
 	{
 		It->ResetLighting();
