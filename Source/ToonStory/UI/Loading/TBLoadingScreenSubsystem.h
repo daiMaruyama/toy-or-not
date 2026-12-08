@@ -2,19 +2,23 @@
 
 #pragma once
 #include "CoreMinimal.h"
+#include "Async/Future.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Tickable.h"
 #include "TBLoadingScreenSubsystem.generated.h"
 
 class STBLoadingScreen;
+struct FStreamableHandle;
 class SWidget;
 class UGameViewportClient;
 class UNetDriver;
 class UTexture2D;
+struct FImage;
+struct FWorldContext;
 
 /**
- * ロード画面を出し入れする。ほかの処理は変えず、読むだけでつなぐ。
+ * 現在の画面にカーテンを閉じてから移動を開始し、到着までロード画面を維持する。
  * - マップを丸ごと読み直す移動（タイトル ↔ ロビー）は、読み込みの開始・終了の通知で MoviePlayer に出させる。
  * - 裏で切り替える移動（ロビー ↔ 試合）は、コントローラーが画面を黒くしている間、その上にかぶせる。
  * どちらも、自分のキャラが出てくるまで出しておき、短く薄れて消える。
@@ -29,6 +33,15 @@ public:
 	virtual void Deinitialize() override;
 
 	virtual void Tick(float DeltaTime) override;
+	bool IsCoveringViewport() const { return bHardLoad || Overlay.IsValid(); }
+#if WITH_DEV_AUTOMATION_TESTS
+	bool IsViewportMoviePlayingForReview() const;
+#endif
+	static bool IsCovering(const UGameInstance* Instance);
+	static bool IsClosingOverDeparture(const UWorld* World);
+	static void BeginReplicatedDeparture(UWorld* World);
+	// Returns true when the local viewport takes ownership of the travel callback.
+	static bool DeferForCurtain(UWorld* World, const FString& URL, FSimpleDelegate Travel, bool bSeamless = false);
 	// 移動の向きの文字を決める部品。移動の行き先（URLから取ったマップ名）がわかっていればそれを優先し、なければGameStateから決めた値を使う。
 	static FString MapNameFromURL(const FString& URL);
 	static bool IsReturningLabel(const FString& DestMap, bool bReturningFromState);
@@ -39,11 +52,16 @@ public:
 	virtual ETickableTickType GetTickableTickType() const override { return ETickableTickType::Conditional; }
 
 private:
-	void PreLoadMap(const FString& MapName);
+	FSimpleDelegate PendingDeparture;
+	void SealDeparture(UWorld* World);
+	void PreLoadMap(const FWorldContext& Context, const FString& MapName);
 	void PostLoadMap(UWorld* World);
 	void Failed(UWorld* World, UNetDriver* Driver, ENetworkFailure::Type Type, const FString& Error);
 	void TravelFailed(UWorld* World, ETravelFailure::Type Type, const FString& Error);
 	void StopMovie();
+	void FinishPostersIfReady();
+	void SelectFilmForTravel();
+	void EndFailedTravel(UWorld* World);
 	void NotePreClientTravel(const FString& PendingURL, ETravelType TravelType, bool bSeamless);
 	void ShowOverlay();
 	void RemoveOverlay();
@@ -51,12 +69,23 @@ private:
 	bool ShouldCoverSeamless() const;
 	// 画面にいるキャラが、みんな人間かおもちゃの見た目になったか。
 	static bool AppearancesReady(UWorld* World);
+	// マップを読み直して着いたあと、部屋にいる全員のキャラがそろい、そのフレームが重くないか。
+	bool ArrivalReady(UWorld* World, float DeltaTime);
+	// 着いた直後に、ほかの参加者のキャラとHUDが同期で読むもの。誰が来ても使う分だけ先に読み、ロビーで落ち着いたら放す。
+	// 人の見た目は部屋にいる顔ぶれで変わるので読まない。
+	void BeginArrivalPreload();
+	void ReleaseArrivalPreload();
+	TSharedPtr<FStreamableHandle> ArrivalPreload;
 
 	// MoviePlayer に渡す絵と、ゲーム画面にかぶせる絵。同じ部品を2か所に付けないよう分ける。
 	TSharedPtr<STBLoadingScreen> MovieScreen;
-	// おもちゃの絵。ロードの直前に読むと出だしの1フレームが仮の絵（灰色の市松）になるので、起動時から持っておく。
+	double NativeFilmStartedAt = 0.;
+	// The same film still covers decoder startup and devices without a supported movie player.
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UTexture2D>> ToyTextures;
+	TArray<TObjectPtr<UTexture2D>> FilmPosters;
+	TArray<TFuture<TSharedPtr<FImage>>> PendingPosters;
+	int32 FilmEdition = INDEX_NONE;
+	bool bFilmSelected = false;
 	TSharedPtr<STBLoadingScreen> Screen;
 	TSharedPtr<SWidget> Overlay;
 	TWeakObjectPtr<UGameViewportClient> OverlayViewport;
@@ -66,6 +95,15 @@ private:
 	// マップを読み直していて、読み終わったあと自分のキャラを待っているか。
 	bool bHardLoad = false;
 	double LoadedAt = 0;
+	// マップを読み終えたあと、出口の幕を閉じはじめる時刻。0は閉じない。
+	double ArrivalCloseAt = 0;
+	// 着いたときの幕が閉じきって描かれたフレーム。0はまだ。
+	uint64 ClosedSeenFrame = 0;
+	// 全員の見た目がそろってから、重くないフレームが続いた数。
+	int32 LightFrames = 0;
+	// Wall time shared by native playback and its game-viewport handoff. Zero outside a real travel.
+	double TravelShownAt = 0;
+	double ExitBeganAt = 0;
 	// かぶせる理由がなくなってから、見た目とおもちゃを待ちはじめた時刻。0は待っていない。
 	double SettleFrom = 0;
 	// ロビーと試合の切り替わりを見るための、前のフレームの状態。ワールドが替わったら数え直す。

@@ -34,6 +34,9 @@
 #include "Data/TBCharacterData.h"
 #include "Data/TBRuleData.h"
 #include "Core/TBGameHelpers.h"
+#include "Core/TBLobbyArrivalGate.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/ChildActorComponent.h"
@@ -170,8 +173,7 @@ void ATBCharacter::UpdateAppearance(bool bToy)
 		if (LoadedChildAnimation)
 		{
 			Visual->SetAnimInstanceClass(LoadedChildAnimation);
-			Visual->SetOverridePostProcessAnimBP(LoadClass<UAnimInstance>(
-			    nullptr, TEXT("/Game/Characters/ChildAnimation/ABP_TBHumanPose.ABP_TBHumanPose_C")));
+			Visual->SetOverridePostProcessAnimBP(LoadClass<UAnimInstance>(nullptr, HumanPosePath));
 		}
 		Visual->SetVisibility(true);
 	}
@@ -342,14 +344,14 @@ bool ATBCharacter::CanRequestEmote() const
 {
 	if (!IsLocallyControlled() || !EmoteEligible()) return false;
 	const auto* State = TB::GS(GetWorld());
-	return !Emote.bActive && FMath::IsFinite(Emote.NextAllowedAt) && State->GetServerWorldTimeSeconds() >= Emote.NextAllowedAt &&
-	    (HasAuthority() || (Emote.Player == TBPS() && Emote.Round == State->HidePreparation.Round &&
+	return (HasAuthority() || (Emote.Player == TBPS() && Emote.Round == State->HidePreparation.Round &&
 	      Emote.Possession != 0 && Emote.Possession == HumanLook.Possession && !bEmoteRejected));
 }
 
 bool ATBCharacter::RequestEmote(ETBEmoteKind Kind)
 {
 	if (!SupportsEmoteKind(Kind) || !CanRequestEmote()) return false;
+	if (Emote.bActive && Emote.Kind == Kind && TB::GS(GetWorld())->GetServerWorldTimeSeconds() < Emote.EndsAt) return false;
 	if (HasAuthority()) return TryEmote(Kind);
 	ServerEmote(Kind, Emote.Round, Emote.Possession);
 	return true; // Request delivery is not a claim of server acceptance.
@@ -378,24 +380,24 @@ bool ATBCharacter::TryEmote(ETBEmoteKind Kind)
 	UpdateEmote(); // Cancellation always precedes a new request in the same frame.
 	const auto* State = TB::GS(GetWorld());
 	const double Duration = EmoteDuration(Kind);
-	if (!EmoteEligible() || Emote.bActive || LastEmoteCancelFrame == GFrameCounter ||
-	    State->GetServerWorldTimeSeconds() < Emote.NextAllowedAt) return false;
+	if (!EmoteEligible() || LastEmoteCancelFrame == GFrameCounter ||
+	    (Emote.bActive && Emote.Kind == Kind)) return false;
 	Emote.bActive = true; Emote.Kind = Kind;
 	if (++Emote.Revision == 0) ++Emote.Revision;
 	Emote.Player = TBPS(); Emote.Team = TBPS()->Team; Emote.Round = State->HidePreparation.Round;
 	Emote.Phase = State->Phase;
 	Emote.Possession = HumanLookPossession; Emote.Visual = EmoteVisualIndex();
 	Emote.StartsAt = State->GetServerWorldTimeSeconds(); Emote.EndsAt = Emote.StartsAt + Duration;
-	Emote.NextAllowedAt = Emote.StartsAt + 4.;
+	Emote.NextAllowedAt = 0; // Different gestures can replace this one; expiry has no recovery delay.
 	ForceNetUpdate(); return true;
 }
 
-void ATBCharacter::CancelEmote()
+void ATBCharacter::CancelEmote(bool bInterrupted)
 {
 	if (!HasAuthority() || !Emote.bActive) return;
 	Emote.bActive = false; Emote.Kind = ETBEmoteKind::None;
 	if (++Emote.Revision == 0) ++Emote.Revision;
-	LastEmoteCancelFrame = GFrameCounter;
+	if (bInterrupted) LastEmoteCancelFrame = GFrameCounter;
 	ForceNetUpdate();
 }
 
@@ -414,7 +416,11 @@ void ATBCharacter::UpdateEmote()
 	const ETBPhase Phase = State ? State->Phase : ETBPhase::Lobby;
 	const bool Changed = Emote.Player != TBPS() || Emote.Team != Team || Emote.Round != Round ||
 	    Emote.Phase != Phase || Emote.Possession != HumanLookPossession || Emote.Visual != EmoteVisualIndex();
-	if (Emote.bActive && (Changed || !EmoteEligible() || !State || State->GetServerWorldTimeSeconds() >= Emote.EndsAt)) CancelEmote();
+	if (Emote.bActive)
+	{
+		if (Changed || !EmoteEligible() || !State) CancelEmote();
+		else if (State->GetServerWorldTimeSeconds() >= Emote.EndsAt) CancelEmote(false);
+	}
 	if (Changed)
 	{
 		if (++Emote.Revision == 0) ++Emote.Revision;
@@ -480,7 +486,11 @@ bool ATBCharacter::GetEmoteSample(FTBEmoteSample& Out) const
 void ATBCharacter::RestoreEmoteHair()
 {
 	for (const auto& Entry : EmoteHairVisibility)
-		if (auto* Hair = Entry.Key.Get()) Hair->SetHiddenInGame(Entry.Value);
+		if (auto* Hair = Entry.Key.Get())
+		{
+			Hair->SetHiddenInGame(Entry.Value.bHiddenInGame);
+			Hair->SetCastHiddenShadow(Entry.Value.bCastHiddenShadow);
+		}
 	EmoteHairVisibility.Reset();
 }
 
@@ -499,7 +509,9 @@ void ATBCharacter::UpdateHairEmote()
 	for (auto* Part : TInlineComponentArray<UPrimitiveComponent*>(Assembly))
 		if (Part->GetFName() == TEXT("Hair"))
 		{
-			if (!EmoteHairVisibility.Contains(Part)) EmoteHairVisibility.Add(Part, Part->bHiddenInGame);
+			if (!EmoteHairVisibility.Contains(Part))
+				EmoteHairVisibility.Add(Part, FEmoteHairState{bool(Part->bHiddenInGame), bool(Part->bCastHiddenShadow)});
+			Part->SetCastHiddenShadow(false);
 			Part->SetHiddenInGame(true);
 		}
 }
@@ -521,13 +533,14 @@ void ATBCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-bool ATBCharacter::CanAct() const
+bool ATBCharacter::CanAct(bool bAllowBoxed) const
 {
 	const auto* ToyPlayerInfo = TBPS();
 	const auto* State = TB::GS(GetWorld());
-	return TB::Playing(GetWorld()) && State && !State->IsPreparing() && ToyPlayerInfo && !ToyPlayerInfo->bFrozen &&
+	return TB::Playing(GetWorld()) && State && !State->IsPreparing() && !State->IsIgniting() && ToyPlayerInfo && !ToyPlayerInfo->bFrozen &&
 	       (ToyPlayerInfo->Team == ETBTeam::Human ||
-	        (ToyPlayerInfo->Team == ETBTeam::Toy && ToyPlayerInfo->ToyState == ETBToyState::Free));
+	        (ToyPlayerInfo->Team == ETBTeam::Toy && (ToyPlayerInfo->ToyState == ETBToyState::Free ||
+	         (bAllowBoxed && ToyPlayerInfo->ToyState == ETBToyState::Boxed))));
 }
 
 bool ATBCharacter::IsCelebrating() const
@@ -561,6 +574,7 @@ bool ATBCharacter::IsPhysicsLocked() const
 	const auto* MatchInfo = TB::GS(GetWorld());
 	const auto* ToyPlayerInfo = TBPS();
 	if (MatchInfo && MatchInfo->Phase == ETBPhase::Lobby && MatchInfo->bTravelPending) return true;
+	if (MatchInfo && MatchInfo->IsIgniting()) return true;
 	if (MatchInfo && MatchInfo->IsPreparing() && (!ToyPlayerInfo || ToyPlayerInfo->Team != ETBTeam::Toy)) return true;
 	if (MatchInfo && (MatchInfo->Phase == ETBPhase::Results || MatchInfo->Phase == ETBPhase::Aborted))
 	{
@@ -573,7 +587,7 @@ bool ATBCharacter::IsPhysicsLocked() const
 
 bool ATBCharacter::IsMovementLocked() const
 {
-	return IsPhysicsLocked() || IsGazeFrozen();
+	return IsPhysicsLocked() || IsGazeFrozen() || IsToyFallen();
 }
 
 // 同期された状態から、体格・衝突・移動モードをそろえる。
@@ -584,13 +598,50 @@ void ATBCharacter::ApplyState()
 	{
 		return;
 	}
+	if (MovementTeam != ToyPlayerInfo->Team)
+	{
+		if (HasAuthority() || IsLocallyControlled())
+		{
+			UnCrouch();
+			GetCharacterMovement()->UnCrouch(false);
+		}
+		MovementTeam = ToyPlayerInfo->Team;
+	}
 	const bool Toy = ToyPlayerInfo->Team == ETBTeam::Toy;
 	// ToyPawnはConfig/DefaultEngine.iniで定義する専用オブジェクトチャンネル。
 	GetCapsuleComponent()->SetCollisionObjectType(Toy ? ECC_GameTraceChannel1 : ECC_Pawn);
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_GameTraceChannel1, Toy ? ECR_Block : ECR_Ignore);
 	ApplyComfortBody(Toy);
 	UpdateAppearance(Toy);
-	UClass* Look = !Toy && GetNetMode() != NM_DedicatedServer ? ToyPlayerInfo->HumanAppearance.LoadSynchronous() : nullptr;
+	UClass* Look = nullptr;
+	if (!Toy && GetNetMode() != NM_DedicatedServer)
+	{
+		const TSoftClassPtr<AActor>& Wanted = ToyPlayerInfo->HumanAppearance;
+		auto* Gate = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>() : nullptr;
+		if (Gate && Gate->IsHeld())
+		{
+			// 止められている間は素材だけ非同期で読み、付けるのは許されてから。
+			if (!Wanted.IsNull() && !Wanted.Get() && LookLoadPath != Wanted.ToSoftObjectPath())
+			{
+				LookLoadPath = Wanted.ToSoftObjectPath();
+				LookLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(LookLoadPath);
+			}
+			if (!ArrivalGateHandle.IsValid())
+				ArrivalGateHandle = Gate->OnReleased.AddWeakLambda(this, [this, Gate]()
+				{
+					Gate->OnReleased.Remove(ArrivalGateHandle);
+					ArrivalGateHandle.Reset();
+					ApplyState();
+				});
+			Look = HumanVisual->GetChildActorClass();
+		}
+		else
+		{
+			Look = Wanted.LoadSynchronous();
+			LookLoad.Reset();
+			LookLoadPath.Reset();
+		}
+	}
 	if (HumanVisual->GetChildActorClass() != Look)
 	{
 		RestoreEmoteHair();
@@ -606,11 +657,18 @@ void ATBCharacter::ApplyState()
 				// Use its own groom bounds so hair outside the face is not culled at view edges.
 				if (Part->GetFName() == TEXT("Hair"))
 				{
+					// OwnerNoSee hides this groom in first person. Keep its shadow resources
+					// updated so secondary views (mirrors/TV) still render the scalp hair.
+					Part->SetCastHiddenShadow(true);
 					Part->bUseAttachParentBound = false;
 					Part->SetBoundsScale(1.2f);
 					Part->UpdateBounds();
 				}
 				auto* Skinned = Cast<USkeletalMeshComponent>(Part);
+				// The player's camera hides their outfit with OwnerNoSee. Its visible meshes
+				// still cast the walking silhouette on the floor in first person.
+				if (Skinned && Skinned->CastShadow && Skinned->IsVisible() && !Skinned->bHiddenInGame)
+					Skinned->SetCastHiddenShadow(true);
 				if (Skinned && Skinned->GetFName() == TEXT("Face"))
 				{
 					// The entrance camera sees the back of the head. Groom bindings still
@@ -648,7 +706,9 @@ void ATBCharacter::ApplyState()
 	if (auto* Assembly = HumanVisual->GetChildActor())
 		for (auto* Part : TInlineComponentArray<UPrimitiveComponent*>(Assembly))
 			Part->SetOwnerNoSee(IsHuman() && !IsCelebrating());
-	if (!Toy && LoadedChildMesh) GetMesh()->SetVisibility(!HumanVisual->GetChildActor());
+	const bool bUseFallbackHumanMesh = !Toy && LoadedChildMesh && !HumanVisual->GetChildActor();
+	if (!Toy && LoadedChildMesh) GetMesh()->SetVisibility(bUseFallbackHumanMesh);
+	GetMesh()->SetCastHiddenShadow(bUseFallbackHumanMesh);
 	UpdateHairEmote();
 	const bool Held = EscapeVehicle || ToyPlayerInfo->ToyState == ETBToyState::Grabbed ||
 	                  ToyPlayerInfo->ToyState == ETBToyState::Carried ||
@@ -687,6 +747,13 @@ void ATBCharacter::ApplyState()
 	bWasPhysicsLocked = PhysicsLocked;
 }
 
+bool ATBCharacter::HasHumanLook() const
+{
+	const auto* Info = TBPS();
+	if (!Info || Info->Team == ETBTeam::Toy || GetNetMode() == NM_DedicatedServer || Info->HumanAppearance.IsNull()) return true;
+	return HumanVisual->GetChildActorClass() && HumanVisual->GetChildActorClass() == Info->HumanAppearance.Get();
+}
+
 void ATBCharacter::OnRep_PlayerState()
 {
 	Super::OnRep_PlayerState();
@@ -703,6 +770,7 @@ void ATBCharacter::PossessedBy(AController* PlayerController)
 void ATBCharacter::UnPossessed()
 {
 	if (HasAuthority() && IsValid(CarriedItem)) CarriedItem->ReturnToPlacement();
+	HideFirstPersonHands();
 	InvalidateHumanLook();
 	Super::UnPossessed();
 }
@@ -823,26 +891,79 @@ void ATBCharacter::UpdateCarryCamera()
 	UpdateAppearance(TBPS() && TBPS()->Team == ETBTeam::Toy);
 }
 
-// カメラは先に切り替える。寄せる先は毎フレームの最新値なので、運ぶ人の移動や視点操作があっても最後に飛ばない。
 void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
 	if (IsValid(EscapeVehicle))
 	{
-		const FVector Focus = EscapeVehicle->GetActorLocation() + FVector(0, 0, 45);
-		const FRotator View = GetControlRotation();
-		const FVector Desired = Focus - View.Vector() * 250.f;
+		HideFirstPersonHands();
+		const float CarScale = FMath::Max(.01f, float(EscapeVehicle->GetActorScale3D().GetAbsMin()));
+		const FVector BodyCentre = EscapeVehicle->Mesh->Bounds.Origin;
+		const FRotator View(-16.f, EscapeVehicle->GetActorRotation().Yaw - 22.f, 0.f);
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(TBEscapeVehicleCamera), false, this);
 		Query.AddIgnoredActor(EscapeVehicle);
+		// Give the sightline some width so thin chair legs cannot fill the foreground.
+		const FCollisionShape Probe = FCollisionShape::MakeSphere(8.f);
+		// Keep the original chase distance even on stages that scale down the toy car.
+		const FVector Focus = EscapeVehicle->GetActorLocation() + FVector::UpVector * 45.f;
+		const FVector Desired = Focus - View.Vector() * 250.f;
 		FHitResult Hit;
-		GetWorld()->SweepSingleByChannel(Hit, Focus, Desired, FQuat::Identity, ECC_Camera,
-		    FCollisionShape::MakeSphere(8.f), Query);
-		OutResult.Location = Hit.bBlockingHit ? Hit.Location : Desired;
-		OutResult.Rotation = View;
+		const bool bHit = GetWorld()->SweepSingleByChannel(Hit, BodyCentre, Desired, FQuat::Identity, ECC_Camera, Probe, Query);
+		const FVector Origin = EscapeVehicle->GetActorLocation();
+		const bool bCameraCut = DrivingCameraVehicle.Get() != EscapeVehicle ||
+			FVector::DistSquared(Origin, LastDrivingCameraOrigin) > FMath::Square(500.);
+		DrivingCameraVehicle = EscapeVehicle;
+		LastDrivingCameraOrigin = Origin;
+		if (bCameraCut || bHit == bDrivingCameraBlocked)
+		{
+			bDrivingCameraBlocked = bHit;
+			DrivingCameraSwitchTime = 0.f;
+		}
+		else
+		{
+			DrivingCameraSwitchTime += FMath::Max(DeltaTime, 0.f);
+			if (DrivingCameraSwitchTime >= (bHit ? .05f : .12f))
+			{
+				bDrivingCameraBlocked = bHit;
+				DrivingCameraSwitchTime = 0.f;
+			}
+		}
+		FVector Target = Desired;
+		float TargetAimBlend = 1.f;
+		if (bHit && bDrivingCameraBlocked)
+		{
+			// A wall behind the bumper leaves room above it. Keep the whole vehicle in frame
+			// as the arm retracts, and test the elevated sightline against shelves and ceilings.
+			const float Extension = Hit.Time;
+			const double HalfFov = FMath::DegreesToRadians(OutResult.FOV * .5);
+			const double HalfVerticalFov = FMath::Atan(FMath::Tan(HalfFov) / FMath::Max(16.f / 9.f, OutResult.AspectRatio));
+			const FVector LocalExtent = EscapeVehicle->Mesh->CalcLocalBounds().BoxExtent;
+			const double BodyRadius = (LocalExtent * EscapeVehicle->Mesh->GetComponentScale()).Size();
+			const double FramingDistance = BodyRadius * 1.2 / FMath::Sin(HalfVerticalFov);
+			const double RearDistanceSq = FVector::DistSquared2D(Hit.Location, BodyCentre);
+			FVector Raised = Hit.Location;
+			Raised.Z = FMath::Max(Raised.Z, BodyCentre.Z + FMath::Sqrt(FMath::Max(0., FMath::Square(FramingDistance) - RearDistanceSq)));
+			Target = GetWorld()->SweepSingleByChannel(Hit, BodyCentre, Raised, FQuat::Identity, ECC_Camera, Probe, Query)
+			    ? Hit.Location : Raised;
+			TargetAimBlend = Extension * Extension;
+		}
+		// Filter only the collision correction in car space, so steering stays responsive.
+		if (bHit == bDrivingCameraBlocked)
+		{
+			const float Alpha = bCameraCut ? 1.f : 1.f - FMath::Exp(-FMath::Max(0.f, DeltaTime) * (bHit ? 8.f : 5.f));
+			DrivingCameraOffset = FMath::Lerp(DrivingCameraOffset, View.UnrotateVector(Target - Desired), Alpha);
+			DrivingCameraAimBlend = FMath::Lerp(DrivingCameraAimBlend, TargetAimBlend, Alpha);
+		}
+		OutResult.Location = Desired + View.RotateVector(DrivingCameraOffset);
+		const FVector Aim = FMath::Lerp(BodyCentre, Focus, DrivingCameraAimBlend) - OutResult.Location;
+		OutResult.Rotation = Aim.IsNearlyZero() ? View : Aim.Rotation();
+		OutResult.PerspectiveNearClipPlane = 2.f * CarScale;
 		return;
 	}
+	DrivingCameraVehicle.Reset();
 	if (IsCelebrating())
 	{
+		HideFirstPersonHands();
 		const FVector Focus = GetActorLocation() + FVector(0, 0, BaseEyeHeight * .5f);
 		const FRotator View = GetBaseAimRotation();
 		const FVector Desired = Focus - View.Vector() * (IsHuman() ? 240.f : 130.f);
@@ -869,19 +990,21 @@ void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 	{
 		OutResult.FOV = FMath::Lerp(OutResult.FOV, Gaze.FieldOfView, FMath::SmoothStep(0.f, 1.f, GazeZoom));
 	}
-	// 凝視で止まったおもちゃの画面は、古い写真のようなセピアにする。止まった本人の視点だけが変わる。
-	// 止まったまま試合が終わっても、結果画面まではセピアを持ち越さない。
+	// 止まった本人の視点は淡いモノクロへ移る。試合が終われば通常色に戻す。
 	const auto* Match = TB::GS(GetWorld());
-	const bool bSepia = IsGazeFrozen() && Match && Match->Phase == ETBPhase::Playing;
-	FrozenSepia = TBRuleMath::AdvanceShade(FrozenSepia, bSepia ? 1.f : 0.f, DeltaTime, .2f, .4f);
-	if (FrozenSepia > 0.f)
+	const bool bFrozenView = IsGazeFrozen() && Match && Match->Phase == ETBPhase::Playing;
+	FrozenViewBlend = TBRuleMath::AdvanceShade(FrozenViewBlend, bFrozenView ? 1.f : 0.f, DeltaTime, .2f, .4f);
+	if (FrozenViewBlend > 0.f)
 	{
-		const float Saturation = FMath::Lerp(1.f, Gaze.FrozenSaturation, FrozenSepia);
+		const float Saturation = FMath::Lerp(1.f, Gaze.FrozenSaturation, FrozenViewBlend);
 		OutResult.PostProcessSettings.bOverride_ColorSaturation = true;
 		OutResult.PostProcessSettings.ColorSaturation = FVector4(Saturation, Saturation, Saturation, 1.f);
 		OutResult.PostProcessSettings.bOverride_SceneColorTint = true;
 		OutResult.PostProcessSettings.SceneColorTint =
-		    FMath::Lerp(FLinearColor::White, Gaze.FrozenTint, FrozenSepia);
+		    FMath::Lerp(FLinearColor::White, Gaze.FrozenTint, FrozenViewBlend);
+		OutResult.PostProcessSettings.bOverride_VignetteIntensity = true;
+		OutResult.PostProcessSettings.VignetteIntensity =
+		    FMath::Lerp(OutResult.PostProcessSettings.VignetteIntensity, .52f, FrozenViewBlend);
 	}
 	// 箱への収納など瞬間移動を伴う切替はつながず、壁越しに視点が流れるのを防ぐ。降ろす位置は1m程度。
 	const FVector ActorLocation = GetActorLocation();
@@ -916,8 +1039,21 @@ void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 		    FQuat::Slerp(CarryBlendFrom.Rotation.Quaternion(), OutResult.Rotation.Quaternion(), Alpha).Rotator();
 		OutResult.FOV = FMath::Lerp(CarryBlendFrom.FOV, OutResult.FOV, Alpha);
 	}
+	// 倒れる・起きる間は、体の傾きに合わせて真上（うつ伏せなら真下）へ回す。立っているときの向きはコントローラーに残す。
+	if (const float Fall = GetFallenAlpha(); Fall > 0.f)
+	{
+		const FQuat Fallen = FRotator(GetFallenViewPitch(), GetControlRotation().Yaw, 0.f).Quaternion();
+		OutResult.Rotation = FQuat::Slerp(OutResult.Rotation.Quaternion(), Fallen, FMath::SmoothStep(0.f, 1.f, Fall)).Rotator();
+	}
+	UpdateFirstPersonHands(OutResult, DeltaTime);
 	LastView = OutResult;
 	bHasLastView = true;
+}
+
+void ATBCharacter::EndViewTarget(APlayerController* PC)
+{
+	Super::EndViewTarget(PC);
+	if (PC == GetController()) HideFirstPersonHands();
 }
 
 void ATBCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -957,9 +1093,11 @@ void ATBCharacter::Tick(float DeltaSeconds)
 	{
 		return;
 	}
+	if (const auto* Match = TB::GS(GetWorld()); Match && Match->IsIgniting()) return;
 	if (EscapeVehicle && VehicleExitStarted >= 0 &&
 	    GetWorld()->GetTimeSeconds() - VehicleExitStarted >= FMath::Max(.1f, EscapeVehicle->Data().ExitHoldSeconds))
 	{
+		VehicleExitStarted = -1;
 		EscapeVehicle->Leave(this);
 	}
 	auto* ToyPlayerInfo = TBPS();
@@ -1011,6 +1149,7 @@ void ATBCharacter::Tick(float DeltaSeconds)
 
 void ATBCharacter::ClearHeldInteraction()
 {
+	bLocalHoldingInteract = false;
 	if (HasAuthority())
 		for (TActorIterator<ATBWalkieTalkie> It(GetWorld()); It; ++It) It->StopTransmitting(this);
 	if (HasAuthority() && CarriedDummy && StoreStarted >= 0)
@@ -1093,7 +1232,7 @@ void ATBCharacter::ServerInteract_Implementation()
 	{
 		if (!CarriedItem->PutDown(this))
 		{
-			TB::Notice(this, NSLOCTEXT("TBItems", "CarryablePlaceFailed", "ここには置けません。").ToString());
+			TB::Notice(this, TEXT("ここには置けません。"));
 		}
 		return;
 	}
@@ -1146,21 +1285,14 @@ void ATBCharacter::ServerInteract_Implementation()
 			UTBAudioEvents::Emit(this, ETBSoundEvent::Capture, ClosestToy->TBPS(), ClosestToy->GetActorLocation());
 			UTBAudioEvents::Emit(this, ETBSoundEvent::TeamNotice, ClosestToy->TBPS(), FVector::ZeroVector);
 		}
-		else
+		else if (!TryPush())
 		{
 			TB::Notice(this, TEXT("No toy in reach."));
 		}
 	}
-	else
+	else if (Box && Box->InRange(this) && Box->HasPrisoners())
 	{
-		if (Box && Box->InRange(this) && Box->HasPrisoners())
-		{
-			bRescuing = true;
-		}
-		else
-		{
-			TB::Notice(this, TB::Notices::ItemsAutoCollect);
-		}
+		bRescuing = true;
 	}
 }
 
@@ -1173,6 +1305,16 @@ void ATBCharacter::ServerReleaseInteract_Implementation()
 void ATBCharacter::ServerVehicleInput_Implementation(FVector2D Input)
 {
 	if (IsValid(EscapeVehicle) && CanAct()) EscapeVehicle->SetDrivingInput(this, Input);
+}
+
+void ATBCharacter::RequestLeaveVehicle()
+{
+	if (IsValid(EscapeVehicle)) ServerLeaveVehicle(EscapeVehicle);
+}
+
+void ATBCharacter::ServerLeaveVehicle_Implementation(ATBEscapeVehicle* Vehicle)
+{
+	if (IsValid(Vehicle) && EscapeVehicle == Vehicle && CanAct()) Vehicle->Leave(this);
 }
 
 void ATBCharacter::ServerDrop_Implementation()
@@ -1192,54 +1334,67 @@ void ATBCharacter::RequestInteract()
 {
 	if (CanAct())
 	{
+		bLocalHoldingInteract = IsLocallyControlled();
+		StartHandAction(EHandAction::Reach);
 		ServerInteract();
 	}
 }
 
 void ATBCharacter::ReleaseInteract()
 {
+	bLocalHoldingInteract = false;
 	ServerReleaseInteract();
 }
 
 void ATBCharacter::RequestDrop()
 {
+	if (HasCarriedToy()) StartHandAction(EHandAction::Release);
 	ServerDrop();
 }
 
 void ATBCharacter::RequestTaunt()
 {
 	if (IsLocallyControlled() && CanAct() && TBPS()->Team == ETBTeam::Toy)
+	{
+		StartHandAction(EHandAction::Taunt);
 		ServerTaunt();
+	}
 }
 
 void ATBCharacter::RequestPush()
 {
 	if (IsLocallyControlled() && CanAct() && TBPS()->Team == ETBTeam::Toy)
+	{
+		StartHandAction(EHandAction::Push);
 		ServerPush();
+	}
 }
 
 void ATBCharacter::ServerPush_Implementation()
 {
-	TryPush();
+	if (!IsHuman()) TryPush();
 }
 
 bool ATBCharacter::TryPush()
 {
-	if (!HasAuthority() || !CanAct() || TBPS()->Team != ETBTeam::Toy) return false;
+	if (!HasAuthority() || !CanAct()) return false;
+	const bool bHuman = IsHuman();
+	if (!bHuman && TBPS()->Team != ETBTeam::Toy) return false;
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (Now - LastPushTime < .45) return false;
 	LastPushTime = Now;
 
 	const FVector Start = GetActorLocation();
 	const FVector Forward = FRotator(0, GetControlRotation().Yaw, 0).Vector();
-	constexpr float Reach = 42.f;
+	const float Reach = bHuman ? 78.f : 42.f;
 	FCollisionObjectQueryParams Types(ECC_PhysicsBody);
 	Types.AddObjectTypesToQuery(ECC_WorldDynamic);
 	Types.AddObjectTypesToQuery(ECC_GameTraceChannel1);
 	TArray<FHitResult> Contacts;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(TBToyPush), false, this);
-	GetWorld()->SweepMultiByObjectType(Contacts, Start, Start + Forward * Reach, FQuat::Identity,
-	    Types, FCollisionShape::MakeSphere(12.f), Query);
+	const FCollisionShape Shape = bHuman ? FCollisionShape::MakeCapsule(18.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight())
+	                                   : FCollisionShape::MakeSphere(12.f);
+	GetWorld()->SweepMultiByObjectType(Contacts, Start, Start + Forward * Reach, FQuat::Identity, Types, Shape, Query);
 	for (const FHitResult& Hit : Contacts)
 	{
 		auto* Part = Hit.GetComponent();
@@ -1247,9 +1402,10 @@ bool ATBCharacter::TryPush()
 		if (!Part) continue;
 		if (Ally)
 		{
-			if (Part != Ally->GetCapsuleComponent() || !Ally->CanAct() || Ally->TBPS()->Team != ETBTeam::Toy) continue;
+			if (bHuman || Part != Ally->GetCapsuleComponent() || !Ally->CanAct() || Ally->TBPS()->Team != ETBTeam::Toy) continue;
 		}
 		else if (!Part->ComponentHasTag(TEXT("TBPushable")) || !Part->IsSimulatingPhysics()) continue;
+		if (bHuman && !Part->ComponentHasTag(TEXT("TBHandPushProp"))) continue;
 
 		if (FVector::DotProduct(Forward, Part->Bounds.Origin - Start) <= 0.f) continue;
 		const FVector Contact = Hit.bStartPenetrating ? Part->Bounds.Origin : FVector(Hit.ImpactPoint);
@@ -1257,6 +1413,8 @@ bool ATBCharacter::TryPush()
 
 		if (Ally)
 			Ally->LaunchCharacter(Forward * 145.f + FVector::UpVector * 65.f, true, false);
+		else if (Part->ComponentHasTag(TEXT("TBHandPushProp")) || Part->ComponentHasTag(TEXT("TBBumpProp")))
+			Part->AddImpulseAtLocation(Forward * FMath::Min(Part->GetMass() * 160.f, bHuman ? 300.f : 60.f), Contact);
 		else
 			Part->AddImpulseAtLocation((Forward * 190.f + FVector::UpVector * 22.f) * Part->GetMass(), Contact);
 		UTBAudioEvents::Emit(this, ETBSoundEvent::ToyPush, TBPS(), Contact);
@@ -1321,7 +1479,7 @@ void ATBCharacter::Right(float InputValue)
 // 運ばれている間は移動できないが、人間の周りを左右に回り込める。
 void ATBCharacter::Yaw(float InputValue)
 {
-	if (!IsMovementLocked() || Carrier || EscapeVehicle)
+	if (!IsMovementLocked() || Carrier)
 	{
 		AddControllerYawInput(InputValue * LookScale().X);
 	}
@@ -1337,7 +1495,7 @@ FVector2D ATBCharacter::LookScale()
 // 運ばれている間の見下ろし角は掴まれた時点の値で固定する。
 void ATBCharacter::Pitch(float InputValue)
 {
-	if (!IsMovementLocked() || EscapeVehicle)
+	if (!IsMovementLocked())
 	{
 		AddControllerPitchInput(InputValue * LookScale().Y);
 	}
@@ -1428,6 +1586,7 @@ void ATBCharacter::EmotePressed(ETBEmoteKind Kind)
 void ATBCharacter::SetupPlayerInputComponent(UInputComponent* Input)
 {
 	Super::SetupPlayerInputComponent(Input);
+	Input->BindKey(EKeys::Q, IE_Pressed, this, &ATBCharacter::RequestLeaveVehicle).bConsumeInput = false;
 	FInputKeyBinding SecretDance(FInputChord(EKeys::Zero), IE_Pressed);
 	SecretDance.bConsumeInput = false;
 	SecretDance.KeyDelegate.GetDelegateForManualSet().BindUObject(this, &ATBCharacter::EmotePressed, ETBEmoteKind::WildDance);
@@ -1450,7 +1609,7 @@ void ATBCharacter::SetupPlayerInputComponent(UInputComponent* Input)
 			Enhanced->BindAction(JumpAction, ETriggerEvent::Completed, this, &ATBCharacter::JumpReleased);
 			Enhanced->BindAction(JumpAction, ETriggerEvent::Canceled, this, &ATBCharacter::JumpReleased);
 		}
-		// しゃがみは人間、ダッシュは人形のIMCにだけある。どちらが効くかは付いているIMCで決まる。
+		// 姿勢Actionを押している間、人間はしゃがみ、おもちゃは倒れる。キー設定行は陣営別。
 		if (const UInputAction* CrouchAction = Settings->CrouchAction.LoadSynchronous())
 		{
 			Enhanced->BindAction(CrouchAction, ETriggerEvent::Started, this, &ATBCharacter::CrouchPressed);
@@ -1543,12 +1702,15 @@ void ATBCharacter::UpdateItemContact(float DeltaSeconds)
 		ContactItem = nullptr;
 		ItemProgress = 0;
 		float ClosestDistanceSquared = MAX_flt;
-		for (TActorIterator<ATBPickup> It(GetWorld()); It; ++It)
+		TSet<AActor*> Overlaps;
+		GetOverlappingActors(Overlaps, ATBPickup::StaticClass());
+		for (AActor* Actor : Overlaps)
 		{
-			const float DistanceSquared = FVector::DistSquared(GetActorLocation(), It->GetActorLocation());
-			if (It->Touches(this) && DistanceSquared < ClosestDistanceSquared)
+			ATBPickup* Pickup = CastChecked<ATBPickup>(Actor);
+			const float DistanceSquared = FVector::DistSquared(GetActorLocation(), Pickup->GetActorLocation());
+			if (DistanceSquared < ClosestDistanceSquared && Pickup->Touches(this))
 			{
-				ContactItem = *It;
+				ContactItem = Pickup;
 				ClosestDistanceSquared = DistanceSquared;
 			}
 		}

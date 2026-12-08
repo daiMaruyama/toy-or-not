@@ -3,14 +3,8 @@
 #include "UI/TBOptionsMenu.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Blueprint/WidgetTree.h"
-#include "Components/Border.h"
 #include "Components/Button.h"
-#include "Components/CanvasPanel.h"
-#include "Components/CanvasPanelSlot.h"
-#include "Components/Image.h"
-#include "Components/ScaleBox.h"
 #include "Components/ScrollBox.h"
-#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -25,13 +19,30 @@
 #include "Input/TBKeyRemap.h"
 #include "InputCoreTypes.h"
 #include "TBKeyRow.h"
+#include "TBOptionLabel.h"
 #include "TBOptionRow.h"
+#include "ToonStory.h"
 #include "TBOptionsPages.h"
-#include "TBPaperStyle.h"
+#include "TBPaperButtonWidget.h"
+#include "TBUIText.h"
+
+UTBOptionsMenu* UTBOptionsMenu::Create(APlayerController* Player)
+{
+	const TCHAR* Path = TEXT("/Game/UI/Designer/WBP_OptionsMenu.WBP_OptionsMenu_C");
+	UClass* MenuClass = LoadClass<UTBOptionsMenu>(nullptr, Path);
+	if (!MenuClass)
+	{
+		UE_LOG(LogToonStory, Error, TEXT("%s が見つからないので、設定画面を開けない"), Path);
+		return nullptr;
+	}
+	auto* Menu = Player ? CreateWidget<UTBOptionsMenu>(Player, MenuClass) : nullptr;
+	// 部品が足りずに作れなかった設定画面は返さない（閉じるボタンもないまま入力を取ってしまうため）。理由は Build がログに出す。
+	return Menu && Menu->bBuilt ? Menu : nullptr;
+}
 
 UTBOptionsMenu* UTBOptionsMenu::Open(APlayerController* Player, TFunction<void()> OnClosed)
 {
-	auto* Menu = Player ? CreateWidget<UTBOptionsMenu>(Player) : nullptr;
+	auto* Menu = Create(Player);
 	if (!Menu)
 	{
 		return nullptr;
@@ -48,186 +59,160 @@ void UTBOptionsMenu::NativeOnInitialized()
 	SetIsFocusable(true);
 	if (auto* Settings = UTBGameUserSettings::Get())
 	{
-		Build(*Settings);
+		if (!Build(*Settings))
+		{
+			return;
+		}
+		bBuilt = true;
 		ShowPage(0);
+		LanguageChangedHandle = TBText::OnLanguageChanged().AddUObject(this, &ThisClass::RefreshLocalizedText);
 	}
 }
 
-void UTBOptionsMenu::Build(UTBGameUserSettings& Settings)
+bool UTBOptionsMenu::Build(UTBGameUserSettings& Settings)
 {
-	PaperFont = TBPaper::Font(this);
-	PaperTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/PaperClub/Panel.Panel"));
-	auto* Root = WidgetTree->ConstructWidget<UCanvasPanel>();
-	WidgetTree->RootWidget = Root;
-	auto Fill = [&](UWidget* Widget)
+	if (!ConfirmOverlay)
 	{
-		auto* Slot = Root->AddChildToCanvas(Widget);
-		Slot->SetAnchors(FAnchors(0, 0, 1, 1));
-		Slot->SetOffsets(FMargin(0));
-	};
-	auto* Dim = WidgetTree->ConstructWidget<UImage>();
-	Dim->SetColorAndOpacity(FLinearColor(0.015f, .025f, .02f, .78f));
-	Fill(Dim);
-	auto* Scale = WidgetTree->ConstructWidget<UScaleBox>();
-	Scale->SetStretch(EStretch::ScaleToFit);
-	Fill(Scale);
-	auto* Size = WidgetTree->ConstructWidget<USizeBox>();
-	Size->SetWidthOverride(1280);
-	Size->SetHeightOverride(800);
-	Scale->SetContent(Size);
-	auto* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
-	Size->SetContent(Canvas);
-	auto Place = [](UCanvasPanel* Panel, UWidget* Widget, float X, float Y, float W, float H)
+		UE_LOG(LogToonStory, Error, TEXT("設定画面は WBP_OptionsMenu から作ること（UTBOptionsMenu::Create / Open）"));
+		return false;
+	}
+	// 見た目は WBP が持つ。行・見出し・注記の WBP が 1 つでも無ければ、ページの中身は作らない。
+	SliderRowClass = LoadClass<UTBOptionRow>(nullptr, TEXT("/Game/UI/Designer/WBP_OptionSliderRow.WBP_OptionSliderRow_C"));
+	ChoiceRowClass = LoadClass<UTBOptionRow>(nullptr, TEXT("/Game/UI/Designer/WBP_OptionChoiceRow.WBP_OptionChoiceRow_C"));
+	KeyRowClass = LoadClass<UTBKeyRow>(nullptr, TEXT("/Game/UI/Designer/WBP_KeyRow.WBP_KeyRow_C"));
+	HeadingClass = LoadClass<UTBOptionLabel>(nullptr, TEXT("/Game/UI/Designer/WBP_OptionHeading.WBP_OptionHeading_C"));
+	NoteClass = LoadClass<UTBOptionLabel>(nullptr, TEXT("/Game/UI/Designer/WBP_OptionNote.WBP_OptionNote_C"));
+	if (!SliderRowClass || !ChoiceRowClass || !KeyRowClass || !HeadingClass || !NoteClass)
 	{
-		auto* Slot = Panel->AddChildToCanvas(Widget);
-		Slot->SetPosition(FVector2D(X, Y));
-		Slot->SetSize(FVector2D(W, H));
-	};
-	auto Label = [this](const FString& Text, int32 FontSize, FLinearColor Color) { return MakeLabel(Text, FontSize, Color); };
-	auto AddButton = [&](UCanvasPanel* Panel, const FString& Text, float X, float Y, float W, bool Secondary = false)
+		UE_LOG(LogToonStory, Error, TEXT("設定の行の WBP（WBP_OptionSliderRow、WBP_OptionChoiceRow、WBP_KeyRow、WBP_OptionHeading、WBP_OptionNote）が見つからないので、設定画面を作らない"));
+		return false;
+	}
+
+	// WBP の部品から、操作に使う配列とボタンを取り出す。
+	Pages = {PageAudio, PageDisplay, PageControls, PageLanguage};
+	PageRoots = {ScrollAudio, ScrollDisplay, ScrollControls, ScrollLanguage};
+	ControlsScroll = ScrollControls;
+	UTBPaperButton* const TabParts[] = {SettingsTab0, SettingsTab1, SettingsTab2, SettingsTab3};
+	const TCHAR* TabKeys[] = {TEXT("Options.Audio"), TEXT("Options.Display"), TEXT("Options.Controls"), TEXT("Options.Language")};
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(TabParts); ++Index)
 	{
-		auto* Button = WidgetTree->ConstructWidget<UButton>();
-		Button->SetStyle(TBPaper::ButtonStyle(PaperTexture, Secondary));
-		Button->SetContent(Label(Text, 20, TBPaper::Ink));
-		Place(Panel, Button, X, Y, W, 56);
-		return Button;
-	};
-	auto* Card = WidgetTree->ConstructWidget<UBorder>();
-	Card->SetBrush(TBPaper::Brush(PaperTexture, TBPaper::Cream));
-	Place(Canvas, Card, 200, 40, 880, 720);
-	Place(Canvas, Label(TEXT("オプション"), 30, TBPaper::Accent), 240, 74, 260, 50);
-	Tabs.Add(AddButton(Canvas, TEXT("音"), 520, 68, 160));
-	Tabs.Add(AddButton(Canvas, TEXT("画面"), 690, 68, 160));
-	Tabs.Add(AddButton(Canvas, TEXT("操作"), 860, 68, 160));
+		TabParts[Index]->SetCaption(TBText::Get(TabKeys[Index]));
+		Tabs.Add(TabParts[Index]->GetButton());
+	}
+	ResetButton = SettingsReset->GetButton();
+	CloseButton = SettingsClose->GetButton();
+	JapaneseButton = LanguageJapanese->GetButton();
+	EnglishButton = LanguageEnglish->GetButton();
+	KeepButton = ConfirmKeep->GetButton();
+	KeySwapButton = KeySwap->GetButton();
+	KeyCancelButton = KeyCancel->GetButton();
+	KeyCloseButton = KeyClose->GetButton();
+
+	// 文字だけを入れる。
+	TitleLabel->SetText(TBText::Get(TEXT("Options.Title")));
+	SettingsReset->SetCaption(TBText::Get(TEXT("Options.ResetAll")));
+	SettingsClose->SetCaption(TBText::Get(TEXT("Options.Close")));
+	LanguageHeading->SetText(TBText::Get(TEXT("Options.DisplayLanguage")));
+	LanguageJapanese->SetCaption(TBText::Get(TEXT("Language.Japanese")));
+	LanguageEnglish->SetCaption(TBText::Get(TEXT("Language.English")));
+	ConfirmHeading->SetText(TBText::Get(TEXT("Options.ConfirmTitle")));
+	ConfirmKeep->SetCaption(TBText::Get(TEXT("Options.Keep")));
+	ConfirmRevert->SetCaption(TBText::Get(TEXT("Options.Revert")));
+	KeyHeading->SetText(TBText::Get(TEXT("Keys.Title")));
+	KeySwap->SetCaption(TBText::Get(TEXT("Keys.Swap")));
+	KeyCancel->SetCaption(TBText::Get(TEXT("Keys.Cancel")));
+	KeyClose->SetCaption(TBText::Get(TEXT("Keys.Close")));
+
+	// 押されたときの動き。
 	Tabs[0]->OnClicked.AddDynamic(this, &ThisClass::ShowAudio);
 	Tabs[1]->OnClicked.AddDynamic(this, &ThisClass::ShowDisplay);
 	Tabs[2]->OnClicked.AddDynamic(this, &ThisClass::ShowControls);
-	for (int32 Index = 0; Index < Tabs.Num(); ++Index)
-	{
-		auto* Box = WidgetTree->ConstructWidget<UVerticalBox>();
-		Pages.Add(Box);
-		if (Index == TBOptionsPage::Controls)
-		{
-			// キーの行が多いので、スクロールで包む。右にスクロールバーの分を空ける。
-			ControlsScroll = WidgetTree->ConstructWidget<UScrollBox>();
-			ControlsScroll->AddChild(Box);
-			Place(Canvas, ControlsScroll, 240, 150, 824, 500);
-			PageRoots.Add(ControlsScroll);
-		}
-		else
-		{
-			Place(Canvas, Box, 240, 150, 800, 500);
-			PageRoots.Add(Box);
-		}
-	}
-	ResetButton = AddButton(Canvas, TEXT("初期設定に戻す"), 240, 672, 360, true);
+	Tabs[3]->OnClicked.AddDynamic(this, &ThisClass::ShowLanguage);
 	ResetButton->OnClicked.AddDynamic(this, &ThisClass::ResetPage);
-	CloseButton = AddButton(Canvas, TEXT("閉じる [Esc]"), 680, 672, 360);
 	CloseButton->OnClicked.AddDynamic(this, &ThisClass::Close);
+	JapaneseButton->OnClicked.AddDynamic(this, &ThisClass::SelectJapanese);
+	EnglishButton->OnClicked.AddDynamic(this, &ThisClass::SelectEnglish);
+	KeepButton->OnClicked.AddDynamic(this, &ThisClass::KeepVideoMode);
+	ConfirmRevert->GetButton()->OnClicked.AddDynamic(this, &ThisClass::RevertVideoMode);
+	KeySwapButton->OnClicked.AddDynamic(this, &ThisClass::SwapKey);
+	KeyCancelButton->OnClicked.AddDynamic(this, &ThisClass::CancelKey);
+	KeyCloseButton->OnClicked.AddDynamic(this, &ThisClass::CancelKey);
 
 	TBOptionsPages::BuildAudio(*this, Settings);
 	TBOptionsPages::BuildDisplay(*this, Settings);
 	TBOptionsPages::BuildControls(*this, Settings);
-
-	// 解像度と画面モードを変えたあとの確認。
-	auto* Confirm = WidgetTree->ConstructWidget<UCanvasPanel>();
-	Place(Canvas, Confirm, 0, 0, 1280, 800);
-	auto* ConfirmDim = WidgetTree->ConstructWidget<UImage>();
-	ConfirmDim->SetColorAndOpacity(FLinearColor(0.015f, .025f, .02f, .6f));
-	Place(Confirm, ConfirmDim, 0, 0, 1280, 800);
-	auto* ConfirmCard = WidgetTree->ConstructWidget<UBorder>();
-	ConfirmCard->SetBrush(TBPaper::Brush(PaperTexture));
-	Place(Confirm, ConfirmCard, 380, 280, 520, 240);
-	ConfirmText = Label(TEXT(""), 22, TBPaper::Ink);
-	Place(Confirm, ConfirmText, 420, 310, 440, 90);
-	KeepButton = AddButton(Confirm, TEXT("このままにする"), 420, 430, 210);
-	KeepButton->OnClicked.AddDynamic(this, &ThisClass::KeepVideoMode);
-	AddButton(Confirm, TEXT("元に戻す"), 650, 430, 210, true)->OnClicked.AddDynamic(this, &ThisClass::RevertVideoMode);
-	ConfirmOverlay = Confirm;
-	ConfirmOverlay->SetVisibility(ESlateVisibility::Collapsed);
-
-	// キーの付け替えの板。暗い幕を押せる（Visible）にして、後ろの行やボタンを押せなくする。
-	auto* KeyLayer = WidgetTree->ConstructWidget<UCanvasPanel>();
-	Place(Canvas, KeyLayer, 0, 0, 1280, 800);
-	auto* KeyDim = WidgetTree->ConstructWidget<UImage>();
-	KeyDim->SetColorAndOpacity(FLinearColor(0.015f, .025f, .02f, .6f));
-	KeyDim->SetVisibility(ESlateVisibility::Visible);
-	Place(KeyLayer, KeyDim, 0, 0, 1280, 800);
-	auto* KeyCard = WidgetTree->ConstructWidget<UBorder>();
-	KeyCard->SetBrush(TBPaper::Brush(PaperTexture));
-	Place(KeyLayer, KeyCard, 380, 260, 520, 280);
-	KeyPromptText = Label(TEXT(""), 22, TBPaper::Ink);
-	KeyPromptText->SetAutoWrapText(true);
-	Place(KeyLayer, KeyPromptText, 420, 290, 440, 110);
-	KeyErrorText = Label(TEXT(""), 18, FLinearColor(.75f, .1f, .08f));
-	KeyErrorText->SetAutoWrapText(true);
-	Place(KeyLayer, KeyErrorText, 420, 400, 440, 40);
-	KeySwapButton = AddButton(KeyLayer, TEXT("入れ替える"), 420, 460, 210);
-	KeySwapButton->OnClicked.AddDynamic(this, &ThisClass::SwapKey);
-	KeyCancelButton = AddButton(KeyLayer, TEXT("やめる"), 650, 460, 210, true);
-	KeyCancelButton->OnClicked.AddDynamic(this, &ThisClass::CancelKey);
-	KeyCloseButton = AddButton(KeyLayer, TEXT("とじる"), 535, 460, 210);
-	KeyCloseButton->OnClicked.AddDynamic(this, &ThisClass::CancelKey);
-	KeyOverlay = KeyLayer;
-	KeyOverlay->SetVisibility(ESlateVisibility::Collapsed);
+	return true;
 }
 
-UTBOptionRow* UTBOptionsMenu::AddRow(int32 PageIndex, const FString& Label, bool bBar)
+UTBOptionRow* UTBOptionsMenu::AddRow(int32 PageIndex, const FText& Label, bool bBar)
 {
-	auto* Row = CreateWidget<UTBOptionRow>(this);
-	Row->Build(Label, PaperFont, PaperTexture, bBar);
+	// 見た目は WBP が持つ。スライダー型と選択肢型は別の WBP（Build で読み込み済み）。
+	auto* Row = CreateWidget<UTBOptionRow>(this, bBar ? SliderRowClass : ChoiceRowClass);
+	Row->SetLabel(Label);
 	// 変えたあとの音量・設定で鳴らす。ほかの行の表示も変わることがあるので、全部の行を更新する。
 	Row->Changed = [this]
 	{
 		PlayClick();
 		RefreshRows();
 	};
-	Pages[PageIndex]->AddChildToVerticalBox(Row)->SetPadding(FMargin(0, 0, 0, 2));
+	Pages[PageIndex]->AddChildToVerticalBox(Row);
 	Rows.Add(Row);
 	return Row;
 }
 
-void UTBOptionsMenu::AddNote(int32 PageIndex, const FString& Text)
+void UTBOptionsMenu::AddNote(int32 PageIndex, const FText& Text)
 {
-	Pages[PageIndex]->AddChildToVerticalBox(MakeLabel(Text, 15, TBPaper::Muted));
+	auto* Note = CreateWidget<UTBOptionLabel>(this, NoteClass);
+	Note->SetText(Text);
+	Pages[PageIndex]->AddChildToVerticalBox(Note);
 }
 
-void UTBOptionsMenu::AddHeading(int32 PageIndex, const FString& Text)
+UTBOptionLabel* UTBOptionsMenu::AddHeading(int32 PageIndex, const FText& Text)
 {
-	Pages[PageIndex]->AddChildToVerticalBox(MakeLabel(Text, 22, TBPaper::Accent))->SetPadding(FMargin(0, 14, 0, 4));
+	auto* Heading = CreateWidget<UTBOptionLabel>(this, HeadingClass);
+	Heading->SetText(Text);
+	Pages[PageIndex]->AddChildToVerticalBox(Heading);
+	return Heading;
 }
 
-UTBKeyRow* UTBOptionsMenu::AddKeyRow(int32 PageIndex, const FString& Label, FName MappingName)
+UTBKeyRow* UTBOptionsMenu::AddKeyRow(int32 PageIndex, const FText& Label, FName MappingName)
 {
-	auto* Row = CreateWidget<UTBKeyRow>(this);
-	Row->Build(Label, MappingName, PaperFont, PaperTexture);
+	auto* Row = CreateWidget<UTBKeyRow>(this, KeyRowClass);
+	Row->Setup(Label, MappingName);
 	Row->Pressed = [this, MappingName] { BeginKeyCapture(MappingName); };
 	Row->Reset = [this, MappingName] { BeginKeyReset(MappingName); };
-	Pages[PageIndex]->AddChildToVerticalBox(Row)->SetPadding(FMargin(0, 0, 0, 2));
+	Pages[PageIndex]->AddChildToVerticalBox(Row);
 	KeyRows.Add(Row);
 	return Row;
-}
-
-UTextBlock* UTBOptionsMenu::MakeLabel(const FString& Text, int32 FontSize, FLinearColor Color)
-{
-	auto* Block = WidgetTree->ConstructWidget<UTextBlock>();
-	Block->SetText(FText::FromString(Text));
-	Block->SetFont(FSlateFontInfo(PaperFont, FontSize));
-	Block->SetColorAndOpacity(Color);
-	return Block;
 }
 
 void UTBOptionsMenu::ShowPage(int32 Index)
 {
 	Page = FMath::Clamp(Index, 0, Pages.Num() - 1);
+	if (Page == TBOptionsPage::Audio)
+	{
+		SpeakerRefreshElapsed = 0.f;
+		RefreshSpeakerRows();
+	}
+	UTBPaperButton* const TabParts[] = {SettingsTab0, SettingsTab1, SettingsTab2, SettingsTab3};
 	for (int32 Other = 0; Other < PageRoots.Num(); ++Other)
 	{
 		PageRoots[Other]->SetVisibility(Other == Page ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-		Tabs[Other]->SetStyle(TBPaper::ButtonStyle(PaperTexture, Other != Page));
+		const bool Selected = Other == Page;
+		// 選ばれたタブの見た目は WBP の層が持つ。ここでは出し入れだけ。
+		TabParts[Other]->SetSelected(Selected);
+		if (Selected) PageHeading->SetText(TabParts[Other]->GetCaption());
 	}
+	ResetButton->SetVisibility(Page == TBOptionsPage::Language ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 	if (Page == TBOptionsPage::Controls && ControlsScroll)
 	{
 		ControlsScroll->ScrollToStart();
+	}
+	if (Page == TBOptionsPage::Language)
+	{
+		const bool bEnglish = TBText::GetLanguage() == TEXT("en");
+		LanguageJapanese->SetSelected(!bEnglish);
+		LanguageEnglish->SetSelected(bEnglish);
 	}
 	RefreshRows();
 }
@@ -251,6 +236,30 @@ void UTBOptionsMenu::ShowControls()
 	if (IsCapturing()) return;
 	PlayClick();
 	ShowPage(2);
+}
+
+void UTBOptionsMenu::ShowLanguage()
+{
+	if (IsCapturing()) return;
+	PlayClick();
+	ShowPage(TBOptionsPage::Language);
+}
+
+void UTBOptionsMenu::SelectJapanese() { SelectLanguage(TEXT("ja")); }
+void UTBOptionsMenu::SelectEnglish() { SelectLanguage(TEXT("en")); }
+
+void UTBOptionsMenu::SelectLanguage(const TCHAR* Code)
+{
+	auto* Settings = UTBGameUserSettings::Get();
+	if (!Settings || IsCapturing() || IsConfirming()) return;
+	Settings->SetLanguage(Code);
+	Settings->CommitLanguage();
+	PlayClick();
+}
+
+void UTBOptionsMenu::RefreshLocalizedText()
+{
+	ShowPage(Page);
 }
 
 void UTBOptionsMenu::RefreshRows()
@@ -282,6 +291,11 @@ void UTBOptionsMenu::ResetPage()
 		Settings->ResetDisplay();
 		Settings->CommitDisplay();
 	}
+	else if (Page == TBOptionsPage::Language)
+	{
+		Settings->SetLanguage(TEXT("ja"));
+		Settings->CommitLanguage();
+	}
 	else
 	{
 		Settings->ResetControls();
@@ -308,6 +322,7 @@ void UTBOptionsMenu::ChangeVideoMode(TFunctionRef<void(UTBGameUserSettings&)> Ch
 	Settings->ApplyResolutionSettings(false);
 	ConfirmUntil = FPlatformTime::Seconds() + TB::ConfigData().Display.VideoModeConfirmSeconds;
 	ConfirmOverlay->SetVisibility(ESlateVisibility::Visible);
+	SetBackgroundEnabled(false);
 	KeepButton->SetKeyboardFocus();
 }
 
@@ -324,6 +339,7 @@ void UTBOptionsMenu::KeepVideoMode()
 		Settings->SaveSettings();
 	}
 	ConfirmOverlay->SetVisibility(ESlateVisibility::Collapsed);
+	SetBackgroundEnabled(true);
 	PlayClick();
 	RefreshRows();
 	SetKeyboardFocus();
@@ -344,6 +360,7 @@ void UTBOptionsMenu::RevertVideoMode()
 		RestoreVideoMode(*Settings);
 	}
 	ConfirmOverlay->SetVisibility(ESlateVisibility::Collapsed);
+	SetBackgroundEnabled(true);
 	PlayClick(true);
 	RefreshRows();
 	SetKeyboardFocus();
@@ -352,6 +369,15 @@ void UTBOptionsMenu::RevertVideoMode()
 void UTBOptionsMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
+	if (bBuilt && Page == TBOptionsPage::Audio)
+	{
+		SpeakerRefreshElapsed += DeltaTime;
+		if (SpeakerRefreshElapsed >= .5f)
+		{
+			SpeakerRefreshElapsed = 0.f;
+			RefreshSpeakerRows();
+		}
+	}
 	if (!IsConfirming())
 	{
 		return;
@@ -362,8 +388,7 @@ void UTBOptionsMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		RevertVideoMode();
 		return;
 	}
-	ConfirmText->SetText(FText::FromString(
-	    FString::Printf(TEXT("この表示でよろしいですか？\nあと %d 秒で元に戻ります。"), FMath::CeilToInt(Left))));
+	ConfirmText->SetText(FText::Format(TBText::Get(TEXT("Options.ConfirmCountdown")), FMath::CeilToInt(Left)));
 }
 
 void UTBOptionsMenu::BeginKeyCapture(FName MappingName)
@@ -547,6 +572,12 @@ void UTBOptionsMenu::SetBackgroundEnabled(bool bEnabled)
 	{
 		Tab->SetIsEnabled(bEnabled);
 	}
+	// 押せる・押せないで、選ばれたタブの層が切り替わる（見た目は WBP）。
+	UTBPaperButton* const TabParts[] = {SettingsTab0, SettingsTab1, SettingsTab2, SettingsTab3};
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(TabParts); ++Index)
+	{
+		TabParts[Index]->SetSelected(Index == Page);
+	}
 	ResetButton->SetIsEnabled(bEnabled);
 	CloseButton->SetIsEnabled(bEnabled);
 }
@@ -650,6 +681,10 @@ FReply UTBOptionsMenu::NativeOnPreviewKeyDown(const FGeometry& Geometry, const F
 	}
 	if (KeyEvent.GetKey() == EKeys::Escape)
 	{
+		if (Rows.ContainsByPredicate([](const UTBOptionRow* Row) { return Row->IsChoiceOpen(); }))
+		{
+			return Super::NativeOnPreviewKeyDown(Geometry, KeyEvent);
+		}
 		if (IsConfirming())
 		{
 			RevertVideoMode();
@@ -684,6 +719,8 @@ void UTBOptionsMenu::Close()
 
 void UTBOptionsMenu::NativeDestruct()
 {
+	TBText::OnLanguageChanged().Remove(LanguageChangedHandle);
+	LanguageChangedHandle.Reset();
 	// 確認していない解像度・画面モードは、閉じるときに元に戻す。ステージの移動で画面ごと消えたときも、ここを通る。
 	if (IsConfirming())
 	{

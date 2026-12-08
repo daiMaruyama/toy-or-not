@@ -2,71 +2,185 @@
 
 #include "TBHUD.h"
 #include "TBPaperStyle.h"
+#include "TBOptionsMenu.h"
+#include "TBUIText.h"
+#include "UI/TBHudResults.h"
+#include "UI/TBHudBlackout.h"
+#include "UI/TBHudGuides.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "UI/TBHudLobby.h"
+#include "UI/TBHudStagePicker.h"
+#include "UI/TBHudMatchCues.h"
+#include "UI/TBHudTopBar.h"
 #include "Core/TBLobbySettings.h"
-#include "Core/TBChat.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
 #include "Core/TBController.h"
 #include "Input/TBKeyLabels.h"
-#include "Core/TBSession.h"
 #include "Core/TBGameHelpers.h"
 #include "Character/TBCharacter.h"
-#include "GamePlay/Items/TBCarryableItem.h"
 #include "Data/TBRuleData.h"
-#include "Data/TBPresentationData.h"
 #include "GamePlay/TBBox.h"
 #include "GamePlay/Events/TBMomArrivalZone.h"
-#include "GamePlay/TBBoxEscapeCourse.h"
+#include "GamePlay/Items/TBEscapeExit.h"
+#include "GamePlay/Items/TBEscapeVehicle.h"
+#include "GamePlay/TBRuleMath.h"
+#include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Canvas.h"
+#include "CanvasItem.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 
 static TAutoConsoleVariable<int32> CVarTBDebugHUD(TEXT("tb.DebugHUD"), 0, TEXT("Show detailed match diagnostics."));
 
+
+void ATBHUD::BeginStageDraft()
+{
+	if (const auto* State = TB::GS(GetWorld()))
+	{
+		StageDraft = State->Settings;
+		LastDraftNPCCounts = StageDraft.NPCHumans + StageDraft.NPCToys > 0
+		    ? FIntPoint(StageDraft.NPCHumans, StageDraft.NPCToys) : FIntPoint(0, 1);
+		DraftStage = State->SelectedStage;
+		DraftPlayerCount = StageDraft.Humans + StageDraft.Toys;
+		StageDraftNotice = NAME_None;
+		NormalizeStageDraft();
+	}
+}
+
+void ATBHUD::NormalizeStageDraft()
+{
+	const auto* State = TB::GS(GetWorld());
+	if (!State) return;
+	int32 Count = 0, HumanPreferences = 0, ToyPreferences = 0;
+	for (const APlayerState* Player : State->PlayerArray)
+	{
+		const auto* Info = Cast<ATBPlayerState>(Player);
+		if (!Info || Info->IsABot()) continue;
+		++Count;
+		HumanPreferences += Info->Preference == ETBTeam::Human ? 1 : 0;
+		ToyPreferences += Info->Preference == ETBTeam::Toy ? 1 : 0;
+	}
+	if (DraftPlayerCount != Count) StageDraftNotice = TEXT("Stage.RosterChanged");
+	DraftPlayerCount = Count;
+	StageDraft.NPCHumans = FMath::Clamp(StageDraft.NPCHumans, 0, FMath::Max(0, State->PlayerLimit - Count));
+	StageDraft.NPCToys = FMath::Clamp(StageDraft.NPCToys, 0,
+	    FMath::Max(0, State->PlayerLimit - Count - StageDraft.NPCHumans));
+	const FTBSettings Defaults;
+	StageDraft.Humans = TBRuleMath::AutoHumanPlayers(Count, HumanPreferences, ToyPreferences,
+	    StageDraft.NPCHumans, StageDraft.NPCToys, Defaults.Humans, Defaults.Toys);
+	StageDraft.Toys = Count - StageDraft.Humans;
+	StageDraft.Duration = FMath::Clamp(StageDraft.Duration, TB::Rules().Match.MinDuration, TB::Rules().Match.MaxDuration);
+	StageDraft.RequiredItems = FMath::Clamp(StageDraft.RequiredItems, 1, TBLobbySettings::StageItemCount(DraftStage));
+}
+
 bool ATBHUD::HandleLobbyPanelClick(FName Name)
 {
-	if (Name == TEXT("OpenSettings"))
+	if (Name == TEXT("OpenSettings") || Name == TEXT("ChangeStage"))
 	{
+		const auto* State = TB::GS(GetWorld());
+		if (!State || State->Phase != ETBPhase::Lobby || State->bTravelPending) return true;
+		if (!bStagePickerOpen) BeginStageDraft();
 		bLobbySettingsOpen = true;
-		bStagePickerOpen = false;
+		bStagePickerOpen = true;
 		return true;
 	}
-	if (Name == TEXT("CloseSettings"))
+	if (Name == TEXT("CloseSettings") || Name == TEXT("CancelStage"))
 	{
 		bLobbySettingsOpen = false;
 		bStagePickerOpen = false;
+		DraftStage = INDEX_NONE;
+		StageDraftNotice = NAME_None;
 		return true;
 	}
 	if (Name == TEXT("Ready") || Name == TEXT("Start"))
 	{
-		return false;
+		return bStagePickerOpen;
 	}
 	if (!bLobbySettingsOpen)
 	{
 		return true;
 	}
-	if (Name == TEXT("ChangeStage"))
+	if (Name == TEXT("Child") || Name == TEXT("Toy") || Name == TEXT("Either"))
 	{
-		bStagePickerOpen = true;
-		return true;
-	}
-	if (Name == TEXT("CancelStage"))
-	{
-		bStagePickerOpen = false;
+		if (auto* PC = Cast<ATBController>(GetOwningPlayerController()))
+			PC->TBPrefer(Name == TEXT("Child") ? 1 : Name == TEXT("Toy") ? 2 : 0);
 		return true;
 	}
 	const int32 Stage = Name == TEXT("StageExpanded") ? TBLobbySettings::DemoStageId
 	                    : Name == TEXT("StagePlayroom") ? TBLobbySettings::HouseStageId
+	                    : Name == TEXT("StageRandom") ? TBLobbySettings::RandomStageId
 	                                                    : INDEX_NONE;
-	if (bStagePickerOpen && Stage != INDEX_NONE)
+	if (bStagePickerOpen)
 	{
-		if (auto* PC = Cast<ATBController>(GetOwningPlayerController()))
+		auto* PC = Cast<ATBController>(GetOwningPlayerController());
+		auto* State = TB::GS(GetWorld());
+		if (!PC || !PC->HasAuthority() || !PC->IsLocalController() || !State ||
+		    State->Phase != ETBPhase::Lobby || State->bTravelPending) return true;
+		NormalizeStageDraft();
+		const auto& Match = TB::Rules().Match;
+		if (Name == TEXT("SaveStage"))
 		{
-			PC->ServerSelectStage(Stage);
+			if (!TBLobbySettings::IsStageAvailable(DraftStage))
+			{
+				StageDraftNotice = TEXT("Stage.SaveFailed");
+				return true;
+			}
+			PC->ServerSelectStage(DraftStage);
+			if (State->SelectedStage != DraftStage)
+			{
+				StageDraftNotice = TEXT("Stage.SaveFailed");
+				return true;
+			}
+			StageDraft.RequiredItems = FMath::Clamp(StageDraft.RequiredItems, 1,
+			    FMath::Max(1, TBLobbySettings::AvailableItems(GetWorld())));
+			PC->ServerRules(StageDraft);
+			bLobbySettingsOpen = false;
+			bStagePickerOpen = false;
+			DraftStage = INDEX_NONE;
+			StageDraftNotice = NAME_None;
+			return true;
 		}
-		bStagePickerOpen = false;
+		if (Stage != INDEX_NONE) DraftStage = Stage;
+		else if (Name == TEXT("DraftNextStage"))
+			DraftStage = TBLobbySettings::AdjacentStage(DraftStage, 1);
+		else if (Name == TEXT("DraftPreviousStage"))
+			DraftStage = TBLobbySettings::AdjacentStage(DraftStage, -1);
+		else if (Name == TEXT("DraftLessTime")) StageDraft.Duration -= Match.DurationStep;
+		else if (Name == TEXT("DraftMoreTime")) StageDraft.Duration += Match.DurationStep;
+		else if (Name == TEXT("DraftFewerItems")) --StageDraft.RequiredItems;
+		else if (Name == TEXT("DraftMoreItems")) ++StageDraft.RequiredItems;
+		else if (Name == TEXT("ToggleDraftNPCs"))
+		{
+			if (StageDraft.NPCHumans + StageDraft.NPCToys > 0)
+			{
+				LastDraftNPCCounts = FIntPoint(StageDraft.NPCHumans, StageDraft.NPCToys);
+				StageDraft.NPCHumans = StageDraft.NPCToys = 0;
+			}
+			else
+			{
+				StageDraft.NPCHumans = LastDraftNPCCounts.X;
+				StageDraft.NPCToys = LastDraftNPCCounts.Y;
+			}
+		}
+		else if (Name == TEXT("DraftMoreNPCHumans") || Name == TEXT("DraftFewerNPCHumans") ||
+		         Name == TEXT("DraftMoreNPCToys") || Name == TEXT("DraftFewerNPCToys"))
+		{
+			if (StageDraft.NPCHumans + StageDraft.NPCToys <= 0) return true;
+			if ((Name == TEXT("DraftMoreNPCHumans") || Name == TEXT("DraftMoreNPCToys")) &&
+			    DraftPlayerCount + StageDraft.NPCHumans + StageDraft.NPCToys >= State->PlayerLimit) return true;
+			LastDraftNPCCounts = FIntPoint(StageDraft.NPCHumans, StageDraft.NPCToys);
+			if (Name == TEXT("DraftMoreNPCHumans")) ++StageDraft.NPCHumans;
+			else if (Name == TEXT("DraftFewerNPCHumans")) --StageDraft.NPCHumans;
+			else if (Name == TEXT("DraftMoreNPCToys")) ++StageDraft.NPCToys;
+			else --StageDraft.NPCToys;
+		}
+		NormalizeStageDraft();
+		if (StageDraft.NPCHumans + StageDraft.NPCToys > 0)
+			LastDraftNPCCounts = FIntPoint(StageDraft.NPCHumans, StageDraft.NPCToys);
 		return true;
 	}
 	return bStagePickerOpen || Stage != INDEX_NONE || Name == TEXT("StageDemo");
@@ -75,365 +189,173 @@ bool ATBHUD::HandleLobbyPanelClick(FName Name)
 void ATBHUD::DrawLobby()
 {
 	auto* PC = Cast<ATBController>(GetOwningPlayerController());
-	auto* State = TB::GS(GetWorld());
-	if (!PC || !State)
-	{
-		return;
-	}
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	const float X = (Canvas->ClipX - 1200 * S) * .5f;
-	const float Y = (Canvas->ClipY - 740 * S) * .5f;
-	const FLinearColor Ink = TBPaper::Ink, Muted = TBPaper::Muted, Accent = TBPaper::Accent;
-	auto Text =
-	    [&](const FString& Value, float PX, float PY, float Scale = 1.f, FLinearColor Color = FLinearColor::White)
-	{ DrawText(Value, Color, X + PX * S, Y + PY * S, PaperFont, Scale * S); };
-	auto Panel = [&](float PX, float PY, float W, float H, FLinearColor Color)
-	{
-		if (H > 20)
-		{
-			PaperPanel(Color, X + PX * S, Y + PY * S, W * S, H * S);
-		}
-		else
-		{
-			DrawRect(Color, X + PX * S, Y + PY * S, W * S, H * S);
-		}
-	};
-	auto DrawNotice = [&](float PY, float Width, float AvailableHeight, bool IncludeStatus = false)
-	{
-		constexpr float FontScale = .85f;
-		float TextWidth = 0, TextHeight = 0;
-		GetTextSize(TEXT("あAg"), TextWidth, TextHeight, PaperFont, FontScale);
-		const float LineHeight = FMath::Max(16.f, TextHeight) + 6.f;
-		const int32 MaxLines = FMath::FloorToInt((AvailableHeight - 16.f) / LineHeight);
-		if (MaxLines < 1) return;
-		const float TextArea = Width - 28.f;
-		auto Fits = [&](const FString& Value)
-		{
-			GetTextSize(Value, TextWidth, TextHeight, PaperFont, FontScale);
-			return TextWidth <= TextArea;
-		};
-		auto Ellipsize = [&](FString Value)
-		{
-			while (!Value.IsEmpty() && !Fits(Value + TEXT("…"))) Value.LeftChopInline(1);
-			return Value + TEXT("…");
-		};
-		TArray<FString> Lines;
-		if (IncludeStatus)
-		{
-			if (auto* Session = PC->GetGameInstance()->GetSubsystem<UTBSession>())
-			{
-				FString Status = TBPaper::Status(Session->Status).Replace(TEXT("\r"), TEXT(" ")).Replace(TEXT("\n"), TEXT(" "));
-				// Keep space for the notice even when the session status is long.
-				if (!Status.IsEmpty() && (PC->Notice.IsEmpty() || MaxLines > 1))
-					Lines.Add(Fits(Status) ? Status : Ellipsize(Status));
-			}
-		}
-		FString Line;
-		const FString Message = PC->Notice.Replace(TEXT("\r"), TEXT(""));
-		for (int32 Index = 0; Index < Message.Len(); ++Index)
-		{
-			const TCHAR Character = Message[Index] == TEXT('\t') ? TEXT(' ') : Message[Index];
-			const bool NewLine = Character == TEXT('\n');
-			if (NewLine || !Fits(Line + FString::Chr(Character)))
-			{
-				Lines.Add(Line);
-				Line.Reset();
-				if (Lines.Num() == MaxLines)
-				{
-					Lines.Last() = Ellipsize(Lines.Last());
-					break;
-				}
-			}
-			if (!NewLine) Line.AppendChar(Character);
-		}
-		if (!Line.IsEmpty() && Lines.Num() < MaxLines) Lines.Add(Line);
-		if (Lines.IsEmpty()) return;
-		Panel(28, PY, Width, 16.f + Lines.Num() * LineHeight, TBPaper::Cream);
-		for (int32 Index = 0; Index < Lines.Num(); ++Index)
-			Text(Lines[Index], 42, PY + 8.f + 10.f * FontScale + Index * LineHeight, FontScale, Ink);
-	};
-	auto Button =
-	    [&](FName Id, const FString& Label, float PX, float PY, float W, bool Enabled = true, bool Selected = false, float Height = 42)
-	{
-		float MX = 0, MY = 0;
-		const bool Hovered = PC->GetMousePosition(MX, MY) && MX >= X + PX * S && MX < X + (PX + W) * S &&
-		                     MY >= Y + PY * S && MY < Y + (PY + Height) * S;
-		const FLinearColor Fill = Selected ? TBPaper::Cream : Enabled && Hovered ? TBPaper::Cream : FLinearColor::White;
-		const float Age = GetWorld()->GetTimeSeconds() - LastButtonClickTime;
-		const float Lift = Enabled ? (Id == LastClickedButton && Age >= 0 && Age < .25f
-		    ? 7.f * (1.f - Age / .25f) : Hovered ? 3.f : 0.f) : 0.f;
-		Panel(PX + 2, PY + 4, W, Height, FLinearColor(0, 0, 0, .18f));
-		Panel(PX, PY - Lift, W, Height, Fill);
-		Panel(PX, PY + Height - 2 - Lift, W, 2, Selected ? Accent : FLinearColor(.20f, .31f, .32f, .8f));
-		float TextWidth = 0, TextHeight = 0;
-		GetTextSize(Label, TextWidth, TextHeight, PaperFont, 1.05f);
-		Text(Label, PX + 14, PY + 5 - Lift, FMath::Min(1.05f, 1.05f * (W - 28) / FMath::Max(TextWidth, 1.f)),
-		     Enabled ? Ink : Muted);
-		if (Enabled)
-		{
-			AddHitBox(FVector2D(X + PX * S, Y + PY * S), FVector2D(W * S, Height * S), Id, true);
-		}
-	};
+	const auto* State = TB::GS(GetWorld());
+	if (!PC || !State) return;
+
+	const bool Interactive = !bPlayersOpen && !bConfirmingLeave && !(Options.IsValid() && Options->IsInViewport());
+	const bool Available = !State->bTravelPending;
+	const bool StageOpen = bLobbySettingsOpen && bStagePickerOpen;
+	const bool Host = PC->HasAuthority() && PC->IsLocalController() && Available;
 	const auto* Local = PC->GetPlayerState<ATBPlayerState>();
-	int32 ReadyCount = 0, PlayerCount = 0;
-	for (APlayerState* Player : State->PlayerArray)
+	auto Number = [](const TCHAR* Key, int32 Count)
+	{ return FText::Format(TBText::Get(Key), FText::AsNumber(Count)).ToString(); };
+	auto Duration = [&](float Seconds)
 	{
-		if (const auto* P = Cast<ATBPlayerState>(Player); P && !P->IsABot())
+		const int32 Value = FMath::RoundToInt(Seconds);
+		return Value % 60 == 0 ? Number(TEXT("Stage.Minutes"), Value / 60) : Number(TEXT("Stage.Seconds"), Value);
+	};
+	// 見出し・上のボタン・ロビー本体は WBP_HudLobby。ここは中身を集めて渡すだけ。
+	FTBHudLobbyView View;
+	View.bStageOpen = StageOpen;
+	View.bInteractive = Interactive;
+	View.bAvailable = Available;
+	if (!StageOpen)
+	{
+		for (APlayerState* Player : State->PlayerArray)
 		{
-			ReadyCount += P->bReady ? 1 : 0;
-			++PlayerCount;
+			const auto* Member = Cast<ATBPlayerState>(Player);
+			if (!Member || Member->IsABot()) continue;
+			View.Ready += Member->bReady ? 1 : 0;
+			++View.Players;
 		}
+		if (Local) View.PlayerName = Local->GetPlayerName();
+		View.Stage = State->SelectedStage;
+		View.StageName = TBLobbySettings::StageDisplayName(State->SelectedStage);
+		View.Time = Duration(State->Settings.Duration);
+		View.Batteries = Number(TEXT("Stage.Items"), State->Settings.RequiredItems);
+		const int32 NPCs = State->Settings.NPCHumans + State->Settings.NPCToys;
+		View.NPCs = NPCs ? FString::FromInt(NPCs) : TBText::String(TEXT("Lobby.None"));
+		View.bHasLocal = Local != nullptr;
+		View.bLocalReady = Local && Local->bReady;
+		View.bHost = PC->HasAuthority();
+		const bool Teams = State->Settings.Humans + State->Settings.NPCHumans >= 1 && State->Settings.Toys + State->Settings.NPCToys >= 1;
+		const bool AllReady = View.Players > 0 && View.Ready == View.Players && State->Settings.Humans + State->Settings.Toys == View.Players;
+		View.bCanStart = Host && Teams && AllReady;
+		View.ReadyKey = TB::KeyLabel(PC, TB::Keys::LobbyReady);
+		View.StartKey = TB::KeyLabel(PC, TB::Keys::LobbyStart);
+		// 開始の失敗や部屋の操作の結果は、遊ぶ場所を隠さない位置に残す。
+		if (!PC->Notice.IsEmpty()) View.Notice = TBText::TranslateNotice(PC->Notice);
 	}
-	const bool EveryoneReady = PlayerCount > 0 && ReadyCount == PlayerCount &&
-	    PlayerCount == State->Settings.Humans + State->Settings.Toys;
-	const bool EnoughPlayers = State->Settings.Humans + State->Settings.NPCHumans >= 1 &&
-	    State->Settings.Toys + State->Settings.NPCToys >= 1;
-	const bool CanStart = PC->HasAuthority() && EveryoneReady && EnoughPlayers && !State->bTravelPending;
-	if (!bLobbySettingsOpen)
+	if (UTBHudLobby* Lobby = EnsureLobbyWidget())
 	{
-		const float Bottom = (Canvas->ClipY - Y) / S - 84;
-		Panel(28, Bottom - 40, 1144, 100, TBPaper::Cream);
-		Text(!EnoughPlayers ? TEXT("にんげんとおもちゃの両方が必要です。設定で陣営かNPCを変更してください。")
-		     : !EveryoneReady ? TEXT("全員の準備ができたら、はじめよう。")
-		     : State->bTravelPending ? TEXT("ステージへ移動中…") : TEXT("準備がそろいました！"),
-		     48, Bottom - 30, .9f, Ink);
-		const FString ReadyKey = TB::KeyLabel(PC, TB::Keys::LobbyReady);
-		const FString StartKey = TB::KeyLabel(PC, TB::Keys::LobbyStart);
-		Button(TEXT("Ready"),
-		       Local && Local->bReady ? FString::Printf(TEXT("準備をやめる [%s]"), *ReadyKey) : FString::Printf(TEXT("準備OK [%s]"), *ReadyKey),
-		       48, Bottom, 240, Local != nullptr && !State->bTravelPending, Local && Local->bReady);
-		Text(FString::Printf(TEXT("%d / %d人 準備OK"), ReadyCount, PlayerCount), 308, Bottom + 8, 1.05f, Ink);
-		Button(TEXT("OpenSettings"), TEXT("設定 [Esc]"), 622, Bottom, 216);
-		Button(TEXT("Start"),
-		       PC->HasAuthority() ? FString::Printf(TEXT("あそびはじめる [%s]"), *StartKey) : FString(TEXT("ホストを待っています")),
-		       858, Bottom, 294, CanStart, CanStart);
-		DrawNotice(Bottom - 166, 1144, 110);
-		const auto* LobbyCharacter = PC->GetPawn<ATBCharacter>();
-		const FString HairHint = LobbyCharacter && LobbyCharacter->SupportsEmoteKind(ETBEmoteKind::HairDisappear)
-		    ? FString::Printf(TEXT("・%s"), *TB::KeyLabel(PC, TB::Keys::EmoteHairDisappear)) : FString();
-		Text(FString::Printf(TEXT("移動キーで歩く / エモート %s・%s・%s・%s%s / Escで設定"),
-		    *TB::KeyLabel(PC, TB::Keys::EmoteWave), *TB::KeyLabel(PC, TB::Keys::EmoteCheer),
-		    *TB::KeyLabel(PC, TB::Keys::EmoteDance), *TB::KeyLabel(PC, TB::Keys::EmoteSurprise), *HairHint), 48, Bottom - 76, .8f, Ink);
-		return;
+		Lobby->Show(this, View);
+		bLobbyWanted = true;
 	}
-	DrawRect(FLinearColor(.009f, .018f, .027f, .48f), 0, 0, Canvas->ClipX, Canvas->ClipY);
-	if (bStagePickerOpen)
-	{
-		Panel(280, 150, 640, 470, FLinearColor::White);
-		Text(TEXT("ステージを選ぶ"), 312, 194, 1.6f, Accent);
-		Text(TEXT("試合開始時に、選んだステージへ移動します。"), 312, 241, .95f, Muted);
-		const int32 Current = State->SelectedStage;
-		Button(TEXT("StagePlayroom"), TEXT("Stylized House"), 312, 284, 576, PC->HasAuthority(), Current == 3);
-		Text(TEXT("家具のおうち"), 328, 330, .85f, Muted);
-		Button(TEXT("StageExpanded"), TEXT("Demo ＋ こども部屋"), 312, 352, 576, PC->HasAuthority(), Current == 1);
-		Text(TEXT("リビングと子ども部屋"), 328, 398, .85f, Muted);
-		Button(TEXT("CancelStage"), TEXT("設定にもどる"), 654, 557, 234);
-		DrawNotice(640, 1144, 100);
-		return;
-	}
-	Text(TEXT("TOON STORY"), 28, 22, 2.3f, TBPaper::Cream);
-	Text(TEXT("おもちゃたちの、ひみつの時間。"), 30, 70, 1.0f, TBPaper::Cream);
-	Button(TEXT("CloseSettings"), TEXT("設定を閉じる"), 946, 34, 226);
-	Panel(28, 106, 1144, 2, Accent);
-	Panel(28, 130, 690, 360, FLinearColor::White);
-	Text(TEXT("いっしょにあそぶ仲間"), 48, 146, 1.25f, Accent);
-	int32 Ready = 0, Row = 0;
-	for (APlayerState* Player : State->PlayerArray)
-	{
-		const auto* P = Cast<ATBPlayerState>(Player);
-		if (!P || P->IsABot())
-		{
-			continue;
-		}
-		Ready += P->bReady ? 1 : 0;
-		const FString PreferredRole = P->Preference == ETBTeam::Human ? TEXT("にんげん")
-		                              : P->Preference == ETBTeam::Toy ? TEXT("おもちゃ")
-		                                                              : TEXT("どちらでも");
-		const float PY = 182 + Row++ * 21;
-		Panel(40, PY - 4, 666, 20, FLinearColor(.10f, .15f, .18f, Row % 2 ? .42f : .18f));
-		Panel(48, PY + 4, 4, 12, P->bReady ? Accent : Muted);
-		Text(TB::Chat::DisplayName(P), 62, PY - 5, .8f, Ink);
-		Text(PreferredRole, 320, PY - 5, .8f, Muted);
-		Text(P->bReady ? TEXT("準備OK") : TEXT("準備中"), 455, PY - 5, .8f, P->bReady ? Accent : Muted);
-		if (PC->HasAuthority() && P != Local)
-		{
-			Button(FName(*FString::Printf(TEXT("Kick_%d"), P->GetPlayerId())), TEXT("キック"),
-			       610, PY - 4, 88, !State->bTravelPending, false, 20);
-		}
-	}
-	const bool CanEditNPC = PC->HasAuthority() && !State->bTravelPending;
-	const int32 NPCCount = State->Settings.NPCHumans + State->Settings.NPCToys;
-	const bool CanAddNPC = State->Settings.Humans + State->Settings.Toys + NPCCount < State->PlayerLimit;
-	Text(FString::Printf(TEXT("NPC（0人で参加なし・参加者と合わせて%d人まで）"), State->PlayerLimit), 48, 356, .85f, Muted);
-	Text(FString::Printf(TEXT("にんげんNPC  %d人"), State->Settings.NPCHumans), 48, 390, .95f, Ink);
-	Button(TEXT("FewerNPCHumans"), TEXT("-"), 250, 382, 50, CanEditNPC && State->Settings.NPCHumans > 0, false, 36);
-	Button(TEXT("MoreNPCHumans"), TEXT("+"), 308, 382, 50, CanEditNPC && CanAddNPC, false, 36);
-	Text(FString::Printf(TEXT("おもちゃNPC  %d体"), State->Settings.NPCToys), 380, 390, .95f, Ink);
-	Button(TEXT("FewerNPCToys"), TEXT("-"), 580, 382, 50, CanEditNPC && State->Settings.NPCToys > 0, false, 36);
-	Button(TEXT("MoreNPCToys"), TEXT("+"), 638, 382, 50, CanEditNPC && CanAddNPC, false, 36);
-	Text(TEXT("NPCは自動で準備完了になります。"), 48, 430, .8f, Muted);
-	Panel(738, 130, 434, 360, FLinearColor::White);
-	Text(TEXT("今回のあそび"), 758, 146, 1.25f, Accent);
-	const bool Host = PC->HasAuthority();
-	Button(TEXT("ChangeStage"), State->StageName + TEXT("  ／ 選択"), 758, 180, 392, Host);
-	// 刻みはマスターデータで変えられるので、分で割り切れないときは秒も出す。
-	const int32 Seconds = FMath::RoundToInt(State->Settings.Duration);
-	const FString Limit = Seconds % 60 == 0 ? FString::Printf(TEXT("制限時間  %d分"), Seconds / 60)
-	                                        : FString::Printf(TEXT("制限時間  %d分%d秒"), Seconds / 60, Seconds % 60);
-	Text(Limit, 758, 245, 1.1f, Ink);
-	const auto& Match = TB::Rules().Match;
-	Button(TEXT("LessTime"), TEXT("-"), 1032, 235, 52, Host && State->Settings.Duration > Match.MinDuration);
-	Button(TEXT("MoreTime"), TEXT("+"), 1098, 235, 52, Host && State->Settings.Duration < Match.MaxDuration);
-	Text(FString::Printf(TEXT("集める電池  %d個"), State->Settings.RequiredItems), 758, 301, 1.1f, Ink);
-	Button(TEXT("FewerBatteries"), TEXT("-"), 1032, 291, 52, Host && State->Settings.RequiredItems > 1);
-	Button(TEXT("MoreBatteries"), TEXT("+"), 1098, 291, 52,
-	       Host && State->Settings.RequiredItems < TBLobbySettings::AvailableItems(GetWorld()));
-	Button(TEXT("FewerToys"), TEXT("- おもちゃ"), 758, 350, 184, Host && State->Settings.Toys > (State->Settings.NPCToys > 0 ? 0 : 1));
-	Button(TEXT("MoreToys"), TEXT("+ おもちゃ"), 956, 350, 194,
-	       Host && State->Settings.Humans > (State->Settings.NPCHumans > 0 ? 0 : 1));
-	Text(FString::Printf(TEXT("参加者：にんげん %d人 ／ おもちゃ %d体"), State->Settings.Humans, State->Settings.Toys), 758,
-	     405, .95f, Ink);
-	Text(FString::Printf(TEXT("%d / %d人 準備OK"), Ready, State->Settings.Humans + State->Settings.Toys), 758, 430,
-	     1.25f, Accent);
-	Text(TEXT("どちらであそぶ？"), 28, 514, 1.f, TBPaper::Cream);
-	Button(TEXT("Child"), TEXT("にんげん"), 28, 542, 190, true, Local && Local->Preference == ETBTeam::Human);
-	Button(TEXT("Toy"), TEXT("おもちゃ"), 230, 542, 190, true, Local && Local->Preference == ETBTeam::Toy);
-	Button(TEXT("Either"), TEXT("どちらでも"), 432, 542, 180, true, Local && Local->Preference == ETBTeam::None);
-	const FString ReadyKey = TB::KeyLabel(PC, TB::Keys::LobbyReady);
-	const FString StartKey = TB::KeyLabel(PC, TB::Keys::LobbyStart);
-	Button(TEXT("Ready"),
-	       Local && Local->bReady ? FString::Printf(TEXT("準備をやめる [%s]"), *ReadyKey) : FString::Printf(TEXT("準備OK [%s]"), *ReadyKey),
-	       632, 542, 240, Local != nullptr, Local && Local->bReady);
-	Button(TEXT("Start"), Host ? FString::Printf(TEXT("あそびはじめる [%s]"), *StartKey) : FString(TEXT("ホストを待っています")),
-	       890, 542, 282, CanStart, CanStart);
-	if (!EveryoneReady || !EnoughPlayers)
-	{
-		Text(!EnoughPlayers
-		         ? TEXT("両陣営をそろえてください。NPCとも遊べます。")
-		         : TEXT("全員の準備ができたら、はじめよう。"),
-		     48, 456, .85f, Muted);
-	}
-	Button(TEXT("OpenOptions"), TEXT("オプション"), 700, 600, 200);
-	Button(TEXT("Leave"), Host ? TEXT("部屋を閉じてタイトルへ") : TEXT("部屋を出てタイトルへ"), 922, 600, 250);
-	DrawNotice(592, 650, 120, true);
-	Text(TEXT("おもちゃ：電池を集めて仲間を救助 ／ にんげん：おもちゃを見つけて箱へ"), 28, 722, .9f, TBPaper::Cream);
-}
+	if (!StageOpen) return;
 
-// ママのひと言。おもちゃが勝ったら散らかった部屋を叱り、人間が勝ったら片付けをほめる。絵は共通。
-void ATBHUD::DrawMomBubble(const ATBGameState& MatchState, float CenterX, float CenterY, float Width, float Height, float Alpha)
-{
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	const bool bToys = MatchState.Winner == ETBWinner::Toys;
-	const FString Lead = bToys ? TEXT("もう！") : TEXT("あら、");
-	const FString Line = bToys ? TEXT("ちゃんと片付けなさい！") : TEXT("きれいに片付いたじゃない");
-	auto Fade = [Alpha](FLinearColor Color) { Color.A *= Alpha; return Color; };
-	PaperPanel(Fade(TBPaper::Cream), CenterX - Width * .5f, CenterY - Height * .5f, Width, Height);
-	float LeadW = 0, LeadH = 0, LineW = 0, LineH = 0;
-	GetTextSize(Lead, LeadW, LeadH, PaperFont, 1.4f * S);
-	GetTextSize(Line, LineW, LineH, PaperFont, 1.9f * S);
-	const float Top = CenterY - (LeadH + LineH) * .5f;
-	DrawText(Lead, Fade(bToys ? TBPaper::Accent : FLinearColor::FromSRGBColor(FColor(81, 134, 120))), CenterX - LeadW * .5f, Top, PaperFont, 1.4f * S);
-	DrawText(Line, Fade(TBPaper::Ink), CenterX - LineW * .5f, Top + LeadH, PaperFont, 1.9f * S);
-	// 吹き出しの左上に、誰のひと言かを出す。
-	const float TagX = CenterX - FMath::Min(Width * .5f - 16 * S, LineW * .5f + 40 * S);
-	PaperPanel(Fade(TBPaper::Accent), TagX, Top - 44 * S, 76 * S, 36 * S);
-	DrawText(TEXT("ママ"), Fade(TBPaper::Cream), TagX + 16 * S, Top - 38 * S, PaperFont, .95f * S);
-}
-
-// 吹き出しが広がって画面を覆い、覆いきったら薄れて結果の画面が出る。結果の画面より手前に描く。
-void ATBHUD::DrawResultCover(const ATBGameState& MatchState)
-{
-	const auto* PC = Cast<ATBController>(GetOwningPlayerController());
-	if (MatchState.Phase != ETBPhase::Results || MatchState.ResultStyle != ETBResultStyle::Mom || !PC) return;
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	const auto& Feel = TB::PresentationData().Result;
-	const float Elapsed = PC->ResultPresentationElapsed(MatchState);
-	const float W = Canvas->ClipX, H = Canvas->ClipY;
-	const float Cover = TBRuleMath::ResultMomCover(Elapsed, Feel.DecisiveSeconds, Feel.CoverSeconds, Feel.RevealSeconds);
-	if (Cover <= 0.f) return;
-	const bool bGrowing = Elapsed < Feel.CoverSeconds;
-	const float Grow = bGrowing ? Cover : 1.f;
-	const float BubbleW = FMath::Lerp(620 * S, W + 120 * S, FMath::Square(Grow));
-	const float BubbleH = FMath::Lerp(170 * S, H + 120 * S, FMath::Square(Grow));
-	const float Appear = bGrowing ? FMath::Min(1.f, Cover * 6.f) : Cover;
-	DrawMomBubble(MatchState, W * .5f, H * .5f, BubbleW, BubbleH, Appear);
+	// ステージ設定の中身は WBP_HudStagePicker。ここは下書きから中身を集めて渡すだけ。
+	if (DraftStage == INDEX_NONE || !PC->HasAuthority()) BeginStageDraft();
+	NormalizeStageDraft();
+	const int32 NPCCount = StageDraft.NPCHumans + StageDraft.NPCToys;
+	const ETBTeam Preferred = Local ? Local->Preference : ETBTeam::None;
+	FTBHudStageView Draft;
+	Draft.bInteractive = Interactive;
+	Draft.bHost = Host;
+	Draft.Time = Duration(StageDraft.Duration);
+	Draft.bLessTime = StageDraft.Duration > TB::Rules().Match.MinDuration;
+	Draft.bMoreTime = StageDraft.Duration < TB::Rules().Match.MaxDuration;
+	Draft.Batteries = Number(TEXT("Stage.Items"), StageDraft.RequiredItems);
+	Draft.bFewerItems = StageDraft.RequiredItems > 1;
+	Draft.bMoreItems = StageDraft.RequiredItems < TBLobbySettings::StageItemCount(DraftStage);
+	Draft.Preferred = Preferred == ETBTeam::Human ? 1 : Preferred == ETBTeam::Toy ? 2 : 0;
+	Draft.bTeamEnabled = Available && Local;
+	Draft.bCanAddNPC = DraftPlayerCount + NPCCount < State->PlayerLimit;
+	Draft.bNPCOn = NPCCount > 0;
+	Draft.bNPCToggleEnabled = Draft.bNPCOn || Draft.bCanAddNPC;
+	Draft.NPCHumans = StageDraft.NPCHumans;
+	Draft.NPCToys = StageDraft.NPCToys;
+	Draft.Stage = DraftStage;
+	Draft.StageName = TBLobbySettings::StageDisplayName(DraftStage);
+	Draft.Page = FString::Printf(TEXT("%02d / %02d"), TBLobbySettings::StagePage(DraftStage), TBLobbySettings::StagePageCount());
+	if (!StageDraftNotice.IsNone()) Draft.Notice = TBText::String(*StageDraftNotice.ToString());
+	if (UTBHudStagePicker* Picker = EnsureStagePickerWidget())
+	{
+		Picker->Show(this, Draft);
+		bStagePickerWanted = true;
+	}
 }
 
 void ATBHUD::DrawResults(const ATBGameState& MatchState)
 {
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	const float X = Canvas->ClipX * .5f - 300 * S;
-	const auto& Feel = TB::PresentationData().Result;
 	const auto* Viewer = Cast<ATBController>(GetOwningPlayerController());
-	const float Elapsed = Viewer ? Viewer->ResultPresentationElapsed(MatchState) : float(MatchState.ResultElapsed());
-	const float W = Canvas->ClipX, H = Canvas->ClipY;
-	if (MatchState.Phase == ETBPhase::Results && !(Viewer ? Viewer->IsResultShown() : MatchState.IsResultRevealed())) return;
-	// 車とふたのときは、結果の画面にママのひと言を少しのあいだ重ねる。
-	const float SinceReveal = Elapsed - Feel.CoverSeconds - Feel.RevealSeconds * .5f;
-	if (MatchState.Phase == ETBPhase::Results && MatchState.ResultStyle != ETBResultStyle::Mom &&
-	    MatchState.ResultStyle != ETBResultStyle::None && SinceReveal >= 0.f && SinceReveal < Feel.MomLineSeconds)
-	{
-		const float Alpha = FMath::Min(1.f, SinceReveal / .2f) * FMath::Min(1.f, (Feel.MomLineSeconds - SinceReveal) / .3f);
-		DrawMomBubble(MatchState, W * .5f, H * .68f, 560 * S, 150 * S, Alpha);
-	}
+	if (MatchState.Phase == ETBPhase::Results && (MatchState.Winner == ETBWinner::None ||
+	    !(Viewer ? Viewer->IsResultShown() : MatchState.IsResultRevealed()))) return;
+	// 見た目と配置は WBP_HudResults が持つ。ここは、何を出すかを決めて、文字を集めて渡すだけ。
+	FTBHudResultView View;
 	const bool ShowError = !MatchState.bTravelPending && !MatchState.LobbyReturnError.IsEmpty();
-	PaperPanel(FLinearColor::White, X, 24 * S, 600 * S, (ShowError ? 150 : 100) * S);
 	const auto* ResultPlayer = GetOwningPlayerController()->GetPlayerState<ATBPlayerState>();
-	const FString Title = MatchState.Phase == ETBPhase::Aborted ? TEXT("あそびはおしまい") :
+	const bool MissedRide = MatchState.bVehicleEscapeResult && ResultPlayer && ResultPlayer->Team == ETBTeam::Toy &&
+	    !MatchState.EscapedInVehicle(ResultPlayer);
+	const bool Celebrate = !ShowError && MatchState.Phase != ETBPhase::Aborted && !MissedRide;
+	View.Look = Celebrate ? (MatchState.Winner == ETBWinner::Humans ? FTBHudResultView::ELook::Teal : FTBHudResultView::ELook::Gold)
+	                      : FTBHudResultView::ELook::Paper;
+	View.bCrown = Celebrate;
+	View.Title = MatchState.Phase == ETBPhase::Aborted ? TBText::Literal(TEXT("Canvas.GameOver")) :
 	    MatchState.bVehicleEscapeResult && ResultPlayer && ResultPlayer->Team == ETBTeam::Toy ?
-	        (MatchState.EscapedInVehicle(ResultPlayer) ? TEXT("脱出成功！") : TEXT("脱出できなかった")) :
-	    MatchState.Winner == ETBWinner::Toys ? TEXT("おもちゃの勝ち！") : TEXT("にんげんの勝ち！");
-	DrawText(Title, TBPaper::Accent, X + 24 * S, 36 * S, PaperFont, 1.8f * S);
+	        (MatchState.EscapedInVehicle(ResultPlayer) ? TBText::Literal(TEXT("Canvas.Escaped")) : TBText::Literal(TEXT("Canvas.NotEscaped"))) :
+	    MatchState.Winner == ETBWinner::Toys ? TBText::Literal(TEXT("Canvas.ToysWin")) : TBText::Literal(TEXT("Canvas.HumansWin"));
 	const int32 Seconds = FMath::CeilToInt(FMath::Max(0., MatchState.EndTime - MatchState.GetServerWorldTimeSeconds()));
-	if (ShowError)
+	if (UTBHudResults* Widget = EnsureResultsWidget())
 	{
-		DrawText(MatchState.LobbyReturnError, TBPaper::Ink, X + 24 * S, 85 * S, PaperFont, S);
-		if (MatchState.IsLobbyReturnStopped() && GetOwningPlayerController()->HasAuthority())
+		auto Show = [&]
 		{
-			PaperPanel(TBPaper::Cream, X + 24 * S, 117 * S, 280 * S, 44 * S);
-			DrawText(TEXT("ロビー復帰を再試行"), TBPaper::Ink, X + 38 * S, 125 * S, PaperFont, S);
-			AddHitBox(FVector2D(X + 24 * S, 117 * S), FVector2D(280 * S, 44 * S), TEXT("RetryLobbyReturn"), true);
-		}
-		else
+			Widget->Show(this, View);
+			bResultsWanted = true;
+		};
+		if (ShowError)
 		{
-			const FString Status = MatchState.IsLobbyReturnStopped() ? TEXT("ホストの再試行を待っています") :
-			    FString::Printf(TEXT("あと%d秒で再試行します"), Seconds);
-			DrawText(Status, TBPaper::Ink, X + 24 * S, 125 * S, PaperFont, S);
+			View.bError = true;
+			View.ErrorText = TBText::TranslateNotice(MatchState.LobbyReturnError);
+			if (MatchState.IsLobbyReturnStopped() && GetOwningPlayerController()->HasAuthority())
+			{
+				View.bRetry = true;
+			}
+			else
+			{
+				View.Status = MatchState.IsLobbyReturnStopped() ? TBText::Literal(TEXT("Canvas.WaitHostRetry")) :
+				    FString::Format(TBText::Literal(TEXT("Canvas.RetrySeconds")), {Seconds});
+			}
+			Show();
+			return;
 		}
-		return;
+		View.Status = MatchState.bTravelPending ? TBText::Literal(TEXT("Canvas.TravelLobby")) :
+		    FString::Format(TBText::Literal(TEXT("Canvas.LobbySeconds")), {Seconds});
+		auto* PC = Cast<ATBController>(GetOwningPlayerController());
+		if (MatchState.Phase == ETBPhase::Results && PC)
+		{
+			const auto* Mine = PC->GetPawn<ATBCharacter>();
+			// 勝者は、自分のキャラクターを映したままにして、案内の札は出さない。
+			// 観戦中は、映している勝者の名前と、切り替えられるときだけ切り替えのキーを出す。
+			const auto* Watched = Mine && Mine->IsCelebrating() ? nullptr : PC->GetResultViewCharacter();
+			if (Watched)
+			{
+				const bool bTeamWon = ResultPlayer && ((ResultPlayer->Team == ETBTeam::Toy && MatchState.Winner == ETBWinner::Toys) ||
+				                                       (ResultPlayer->Team == ETBTeam::Human && MatchState.Winner == ETBWinner::Humans));
+				const int32 Count = PC->ResultViewCandidates().Num();
+				View.bSpectate = true;
+				View.bSpectateMany = Count > 1;
+				View.SpectateLine = FString::Format(TBText::Literal(TEXT("Canvas.Spectating")),
+				    {bTeamWon ? TEXT("") : TBText::Literal(TEXT("Canvas.NextTime")), *Watched->TBPS()->GetPlayerName()});
+				if (Count > 1)
+					View.SpectateHint = FString::Format(TBText::Literal(TEXT("Canvas.NextPlayer")), {*TB::KeyLabel(PC, TB::Keys::ResultsNext)});
+			}
+		}
+		Show();
 	}
-	const FString Status = MatchState.bTravelPending ? TEXT("ロビーに移動しています") :
-	    FString::Printf(TEXT("あと%d秒でみんなでロビーへ"), Seconds);
-	DrawText(Status, TBPaper::Ink, X + 24 * S, 85 * S, PaperFont, S);
-	auto* PC = Cast<ATBController>(GetOwningPlayerController());
-	if (MatchState.Phase != ETBPhase::Results || !PC) return;
-	const float Y = 132 * S;
-	const auto* Mine = PC->GetPawn<ATBCharacter>();
-	if (Mine && Mine->IsCelebrating())
+}
+
+UTBHudResults* ATBHUD::EnsureResultsWidget()
+{
+	if (ResultsWidget) return ResultsWidget;
+	if (bResultsWidgetFailed) return nullptr;
+	ResultsWidget = UTBHudResults::Create(GetOwningPlayerController());
+	if (!ResultsWidget)
 	{
-		// 勝った人は自分のキャラを映しているので、エモートを促す。
-		const FString HairKey = ResultPlayer && ResultPlayer->Team == ETBTeam::Human
-		    ? FString::Printf(TEXT("・%s"), *TB::KeyLabel(PC, TB::Keys::EmoteHairDisappear)) : FString();
-		PaperPanel(FLinearColor::White, X, Y, 600 * S, 76 * S);
-		DrawText(MatchState.Winner == ETBWinner::Humans ? TEXT("お片付け完了！ エモートでよろこぼう！") : TEXT("エモートでよろこぼう！"),
-		         TBPaper::Ink, X + 24 * S, Y + 10 * S, PaperFont, S);
-		DrawText(FString::Printf(TEXT("エモート %s・%s・%s・%s%s"), *TB::KeyLabel(PC, TB::Keys::EmoteWave), *TB::KeyLabel(PC, TB::Keys::EmoteCheer),
-		                         *TB::KeyLabel(PC, TB::Keys::EmoteDance), *TB::KeyLabel(PC, TB::Keys::EmoteSurprise), *HairKey),
-		         TBPaper::Muted, X + 24 * S, Y + 42 * S, PaperFont, .8f * S);
-		return;
+		bResultsWidgetFailed = true;
+		return nullptr;
 	}
-	// 観戦中は、映している勝者の名前と、切り替えられるときだけ切り替えのキーを出す。
-	const auto* Watched = PC->GetResultViewCharacter();
-	if (!Watched) return;
-	const bool bTeamWon = ResultPlayer && ((ResultPlayer->Team == ETBTeam::Toy && MatchState.Winner == ETBWinner::Toys) ||
-	                                       (ResultPlayer->Team == ETBTeam::Human && MatchState.Winner == ETBWinner::Humans));
-	const int32 Count = PC->ResultViewCandidates().Num();
-	PaperPanel(FLinearColor::White, X, Y, 600 * S, (Count > 1 ? 76 : 48) * S);
-	DrawText(FString::Printf(TEXT("%s観戦中：%s"), bTeamWon ? TEXT("") : TEXT("あなたは負け　"), *Watched->TBPS()->GetPlayerName()),
-	         TBPaper::Ink, X + 24 * S, Y + 10 * S, PaperFont, S);
-	if (Count > 1)
-		DrawText(FString::Printf(TEXT("%s：次のプレイヤー"), *TB::KeyLabel(PC, TB::Keys::ResultsNext)), TBPaper::Muted, X + 24 * S, Y + 42 * S,
-		         PaperFont, .8f * S);
+	ResultsWidget->AddToViewport(52);
+	return ResultsWidget;
 }
 
 void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller)
@@ -442,146 +364,166 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	auto* PC = &Controller;
 	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
 	const float W = Canvas->ClipX, H = Canvas->ClipY;
-	const FLinearColor Ink = TBPaper::Ink, Accent = TBPaper::Accent, Panel = FLinearColor::White;
+	const float U = FMath::Min(W / 1600.f, H / 900.f);
+	const float ActionW = 222 * U, ActionH = 40 * U;
+	const float ActionX = (W - ActionW) * .5f, ActionY = H * .878f - ActionH;
 	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
-	if (MatchState.bEscapePhase && !Controller.ShouldHidePreparationView())
-		DrawText(Player && Player->Team == ETBTeam::Human ? TEXT("電池が集まった！脱出を阻止しよう！") :
-		    TEXT("電池が集まった！車で出口へ脱出しよう！"), TBPaper::Accent, 300 * S, 110 * S, PaperFont, 1.2f * S);
 	if (Controller.ShouldHidePreparationView())
 	{
-		if (!Controller.IsShowingEntranceApproach()) DrawRect(FLinearColor::Black, 0, 0, W, H);
-		const FString Wait = Player && Player->Team == ETBTeam::Human && MatchState.HidePreparation.bValid && MatchState.HidePreparation.bHiding
-		    ? FString::Printf(TEXT("にんげん：おもちゃが隠れるまで待とう　あと%d秒"), FMath::CeilToInt(MatchState.HideRemaining()))
-		    : TEXT("あそぶ準備をしています…");
-		if (Controller.IsShowingEntranceApproach())
+		// 準備中の黒と文字は WBP_HudBlackout。入場の道を見せている間は黒くせず、残り秒の帯だけ出す。
+		const bool bEntrance = Controller.IsShowingEntranceApproach();
+		const FString Text = bEntrance
+		    ? FString::Format(TBText::Literal(TEXT("Canvas.EntranceSeconds")), {FMath::CeilToInt(MatchState.HideRemaining())})
+		    : Player && Player->Team == ETBTeam::Human && MatchState.HidePreparation.bValid && MatchState.HidePreparation.bHiding
+		    ? FString::Format(TBText::Literal(TEXT("Canvas.WaitHide")), {FMath::CeilToInt(MatchState.HideRemaining())})
+		    : TBText::String(TEXT("Canvas.Preparing"));
+		if (UTBHudBlackout* Blackout = EnsureBlackoutWidget())
 		{
-			PaperPanel(Panel, W * .5f - 300 * S, H - 130 * S, 600 * S, 75 * S);
-			DrawText(FString::Printf(TEXT("にんげん：片付けへ　あと%d秒"), FMath::CeilToInt(MatchState.HideRemaining())),
-			         Ink, W * .5f - 265 * S, H - 100 * S, PaperFont, 1.2f * S);
+			Blackout->ShowPreparation(bEntrance, Text);
+			bBlackoutWanted = true;
 		}
-		else DrawText(Wait, TBPaper::Cream, W * .5f - 220 * S, H * .5f, PaperFont, 1.3f * S);
 		return;
 	}
 	DrawGazeEffects(Controller);
+	// 帯・進行バー・救助・説得・お知らせ・照準は WBP_HudMatchCues。ここは中身を集めて渡すだけ。
+	FTBHudCues Cues;
+	// 3D の案内札が帯と重ならないよう、帯の下端だけ数える。
+	float BannerY = 128 * S;
 	if (MatchState.IsPreparing())
-		DrawText(FString::Printf(TEXT("隠れよう！ あと%d秒"), FMath::CeilToInt(MatchState.HideRemaining())),
-		         TBPaper::Accent, W * .5f - 145 * S, 115 * S, PaperFont, 1.3f * S);
+	{
+		Cues.HideBanner = FString::Format(TBText::Literal(TEXT("Canvas.HideSeconds")), {FMath::CeilToInt(MatchState.HideRemaining())});
+		BannerY += 42 * S;
+	}
 	const bool Child = Player && Player->Team == ETBTeam::Human;
+	const auto* LocalCharacter = Controller.GetPawn<ATBCharacter>();
+	// Keep destination labels in the constrained camera Canvas, including letterboxed views.
+	// A projection alone is insufficient: a point behind the camera must still guide the turn.
+	FVector GuideViewLocation;
+	FRotator GuideViewRotation;
+	Controller.GetPlayerViewPoint(GuideViewLocation, GuideViewRotation);
+	const FVector GuideRight = FRotationMatrix(GuideViewRotation).GetUnitAxis(EAxis::Y);
+	TArray<FBox2D> GuidePanels;
+	GuidePanels.Emplace(FVector2D(W * .5f - 38 * S, H * .5f - 38 * S),
+	    FVector2D(W * .5f + 38 * S, H * .5f + 38 * S));
+	if (LocalCharacter && ((LocalCharacter->ContactItem && !LocalCharacter->IsGazeFrozen()) ||
+	    (Child && LocalCharacter->StoreStarted >= 0 && LocalCharacter->HasCarriedToy())))
+		GuidePanels.Emplace(FVector2D(ActionX - 10 * U, ActionY - 8 * U),
+		    FVector2D(ActionX + ActionW + 6 * U, ActionY + ActionH + 4 * U));
+	// 案内札の見た目は WBP_HudGuides。ここは置き場所を決めて、目的地ごとの札に渡すだけ。
+	TOptional<FTBHudGuideLayout> MomGuide, BoxGuide, ExitGuide;
+	auto DirectionCue = [&](const FVector& Destination, const TCHAR* LabelKey, TOptional<FTBHudGuideLayout>& Out,
+	    float EdgeLane, bool bReached, const FString& Detail = FString())
+	{
+		if (!LocalCharacter || MatchState.IsPreparing() || Destination.ContainsNaN()) return;
+		const FVector Delta = Destination - GuideViewLocation;
+		const FVector Projected = Canvas->Project(Destination, false);
+		const bool bInFront = FVector::DotProduct(Delta, GuideViewRotation.Vector()) > 0;
+		const float GuideTop = FMath::Max(190 * S, BannerY + 8 * S);
+		const bool bOnScreen = bInFront && !Projected.ContainsNaN() &&
+		    Projected.X > 28 * S && Projected.X < W - 28 * S &&
+		    Projected.Y > GuideTop && Projected.Y < H - 100 * S;
+		// A destination ahead but above/below the view should not ask for a sideways turn.
+		const bool bVerticalEdge = bInFront && !Projected.ContainsNaN() && !bOnScreen &&
+		    Projected.X > 28 * S && Projected.X < W - 28 * S;
+		const bool bAnchored = bOnScreen || bVerticalEdge;
+		if (bReached && !bAnchored && Detail.IsEmpty()) return;
+		const bool bLeft = FVector::DotProduct(Delta, GuideRight) < 0;
+		const FString Label = TBText::String(LabelKey);
+		float LabelW = 0, LabelH = 0;
+		GetTextSize(Label, LabelW, LabelH, HeadingFont, .81f * U);
+		const float Width = Detail.IsEmpty() ? FMath::Clamp(LabelW + (bAnchored ? 20 : 41) * U, 51 * U, 126 * U) : 166 * U;
+		const float Height = (Detail.IsEmpty() ? 33.f : 46.f) * U;
+		const FVector2D Pin(Projected.X, FMath::Clamp(Projected.Y, double(GuideTop), double(H - 100 * S)));
+		const float X = bAnchored ? FMath::Clamp(float(Pin.X) - Width * .5f, 18 * S, W - Width - 18 * S) :
+		    bLeft ? 18 * S : W - Width - 18 * S;
+		const float MinY = GuideTop, MaxY = H - Height - 100 * S;
+		float Y = FMath::Clamp(bAnchored ? float(Pin.Y) + 12 * S : H * EdgeLane, MinY, MaxY);
+		// Labels may move aside, but their pin and connector still identify the real world point.
+		const float CandidateY[] = {Y, Y - Height - 28 * S, Y + Height + 28 * S,
+		    H * EdgeLane, MinY, MaxY};
+		for (float Candidate : CandidateY)
+		{
+			Candidate = FMath::Clamp(Candidate, MinY, MaxY);
+			const FBox2D Bounds(FVector2D(X - 6 * S, Candidate - 6 * S),
+			    FVector2D(X + Width + 6 * S, Candidate + Height + 6 * S));
+			if (!GuidePanels.ContainsByPredicate([&](const FBox2D& Other) { return Bounds.Intersect(Other); }))
+			{
+				Y = Candidate;
+				break;
+			}
+		}
+		GuidePanels.Emplace(FVector2D(X, Y), FVector2D(X + Width, Y + Height));
+		FTBHudGuideLayout& Guide = Out.Emplace();
+		Guide.Panel = FVector2D(X, Y);
+		Guide.Size = FVector2D(Width, Height);
+		Guide.bAnchored = bAnchored;
+		Guide.Pin = Pin;
+		Guide.Join = FVector2D(FMath::Clamp(Pin.X, double(X + 12 * S), double(X + Width - 12 * S)), Pin.Y < Y ? Y : Y + Height);
+		Guide.bVerticalEdge = bVerticalEdge;
+		Guide.EdgeSign = Projected.Y < Pin.Y ? -1.f : 1.f;
+		Guide.bArrowLeft = !bAnchored && !bReached && bLeft;
+		Guide.bArrowRight = !bAnchored && !bReached && !bLeft;
+		Guide.Label = Label;
+		Guide.Detail = Detail;
+	};
 	if (const auto* Mom = ATBMomArrivalZone::FindActive(GetWorld()); Mom && !MatchState.IsPreparing())
 	{
 		const auto& Event = Mom->State;
-		const FLinearColor Warning(1.f,.03f,.025f,1.f);
-		PaperPanel(Panel,W*.5f-290*S,112*S,580*S,(Child ? 82 : 48)*S);
-		DrawText(FString::Printf(TEXT("ママが来るまで%d秒！！"),FMath::CeilToInt(Event.Remaining)),
-		         Warning,W*.5f-265*S,122*S,PaperFont,1.5f*S);
+		Cues.MomBanner = FString::Format(TBText::Literal(TEXT("Canvas.MomSeconds")), {FMath::CeilToInt(Event.Remaining)});
+		BannerY += 42 * S;
 		if (Child)
 		{
-			DrawText(TEXT("指定位置に向かいママを説得しよう！"),Warning,W*.5f-265*S,157*S,PaperFont,1.1f*S);
 			if (Event.bOccupied)
 			{
-				// 箱にしまう際と同じパネル・ゲージ寸法を使う。
-				PaperPanel(Panel,W*.5f-235*S,H*.64f,470*S,64*S);
-				DrawText(FString::Printf(TEXT("説得中… %.1f / %.1f秒"),Event.Held,Event.RequiredHold),
-				         Ink,W*.5f-220*S,H*.64f+9*S,PaperFont,S);
-				DrawRect(FLinearColor(.1f,.14f,.16f,1),W*.5f-220*S,H*.64f+37*S,440*S,7*S);
-				DrawRect(Accent,W*.5f-220*S,H*.64f+37*S,440*S*FMath::Clamp(Event.Held/FMath::Max(.1f,Event.RequiredHold),0.f,1.f),7*S);
-				DrawText(TEXT("到着カウント停止中 ／ 全員が範囲を出ると説得をやり直します"),
-				         Ink,W*.5f-220*S,H*.64f+49*S,PaperFont,.7f*S);
+				GuidePanels.Emplace(FVector2D(W * .5f - 235 * S, H * .60f),
+				    FVector2D(W * .5f + 235 * S, H * .60f + 100 * S));
+				Cues.Persuade = FString::Format(TBText::Literal(TEXT("Canvas.Persuading")), {FString::Printf(TEXT("%.1f"), Event.Held), FString::Printf(TEXT("%.1f"), Event.RequiredHold)});
+				Cues.PersuadeProgress = Event.Held / FMath::Max(.1f, Event.RequiredHold);
 			}
+			if (LocalCharacter)
+				DirectionCue(Mom->GetActorLocation() + FVector(0, 0, 60), TEXT("Canvas.MomDestination"),
+				    MomGuide, .36f, Mom->ContainsHuman(*LocalCharacter));
 		}
 	}
-	if (Player && Player->Team == ETBTeam::Toy && Player->ToyState == ETBToyState::Boxed)
+	// Use a short, persistent objective. World feedback and emotes never displace it.
+	const TCHAR* Objective = MatchState.bEscapePhase ? TEXT("Canvas.StopEscape") : TEXT("Canvas.HumanObjective");
+	if (!Child)
 	{
-		if (const auto* Course = ATBBoxEscapeCourse::Find(GetWorld(), MatchState.Box))
-		{
-			DrawText(TEXT("箱の高いところへ登って脱出しよう"),
-			         Accent, 24 * S, H * .65f, PaperFont, 1.1f * S);
-		}
+		if (Player && Player->ToyState == ETBToyState::Boxed)
+			Objective = TEXT("Canvas.BoxClimb");
+		else if (MatchState.IsPreparing())
+			Objective = TEXT("Canvas.HideObjective");
+		else if (MatchState.bEscapePhase)
+			Objective = LocalCharacter && IsValid(LocalCharacter->EscapeVehicle)
+			    ? TEXT("Canvas.ExitObjective") : TEXT("Canvas.VehicleObjective");
+		else
+			Objective = TEXT("Canvas.ToyObjective");
 	}
-	PaperPanel(Panel, 24 * S, 24 * S, 310 * S, 77 * S);
-	DrawText(Child ? TEXT("にんげん") : TEXT("おもちゃ"), Accent, 40 * S, 35 * S, PaperFont, 1.4f * S);
-	const TCHAR* Objective = Child ? TEXT("おもちゃを見つけて、箱へ。") : TEXT("電池を集めて、仲間を救助。");
-	if (MatchState.IsPreparing() && Player && Player->Team == ETBTeam::Toy)
-		Objective = TEXT("物かげに隠れよう。電池は開始後！");
-	FTBEmoteSample Emote;
-	if (const auto* EmoteCharacter = Controller.GetPawn<ATBCharacter>(); EmoteCharacter && EmoteCharacter->GetEmoteSample(Emote))
-		Objective = Emote.Kind == ETBEmoteKind::Wave ? TEXT("手ふり中。移動するとやめます。") :
-		    Emote.Kind == ETBEmoteKind::Cheer ? TEXT("よろこび中。移動するとやめます。") :
-		    Emote.Kind == ETBEmoteKind::HairDisappear ? TEXT("髪かくし中。移動するとやめます。") :
-		    Emote.Kind == ETBEmoteKind::Surprise ? TEXT("びっくり中。移動するとやめます。") : TEXT("ダンス中。移動するとやめます。");
-	if (Player && Player->Team == ETBTeam::Toy)
+	// 目標の札・時計・集計は WBP_HudTopBar。ここは陣営・目標・数を渡すだけ。
+	if (UTBHudTopBar* TopBar = EnsureTopBarWidget())
 	{
-		switch (Player->ToyState)
-		{
-			case ETBToyState::Grabbed:
-				Objective = TEXT("捕まった！ 持ち上げられています。");
-				break;
-			case ETBToyState::Carried:
-				Objective = TEXT("運ばれています。今は動けません。");
-				break;
-			case ETBToyState::Storing:
-				Objective = TEXT("箱にしまわれています…");
-				break;
-			case ETBToyState::Boxed:
-				Objective = ATBBoxEscapeCourse::Find(GetWorld(), MatchState.Box)
-				    ? TEXT("上へ登って脱出。仲間の救助も！") : TEXT("箱のなか。仲間の救助を待とう。");
-				break;
-			case ETBToyState::Free:
-				break;
-		}
+		TopBar->Show(Child, Objective, FMath::Max(0, FMath::CeilToInt(MatchState.Remaining())), MatchState.Collected,
+		    MatchState.Settings.RequiredItems, MatchState.BoxedCount, MatchState.Settings.Toys + MatchState.Settings.NPCToys);
+		bTopBarWanted = true;
 	}
-	float ObjectiveWidth = 0, ObjectiveHeight = 0;
-	GetTextSize(Objective, ObjectiveWidth, ObjectiveHeight, PaperFont, 1.f);
-	DrawText(Objective, Ink, 40 * S, 67 * S, PaperFont,
-	         FMath::Min(.95f, 278.f / FMath::Max(ObjectiveWidth, 1.f)) * S);
-	const int32 Seconds = FMath::Max(0, FMath::CeilToInt(MatchState.Remaining()));
-	PaperPanel(Panel, W * .5f - 64 * S, 24 * S, 128 * S, 56 * S);
-	DrawText(FString::Printf(TEXT("%02d:%02d"), Seconds / 60, Seconds % 60), Seconds < 60 ? Accent : Ink,
-	         W * .5f - 42 * S, 36 * S, PaperFont, 2.f * S);
-	PaperPanel(Panel, W - 286 * S, 24 * S, 262 * S, 77 * S);
-	DrawText(FString::Printf(TEXT("電池  %d / %d"), MatchState.Collected, MatchState.Settings.RequiredItems), Ink,
-	         W - 270 * S, 36 * S, PaperFont, 1.35f * S);
-	DrawText(FString::Printf(TEXT("箱のなか  %d / %d"), MatchState.BoxedCount, MatchState.Settings.Toys + MatchState.Settings.NPCToys), Accent,
-	         W - 270 * S, 68 * S, PaperFont, .95f * S);
-	PaperPanel(Panel, 24 * S, H - 62 * S, (Child ? 900 : 700) * S, 38 * S);
-	const auto* HintCharacter = Controller.GetPawn<ATBCharacter>();
-	const FString MatchHint = Child && HintCharacter && IsValid(HintCharacter->CarriedItem.Get())
-	    ? FText::Format(NSLOCTEXT("TBItems", "CarryablePlacePrompt", "[{0}] 持っている道具を置く"),
-	          FText::FromString(TB::KeyLabel(PC, TB::Keys::HumanInteract))).ToString()
-	    : TB::MatchHintText(PC, Child);
-	DrawText(MatchHint, Ink, 40 * S, H - 51 * S, PaperFont, .95f * S);
-	if (Player && Player->bFrozen)
+	auto InteractionProgress = [&](const TCHAR* LabelKey, float Progress)
 	{
-		// 赤で怖がらせず、紙の札で知らせる。止まった間の色はセピアの画面が伝える。
-		PaperPanel(TBPaper::Cream, W * .5f - 165 * S, H * .7f, 330 * S, 44 * S);
-		DrawText(TEXT("見られている！ 動けない…"), Ink, W * .5f - 146 * S, H * .7f + 12 * S, PaperFont, 1.15f * S);
-	}
-	if (auto* Character = Cast<ATBCharacter>(Controller.GetPawn()); Character && Character->ContactItem)
-	{
-		PaperPanel(Panel, W * .5f - 150 * S, H * .78f, 300 * S, 38 * S);
-		DrawRect(Accent, W * .5f - 150 * S, H * .78f + 34 * S,
-		         300 * S * FMath::Clamp(Character->ItemProgress, 0.f, 1.f), 4 * S);
-		DrawText(Character->IsGazeFrozen() ? TEXT("見られている間は集められません") : TEXT("電池を集めています…"), Ink,
-		         W * .5f - 130 * S, H * .78f + 10 * S, PaperFont, 1.f * S);
-	}
+		Cues.Action = TBText::String(LabelKey);
+		Cues.ActionProgress = Progress;
+	};
+	if (LocalCharacter && LocalCharacter->ContactItem && !LocalCharacter->IsGazeFrozen())
+		InteractionProgress(TEXT("Canvas.Collecting"), LocalCharacter->ItemProgress);
 	if (Player && Player->Team == ETBTeam::Toy && MatchState.Box && MatchState.Box->Rescuers > 0)
 	{
-		DrawText(FString::Printf(TEXT("救助中  %.0f%%"), MatchState.Box->RescueProgress * 100), Accent,
-		         W * .5f - 70 * S, 108 * S, PaperFont, 1.2f * S);
+		Cues.Rescue = FString::Format(TBText::Literal(TEXT("Canvas.Rescuing")), {FMath::RoundToInt(MatchState.Box->RescueProgress * 100)});
+		Cues.RescueProgress = MatchState.Box->RescueProgress;
 	}
 	if (auto* Character = Cast<ATBCharacter>(Controller.GetPawn());
-	    Child && Character && Character->HasCarriedToy() && MatchState.Box)
+	    Child && Character && !MatchState.IsPreparing() && Character->HasCarriedToy() &&
+	    IsValid(MatchState.Box) && IsValid(MatchState.Box->InteractionPoint))
 	{
 		const bool NearBox = MatchState.Box->CanStoreFrom(Character);
-		FVector2D BoxScreen;
 		const FVector BoxLocation = MatchState.Box->InteractionPoint->GetComponentLocation();
-		if (Controller.ProjectWorldLocationToScreen(BoxLocation + FVector(0, 0, 90), BoxScreen) &&
-		    BoxScreen.X > 70 * S && BoxScreen.X < W - 70 * S && BoxScreen.Y > 150 * S && BoxScreen.Y < H * .7f)
-		{
-			DrawText(FString::Printf(TEXT("おもちゃ箱  %.1f m"),
-			                         FVector::Distance(Character->GetActorLocation(), BoxLocation) / 100.f),
-			         Accent, BoxScreen.X - 60 * S, BoxScreen.Y, PaperFont, 1.f * S);
-		}
 		const bool Storing = Character->StoreStarted >= 0;
 		const float Duration = FMath::Max(TB::Rules().Box.StoreSeconds, .01f);
 		const float Elapsed =
@@ -589,64 +531,154 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 		        ? FMath::Clamp(float(MatchState.GetServerWorldTimeSeconds() - Character->StoreStarted), 0.f, Duration)
 		        : 0.f;
 		const FString InteractKey = TB::KeyLabel(PC, TB::Keys::HumanInteract);
-		const FString Prompt = Storing
-		                           ? FString::Printf(TEXT("%s 長押し  しまっています… %.1f / %.0f秒"), *InteractKey, Elapsed, Duration)
-		                           : (NearBox ? FString::Printf(TEXT("%sを%.0f秒長押しして箱にしまう"), *InteractKey, Duration)
-		                                      : TEXT("おもちゃを運搬中。箱の正面へ。"));
-		PaperPanel(Panel, W * .5f - 235 * S, H * .76f, 470 * S, 64 * S);
-		DrawText(Prompt, Ink, W * .5f - 220 * S, H * .76f + 9 * S, PaperFont, 1.f * S);
-		DrawRect(FLinearColor(.1f, .14f, .16f, 1), W * .5f - 220 * S, H * .76f + 37 * S, 440 * S, 7 * S);
-		DrawRect(Accent, W * .5f - 220 * S, H * .76f + 37 * S, 440 * S * Elapsed / Duration, 7 * S);
-		DrawText(FString::Printf(TEXT("%sを離すと中止 ／ %sでおろす"), *InteractKey, *TB::KeyLabel(PC, TB::Keys::HumanDrop)), Ink, W * .5f - 220 * S, H * .76f + 49 * S, PaperFont, .75f * S);
+		const FString Prompt = !Storing && NearBox
+		    ? FString::Format(TBText::Literal(TEXT("Canvas.StorePrompt")), {*InteractKey, FMath::RoundToInt(Duration)})
+		    : FString();
+		DirectionCue(BoxLocation + FVector(0, 0, 60), TEXT("Canvas.BoxDestination"), BoxGuide,
+		    .52f, NearBox, Prompt);
+		if (Storing) InteractionProgress(TEXT("Canvas.StoreProgress"), Elapsed / Duration);
 	}
-	if (Controller.bStuckHint)
+	if (MatchState.bEscapePhase && !MatchState.IsPreparing() && Player && Player->Team == ETBTeam::Toy &&
+	    Player->ToyState == ETBToyState::Free && LocalCharacter && !LocalCharacter->Carrier && IsValid(LocalCharacter->EscapeVehicle))
 	{
-		DrawText(TEXT("動けない場合：Esc → スタック解除"), TBPaper::Accent, 24 * S, H * .65f, PaperFont, S);
+		if (!EscapeGuideExit.IsValid() || EscapeGuideExit->GetWorld() != GetWorld())
+		{
+			TActorIterator<ATBEscapeExit> It(GetWorld());
+			EscapeGuideExit = It ? *It : nullptr;
+		}
+		if (EscapeGuideExit.IsValid() && IsValid(EscapeGuideExit->ExitArea))
+			DirectionCue(EscapeGuideExit->ExitArea->GetComponentLocation(), TEXT("Canvas.ExitDestination"), ExitGuide, .52f, false);
 	}
-	if (!Controller.Notice.IsEmpty())
+	Cues.bStuckHint = Controller.bStuckHint;
+	if (!Controller.Notice.IsEmpty()) Cues.Notice = TBText::TranslateNotice(Controller.Notice);
+	if (UTBHudMatchCues* MatchCues = EnsureCuesWidget())
 	{
-		PaperPanel(FLinearColor::White, W - 450 * S, H - 155 * S, 426 * S, 70 * S);
-		DrawText(Controller.Notice.Left(80), TBPaper::Ink, W - 428 * S, H - 132 * S, PaperFont, .72f * S);
+		MatchCues->Show(Cues);
+		bCuesWanted = true;
 	}
-	DrawRect(Ink, W * .5f - 3 * S, H * .5f - 1 * S, 6 * S, 2 * S);
-	DrawRect(Ink, W * .5f - 1 * S, H * .5f - 3 * S, 2 * S, 6 * S);
+	if (UTBHudGuides* Guides = EnsureGuidesWidget())
+	{
+		// 置き場所は Canvas のピクセルで決めたので、ウィジェットの単位（DPI で割った大きさ）に直して渡す。
+		const float ToLocal = 1.f / FMath::Max(UWidgetLayoutLibrary::GetViewportScale(this), .01f);
+		Guides->Show(MomGuide.GetPtrOrNull(), BoxGuide.GetPtrOrNull(), ExitGuide.GetPtrOrNull(), U, S, ToLocal);
+		bGuidesWanted = true;
+	}
 	if (CVarTBDebugHUD.GetValueOnGameThread() != 0)
 	{
 		DrawDebugHUD();
 	}
 }
 
+UTBHudTopBar* ATBHUD::EnsureTopBarWidget()
+{
+	if (TopBarWidget) return TopBarWidget;
+	if (bTopBarWidgetFailed) return nullptr;
+	TopBarWidget = UTBHudTopBar::Create(GetOwningPlayerController());
+	if (!TopBarWidget)
+	{
+		bTopBarWidgetFailed = true;
+		return nullptr;
+	}
+	// Canvas と同じく、カメラの縦横比を固定したときは黒帯の内側に置く。確認やポーズの画面より下に出る。
+	TopBarWidget->AddToPlayerScreen();
+	return TopBarWidget;
+}
+
+UTBHudMatchCues* ATBHUD::EnsureCuesWidget()
+{
+	if (CuesWidget) return CuesWidget;
+	if (bCuesWidgetFailed) return nullptr;
+	CuesWidget = UTBHudMatchCues::Create(GetOwningPlayerController());
+	if (!CuesWidget)
+	{
+		bCuesWidgetFailed = true;
+		return nullptr;
+	}
+	// 上の 3 つと同じく、黒帯の内側で、確認やポーズの画面より下に出す。
+	CuesWidget->AddToPlayerScreen();
+	return CuesWidget;
+}
+
+UTBHudLobby* ATBHUD::EnsureLobbyWidget()
+{
+	if (LobbyWidget) return LobbyWidget;
+	if (bLobbyWidgetFailed) return nullptr;
+	LobbyWidget = UTBHudLobby::Create(GetOwningPlayerController());
+	if (!LobbyWidget)
+	{
+		bLobbyWidgetFailed = true;
+		return nullptr;
+	}
+	// Canvas と同じ範囲に置く。ステージ設定の暗幕より上、参加者一覧・確認・オプションの画面より下に出る。
+	LobbyWidget->AddToPlayerScreen(1);
+	return LobbyWidget;
+}
+
+UTBHudStagePicker* ATBHUD::EnsureStagePickerWidget()
+{
+	if (StagePickerWidget) return StagePickerWidget;
+	if (bStagePickerWidgetFailed) return nullptr;
+	StagePickerWidget = UTBHudStagePicker::Create(GetOwningPlayerController());
+	if (!StagePickerWidget)
+	{
+		bStagePickerWidgetFailed = true;
+		return nullptr;
+	}
+	// 暗幕がロビーの見出しと上のボタンの下に入るよう、ロビー（1）より下に置く。-1 は「いちばん上に足す」の意味になるので使わない。
+	StagePickerWidget->AddToPlayerScreen(0);
+	return StagePickerWidget;
+}
+
+UTBHudGuides* ATBHUD::EnsureGuidesWidget()
+{
+	if (GuidesWidget) return GuidesWidget;
+	if (bGuidesWidgetFailed) return nullptr;
+	GuidesWidget = UTBHudGuides::Create(GetOwningPlayerController());
+	if (!GuidesWidget)
+	{
+		bGuidesWidgetFailed = true;
+		return nullptr;
+	}
+	// 上の 3 つと同じく、黒帯の内側に置く（置き場所も黒帯の内側のピクセルで決めている）。
+	GuidesWidget->AddToPlayerScreen();
+	return GuidesWidget;
+}
+
+UTBHudBlackout* ATBHUD::EnsureBlackoutWidget()
+{
+	if (BlackoutWidget) return BlackoutWidget;
+	if (bBlackoutWidgetFailed) return nullptr;
+	BlackoutWidget = UTBHudBlackout::Create(GetOwningPlayerController());
+	if (!BlackoutWidget)
+	{
+		bBlackoutWidgetFailed = true;
+		return nullptr;
+	}
+	// Canvas と同じく黒帯の内側に置き、黒の上に出ていた他の UMG を隠さないよう一番下にする。
+	BlackoutWidget->AddToPlayerScreen(-10);
+	return BlackoutWidget;
+}
+
 void ATBHUD::BeginPlay()
 {
 	Super::BeginPlay();
+	LoadGuideTable();
 	PaperFont = TBPaper::Font(this);
-	PaperTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/PaperClub/Panel.Panel"));
+	HeadingFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
 }
 
-void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font, float Scale,
-                      bool ScalePosition)
+void ATBHUD::DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font, float Scale)
 {
-	// Zen Maru's ascender padding is larger than the old debug font's. Align the ink to the authored rows.
-	Super::DrawText(Text, Color, X, Y - 10.f * Scale, Font ? Font : PaperFont.Get(), Scale, ScalePosition);
-}
-
-void ATBHUD::PaperPanel(FLinearColor Tint, float X, float Y, float W, float H)
-{
-	if (!PaperTexture)
-	{
-		DrawRect(Tint, X, Y, W, H);
-		return;
-	}
-	const float Edge = FMath::Min(20.f * Canvas->ClipY / 800.f, FMath::Min(W, H) * .35f);
-	const float PX[] = {X, X + Edge, X + W - Edge, X + W};
-	const float PY[] = {Y, Y + Edge, Y + H - Edge, Y + H};
-	const float UV[] = {.04f, .25f, .70f, .93f};
-	for (int32 Row = 0; Row < 3; ++Row)
-	{
-		for (int32 Col = 0; Col < 3; ++Col)
-		{
-			DrawTexture(PaperTexture, PX[Col], PY[Row], PX[Col + 1] - PX[Col], PY[Row + 1] - PY[Row], UV[Col], UV[Row],
-			            UV[Col + 1] - UV[Col], UV[Row + 1] - UV[Row], Tint);
-		}
-	}
+	if (!Canvas || Scale <= 0.f) return;
+	UFont* Face = Font ? Font : PaperFont.Get();
+	if (!Face) return;
+	// Rasterize at the displayed size, instead of enlarging a cached 14pt glyph.
+	const float Points = Face->LegacyFontSize * Scale;
+	// Small Japanese glyphs lose strokes if hinted into a tiny atlas cell. Sample a
+	// larger glyph at the same layout size and align the baseline to an output pixel.
+	const int32 RasterPoints = FMath::Max(Face->LegacyFontSize, FMath::RoundToInt(Points));
+	FCanvasTextItem Item(FVector2D(FMath::RoundToFloat(X), FMath::RoundToFloat(Y - 10.f * Scale)), FText::FromString(Text),
+	    FSlateFontInfo(Face, RasterPoints), Color);
+	Item.Scale = FVector2D(Points / RasterPoints);
+	Canvas->DrawItem(Item);
 }

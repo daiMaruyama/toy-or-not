@@ -5,7 +5,7 @@
 
 class UPointLightComponent;
 
-// Only active lights that change the gameplay lighting state belong here.
+// 暗さの判定を変える、点灯中のライトだけを登録する。
 UCLASS()
 class UTBLocalIllumination : public UWorldSubsystem
 {

@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
+#include "UI/TBUIText.h"
 #include "TBHUD.h"
+#include "UI/TBHudConfirm.h"
+#include "UI/TBHudPlayers.h"
 #include "TBPaperStyle.h"
 #include "Core/TBController.h"
 #include "Core/TBGameState.h"
@@ -87,58 +90,67 @@ void ATBHUD::DrawPlayers()
 	{
 		return;
 	}
-	const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-	const float X = (Canvas->ClipX - 700 * S) * .5f, Y = (Canvas->ClipY - 600 * S) * .5f;
-	DrawRect(FLinearColor(0, 0, 0, .6f), 0, 0, Canvas->ClipX, Canvas->ClipY);
-	PaperPanel(TBPaper::Cream, X, Y, 700 * S, 600 * S);
-	auto Text = [&](const FString& Value, float PX, float PY, float Scale = 1.f)
-	{ DrawText(Value, TBPaper::Ink, X + PX * S, Y + PY * S, PaperFont, Scale * S); };
-	auto Button = [&](FName Id, const FString& Label, float PX, float PY, float W)
-	{
-		PaperPanel(FLinearColor::White, X + PX * S, Y + PY * S, W * S, 42 * S);
-		Text(Label, PX + 12, PY + 7, .9f);
-		AddHitBox(FVector2D(X + PX * S, Y + PY * S), FVector2D(W * S, 42 * S), Id, true);
-	};
-	Text(TEXT("参加者一覧"), 30, 24, 1.5f);
-	if (KickSelection.IsValid() && !State->PlayerArray.Contains(KickSelection.Get()))
-	{
-		KickSelection.Reset();
-	}
+	if (KickSelection.IsValid() && !State->PlayerArray.Contains(KickSelection.Get())) KickSelection.Reset();
 	if (KickSelection.IsValid())
 	{
-		Text(KickSelection->GetPlayerName().Left(28), 30, 130, 1.2f);
-		Text(TEXT("このプレイヤーを部屋から退出させますか？"), 30, 190);
-		Text(TEXT("これはキックです。再参加を禁止するものではありません。"), 30, 240, .8f);
-		Button(TEXT("ConfirmKick"), TEXT("退出させる"), 30, 330, 300);
-		Button(TEXT("CancelKick"), TEXT("キャンセル"), 360, 330, 300);
+		DrawConfirmation(FText::Format(TBText::Get(TEXT("Root.Players.ConfirmName")), FText::FromString(KickSelection->GetPlayerName())).ToString(),
+		    TBText::String(TEXT("Root.Players.Rejoin")), TEXT("CancelKick"), TEXT("ConfirmKick"), TBText::String(TEXT("Root.Players.Kick")));
+		return;
 	}
-	else
+	// 見た目と配置は WBP_HudPlayers が持つ。ここは、行に入れる名前と種類を集めて渡すだけ。最大 8 行。
+	const bool bCanRemove = PC->HasAuthority() && !State->bTravelPending;
+	TArray<FTBHudPlayerEntry> Entries;
+	for (APlayerState* Player : State->PlayerArray)
 	{
-		Text(PC->HasAuthority() ? TEXT("キックできるのはホストだけです。") : TEXT("ホストが参加者を管理します。"), 30,
-		     70, .85f);
-		int32 Row = 0;
-		for (APlayerState* Player : State->PlayerArray)
-		{
-			if (!Player || Row >= 8)
-			{
-				continue;
-			}
-			const float PY = 112 + Row++ * 48;
-			Text(Player->GetPlayerName().Left(28), 30, PY + 6, .95f);
-			if (Player == PC->PlayerState)
-			{
-				Text(TEXT("あなた"), 540, PY + 6, .85f);
-			}
-			else if (Player->IsABot())
-			{
-				Text(TEXT("NPC"), 540, PY + 6, .85f);
-			}
-			else if (PC->HasAuthority() && !State->bTravelPending)
-			{
-				Button(FName(*FString::Printf(TEXT("Kick_%d"), Player->GetPlayerId())), TEXT("キック"), 540, PY, 120);
-			}
-		}
-		Text(PC->Notice.Left(65), 30, 505, .75f);
-		Button(TEXT("ClosePlayers"), TEXT("もどる"), 450, 545, 210);
+		if (!Player || Entries.Num() >= 8) continue;
+		FTBHudPlayerEntry& Entry = Entries.AddDefaulted_GetRef();
+		Entry.Name = Player->GetPlayerName();
+		Entry.PlayerId = Player->GetPlayerId();
+		Entry.Kind = Player == PC->PlayerState || Player->IsABot()
+		    ? (Player->IsABot() ? UTBHudPlayerRow::EKind::NPC : UTBHudPlayerRow::EKind::You)
+		    : (bCanRemove ? UTBHudPlayerRow::EKind::Removable : UTBHudPlayerRow::EKind::Plain);
 	}
+	if (UTBHudPlayers* Widget = EnsurePlayersWidget())
+	{
+		Widget->Show(this, Entries);
+		bPlayersWanted = true;
+	}
+}
+
+UTBHudPlayers* ATBHUD::EnsurePlayersWidget()
+{
+	if (PlayersWidget) return PlayersWidget;
+	if (bPlayersWidgetFailed) return nullptr;
+	PlayersWidget = UTBHudPlayers::Create(GetOwningPlayerController());
+	if (!PlayersWidget)
+	{
+		bPlayersWidgetFailed = true;
+		return nullptr;
+	}
+	PlayersWidget->AddToViewport(54);
+	return PlayersWidget;
+}
+
+void ATBHUD::DrawConfirmation(const FString& Question, const FString& Detail, FName Cancel, FName Confirm, const FString& Action)
+{
+	// 見た目と配置は WBP_HudConfirm が持つ。ここは文字と、押下・カーソルの伝え先を渡すだけ。
+	if (UTBHudConfirm* Widget = EnsureConfirmWidget())
+	{
+		Widget->Show(this, Question, Detail, Cancel, Confirm, Action);
+		bConfirmWanted = true;
+	}
+}
+
+UTBHudConfirm* ATBHUD::EnsureConfirmWidget()
+{
+	if (ConfirmWidget) return ConfirmWidget;
+	if (bConfirmWidgetFailed) return nullptr;
+	ConfirmWidget = UTBHudConfirm::Create(GetOwningPlayerController());
+	if (!ConfirmWidget)
+	{
+		bConfirmWidgetFailed = true;
+		return nullptr;
+	}
+	ConfirmWidget->AddToViewport(55);
+	return ConfirmWidget;
 }

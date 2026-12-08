@@ -42,6 +42,8 @@ public:
 	TSoftObjectPtr<UInputAction> MoveAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "ジャンプ"))
 	TSoftObjectPtr<UInputAction> JumpAction;
+	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "プッシュ・トゥ・トーク"))
+	TSoftObjectPtr<UInputAction> PushToTalkAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "しゃがむ"))
 	TSoftObjectPtr<UInputAction> CrouchAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "ダッシュ"))
@@ -64,6 +66,8 @@ public:
 	TSoftObjectPtr<UInputAction> MenuAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "次のプレイヤー"))
 	TSoftObjectPtr<UInputAction> ResultNextAction;
+	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "ガイドの表示切り替え"))
+	TSoftObjectPtr<UInputAction> GuideToggleAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "手ふり"))
 	TSoftObjectPtr<UInputAction> EmoteWaveAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "よろこび"))

@@ -61,8 +61,6 @@ bool FTBExpandKeyTokensTest::RunTest(const FString& Parameters)
 		const FString Expanded = Expand(Notice);
 		TestFalse(*FString::Printf(TEXT("No token is left in: %s"), Notice), Expanded.Contains(TEXT("{")));
 	}
-	TestEqual(TEXT("Items notice"), Expand(TB::Notices::ItemsAutoCollect),
-	          FString(TEXT("Items collect automatically while touching. E is for rescue.")));
 	TestEqual(TEXT("Ready notice"), Expand(TB::Notices::ReadyRequired), FString(TEXT("Every player must press R to be ready.")));
 	return true;
 }
@@ -90,12 +88,8 @@ bool FTBNoticeKeyTest::RunTest(const FString& Parameters)
 	// IMCの既定のキーではなく、このプレイヤーの割り当てが出る。取り違えも捕まえる。
 	FTBKeyRemapper Remapper(*this, User);
 	Remapper.Remap(TB::Keys::LobbyReady, EKeys::T);
-	Remapper.Remap(TB::Keys::ToyInteract, EKeys::U);
 	PC->ClientNotice(TB::Notices::ReadyRequired, false);
 	TestEqual(TEXT("Ready notice follows Lobby_Ready"), PC->Notice, FString(TEXT("Every player must press T to be ready.")));
-	PC->ClientNotice(TB::Notices::ItemsAutoCollect, false);
-	TestEqual(TEXT("Items notice follows Toy_Interact, not Human_Interact"), PC->Notice,
-	          FString(TEXT("Items collect automatically while touching. U is for rescue.")));
 	return true;
 }
 
@@ -137,7 +131,7 @@ bool FTBKeyLabelTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("row %s: %d keys, keyboard=%d, gamepad=%d"), *Name.ToString(), Keys.Num(), bKeyboard, bGamepad));
 		const bool bHasPadRow = Name != TB::Keys::MoveForward && Name != TB::Keys::MoveBack && Name != TB::Keys::MoveLeft &&
 		                        Name != TB::Keys::MoveRight && Name != TB::Keys::LobbyReady && Name != TB::Keys::LobbyStart && Name != TB::Keys::ResultsNext &&
-		                        Name != TB::Keys::EmoteWave && Name != TB::Keys::EmoteCheer && Name != TB::Keys::EmoteDance && Name != TB::Keys::EmoteSurprise && Name != TB::Keys::EmoteHairDisappear;
+		                        Name != TB::Keys::PushToTalk && Name != TB::Keys::EmoteWave && Name != TB::Keys::EmoteCheer && Name != TB::Keys::EmoteDance && Name != TB::Keys::EmoteSurprise && Name != TB::Keys::EmoteHairDisappear && Name != TB::Keys::GuideToggle;
 		TestTrue(*FString::Printf(TEXT("%s has a keyboard or mouse binding"), *Name.ToString()), bKeyboard);
 		if (bHasPadRow)
 		{
@@ -154,19 +148,6 @@ bool FTBKeyLabelTest::RunTest(const FString& Parameters)
 	FTBKeyRemapper Remapper(*this, User);
 	Remapper.Remap(TB::Keys::LobbyReady, EKeys::T);
 	TestEqual(TEXT("Lobby_Ready after remap"), TB::KeyLabel(PC, TB::Keys::LobbyReady), FString(TEXT("T")));
-
-	// 人間と人形の取り違えを捕まえる。片方だけ変えると、もう片方の表示は変わらない。
-	Remapper.Remap(TB::Keys::HumanInteract, EKeys::Y);
-	Remapper.Remap(TB::Keys::HumanCrouch, EKeys::C);
-	Remapper.Remap(TB::Keys::ToySprint, EKeys::G);
-	const FString HumanHint = TB::MatchHintText(PC, true);
-	const FString ToyHint = TB::MatchHintText(PC, false);
-	TestTrue(TEXT("Human hint follows Human_Interact"), HumanHint.Contains(TEXT("Y つかむ・収納")));
-	TestTrue(TEXT("Toy hint keeps Toy_Interact"), ToyHint.Contains(TEXT("E 救助")));
-	TestTrue(TEXT("Human hint follows Human_Crouch"), HumanHint.Contains(TEXT("C しゃがむ")));
-	TestTrue(TEXT("Toy hint follows Toy_Sprint"), ToyHint.Contains(TEXT("G ダッシュ")));
-	TestTrue(TEXT("Human hint is not the toy sprint"), !HumanHint.Contains(TEXT("ダッシュ")));
-	TestTrue(TEXT("Toy hint is not the human crouch"), !ToyHint.Contains(TEXT("しゃがむ")));
 
 	// 割り当てを外すと「未割り当て」になる。
 	Remapper.Remap(TB::Keys::LobbyStart, EKeys::Invalid);

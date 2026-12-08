@@ -5,17 +5,18 @@
 #include "Components/StaticMeshComponent.h"
 #include "Data/TBRuleData.h"
 #include "Engine/World.h"
+#include "UI/TBUIText.h"
 
 ATBCarryableItem::ATBCarryableItem()
 {
 	SetReplicateMovement(true);
-	Actions[0].Label = NSLOCTEXT("TBItems", "CarryablePickUp", "持つ");
 	Actions[0].AllowedTeams = ETBInteractionTeams::HumanOnly;
 }
 
 void ATBCarryableItem::BeginPlay()
 {
 	Super::BeginPlay();
+	Actions[0].Label = TBText::Get(TEXT("Item.CarryablePickUp"));
 	if (HasAuthority()) InitialPlacement = LastPlacement = GetActorTransform();
 }
 

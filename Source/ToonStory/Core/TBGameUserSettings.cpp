@@ -3,9 +3,11 @@
 #include "Core/TBGameUserSettings.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Engine/Engine.h"
+#include "GameFramework/PlayerState.h"
 #include "Engine/GameInstance.h"
 #include "HAL/IConsoleManager.h"
 #include "RenderUtils.h"
+#include "UI/TBUIText.h"
 
 UTBGameUserSettings* UTBGameUserSettings::Get()
 {
@@ -19,12 +21,15 @@ void UTBGameUserSettings::SetToDefaults()
 	ResetVolumes();
 	QualityPreset = MotionBlur = RayTracing = InvertMouseY = -1;
 	Brightness = MouseSensitivity = -1.f;
+	Language.Reset();
+	bGuideHidden = false;
 }
 
 void UTBGameUserSettings::ApplyNonResolutionSettings()
 {
 	EnforceLimits();
 	Super::ApplyNonResolutionSettings();
+	TBText::SetLanguage(GetLanguage());
 	PreviewBrightness();
 	// -1 は各ステージのポストプロセスの設定どおり、0 は切る。
 	if (auto* BlurAmount = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MotionBlur.Amount")))
@@ -35,6 +40,28 @@ void UTBGameUserSettings::ApplyNonResolutionSettings()
 	if (auto* LumenHardware = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.HardwareRayTracing")))
 	{
 		LumenHardware->Set(IsRayTracingOn() ? 1 : 0, ECVF_SetByGameSetting);
+	}
+}
+
+FString UTBGameUserSettings::GetLanguage() const
+{
+	return Language == TEXT("en") ? FString(TEXT("en")) : FString(TEXT("ja"));
+}
+
+void UTBGameUserSettings::SetLanguage(const FString& Code)
+{
+	Language = Code == TEXT("en") ? TEXT("en") : TEXT("ja");
+}
+
+void UTBGameUserSettings::CommitLanguage()
+{
+	if (TBText::SetLanguage(GetLanguage()))
+	{
+		SaveSettings();
+	}
+	else
+	{
+		Language = TBText::GetLanguage();
 	}
 }
 
@@ -75,9 +102,38 @@ void UTBGameUserSettings::StepVolume(ETBVolume Kind, int32 Steps)
 	SetVolume(Kind, TBSettings::StepFrom(GetVolume(Kind), 0.f, TB::ConfigData().Audio.Step, Steps));
 }
 
+FString UTBGameUserSettings::VoicePlayerKey(const APlayerState* Speaker)
+{
+	if (!Speaker || !Speaker->GetUniqueId().IsValid()) return {};
+	const auto& Id = Speaker->GetUniqueId();
+	return Id.GetType().ToString() + TEXT(":") + Id.ToString();
+}
+
+float UTBGameUserSettings::GetSpeakerVolume(const FString& SpeakerKey) const
+{
+	const float* Gain = SpeakerVolumes.Find(SpeakerKey);
+	return Gain && FMath::IsFinite(*Gain) ? FMath::Clamp(*Gain, 0.f, 1.f) : 1.f;
+}
+
+void UTBGameUserSettings::SetSpeakerVolume(const FString& SpeakerKey, float Value)
+{
+	if (SpeakerKey.IsEmpty() || !FMath::IsFinite(Value)) return;
+	if (Value >= 1.f) SpeakerVolumes.Remove(SpeakerKey);
+	else SpeakerVolumes.Add(SpeakerKey, FMath::Max(Value, 0.f));
+}
+
+void UTBGameUserSettings::SetPushToTalk(bool bEnabled)
+{
+	if (bPushToTalk == bEnabled) return;
+	bPushToTalk = bEnabled;
+	OnVoiceModeChanged.Broadcast();
+}
+
 void UTBGameUserSettings::ResetVolumes()
 {
 	MasterVolume = MusicVolume = EffectsVolume = VoiceVolume = -1.f;
+	SpeakerVolumes.Reset();
+	SetPushToTalk(false);
 }
 
 void UTBGameUserSettings::ApplyVolumes(UTBAudioSubsystem& Audio) const
@@ -119,8 +175,8 @@ void UTBGameUserSettings::SetQualityPreset(int32 Level)
 
 float UTBGameUserSettings::GetResolutionScalePercent() const
 {
-	// 0 はエンジンの既定（100% 以下）。
-	return ScalabilityQuality.ResolutionQuality > 0.f ? ScalabilityQuality.ResolutionQuality : 100.f;
+	// UE はプレイヤーが倍率を選ぶまで 0 を保持する。
+	return ScalabilityQuality.ResolutionQuality > 0.f ? ScalabilityQuality.ResolutionQuality : TB::ConfigData().Display.ResolutionScale.Default;
 }
 
 void UTBGameUserSettings::StepResolutionScale(int32 Steps)

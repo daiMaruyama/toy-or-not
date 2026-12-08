@@ -1,12 +1,37 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBHUD.h"
+#include "ToonStory.h"
 #include "UI/TBGameViewportClient.h"
+#include "UI/TBHudConfirm.h"
+#include "UI/TBHudPlayers.h"
+#include "UI/TBHudResults.h"
+#include "UI/TBHudPause.h"
+#include "UI/TBHudBlackout.h"
+#include "UI/TBHudGazeShade.h"
+#include "UI/TBHudGuides.h"
+#include "UI/TBHudControls.h"
+#include "UI/TBGuideRow.h"
+#include "Audio/TBMicLevel.h"
+#include "Core/TBGameUserSettings.h"
+#include "Engine/DataTable.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
+#include "InputCoreTypes.h"
+#include "GameplayTagContainer.h"
+#include "UI/TBHudLobby.h"
+#include "UI/TBHudStagePicker.h"
+#include "UI/TBHudMatchCues.h"
+#include "UI/TBHudTopBar.h"
+#include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "Core/TBLobbySettings.h"
 #include "TBPaperStyle.h"
+#include "TBUIText.h"
 #include "TBOptionsMenu.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Character/TBCharacter.h"
+#include "GamePlay/Items/TBCarryableItem.h"
+#include "GamePlay/Items/TBInteractionTarget.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
 #include "Core/TBController.h"
@@ -15,12 +40,16 @@
 #include "GamePlay/TBBox.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Canvas.h"
+#include "CanvasTypes.h"
+#include "Math/RotationMatrix.h"
+#include "Math/TranslationMatrix.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
 void ATBHUD::NotifyHitBoxClick(FName Name)
 {
+	if (UTBLoadingScreenSubsystem::IsCovering(GetGameInstance())) return;
 	Super::NotifyHitBoxClick(Name);
 	LastClickedButton = Name;
 	LastButtonClickTime = GetWorld()->GetTimeSeconds();
@@ -30,12 +59,24 @@ void ATBHUD::NotifyHitBoxClick(FName Name)
 	{
 		return;
 	}
+	// The shared options window owns input until it closes; preserve the stage draft underneath.
+	if (Options.IsValid() && Options->IsInViewport()) return;
 	if (auto* Audio = PC->GetGameInstance()->GetSubsystem<UTBAudioSubsystem>())
 	{
 		if (Name != TEXT("Ready") && Name != TEXT("Child") && Name != TEXT("Toy") && Name != TEXT("Either") &&
 		    Name != TEXT("MoreChildren") && Name != TEXT("FewerChildren") && Name != TEXT("MoreToys") && Name != TEXT("FewerToys") &&
 		    Name != TEXT("LessTime") && Name != TEXT("MoreTime") && Name != TEXT("FewerBatteries") && Name != TEXT("MoreBatteries"))
 			Audio->PlaySoundEvent(Name == TEXT("Resume") || Name == TEXT("Leave") || Name == TEXT("CloseSettings") || Name == TEXT("CancelStage") ? ETBSoundEvent::UIBack : ETBSoundEvent::UIClick);
+	}
+	if (bConfirmingLeave)
+	{
+		if (Name == TEXT("CancelLeave")) bConfirmingLeave = false;
+		else if (Name == TEXT("ConfirmLeave") && !State->bTravelPending)
+		{
+			bConfirmingLeave = false;
+			PC->TBLeave();
+		}
+		return;
 	}
 	if (HandleSafetyClick(Name)) return;
 	if (Name == TEXT("OpenOptions"))
@@ -48,9 +89,9 @@ void ATBHUD::NotifyHitBoxClick(FName Name)
 		PC->ToggleLeaveMenu();
 		return;
 	}
-	if (Name == TEXT("Leave"))
+	if (Name == TEXT("Leave") && !State->bTravelPending && (State->Phase == ETBPhase::Lobby || PC->IsLeaveMenuOpen()))
 	{
-		PC->TBLeave();
+		bConfirmingLeave = true;
 		return;
 	}
 	if (Name == TEXT("RetryLobbyReturn") && State->IsLobbyReturnStopped() && PC->HasAuthority())
@@ -95,12 +136,60 @@ void ATBHUD::NotifyHitBoxClick(FName Name)
 	}
 }
 
+bool ATBHUD::DismissConfirmation()
+{
+	if (bConfirmingLeave)
+	{
+		bConfirmingLeave = false;
+		return true;
+	}
+	if (bPlayersOpen)
+	{
+		NotifyHitBoxClick(KickSelection.IsValid() ? TEXT("CancelKick") : TEXT("ClosePlayers"));
+		return true;
+	}
+	return false;
+}
+
 bool ATBHUD::IsChatBlocked() const
 {
 	// 設定の開閉はロビーを離れても残るので、ロビーの間だけ見る。
 	const auto* State = TB::GS(GetWorld());
-	return bPlayersOpen || (bLobbySettingsOpen && State && State->Phase == ETBPhase::Lobby) ||
+	return bConfirmingLeave || bPlayersOpen || (bLobbySettingsOpen && State && State->Phase == ETBPhase::Lobby) ||
 	       (Options.IsValid() && Options->IsInViewport());
+}
+
+// HUD の部品は WBP。DrawHUD で出す必要があったものだけ残し、ほかは隠す。
+// ShowHUD で消したときや ShowDebug の間は DrawHUD 自体が呼ばれないので、毎フレーム呼ばれる PostRender で隠す。
+void ATBHUD::PostRender()
+{
+	bConfirmWanted = false;
+	bPlayersWanted = false;
+	bResultsWanted = false;
+	bPauseWanted = false;
+	bTopBarWanted = false;
+	bCuesWanted = false;
+	bBlackoutWanted = false;
+	bLobbyWanted = false;
+	bStagePickerWanted = false;
+	bGuidesWanted = false;
+	bControlsWanted = false;
+	bLobbyControlsWanted = false;
+	bGazeShadeWanted = false;
+	Super::PostRender();
+	if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
+	if (PlayersWidget && !bPlayersWanted) PlayersWidget->Hide();
+	if (ResultsWidget && !bResultsWanted) ResultsWidget->Hide();
+	if (PauseWidget && !bPauseWanted) PauseWidget->Hide();
+	if (TopBarWidget && !bTopBarWanted) TopBarWidget->Hide();
+	if (CuesWidget && !bCuesWanted) CuesWidget->Hide();
+	if (BlackoutWidget && !bBlackoutWanted) BlackoutWidget->Hide();
+	if (LobbyWidget && !bLobbyWanted) LobbyWidget->Hide();
+	if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
+	if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
+	if (ControlsWidget && !bControlsWanted) ControlsWidget->Hide();
+	if (LobbyControlsWidget && !bLobbyControlsWanted) LobbyControlsWidget->Hide();
+	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
 }
 
 // HUDは状態の表示だけを行う。勝敗や取得の判定はサーバー側で行う。
@@ -117,15 +206,48 @@ void ATBHUD::DrawHUD()
 	{
 		return;
 	}
+	if (State->Phase != ETBPhase::Lobby || State->bTravelPending)
+	{
+		bLobbySettingsOpen = false;
+		bStagePickerOpen = false;
+		DraftStage = INDEX_NONE;
+		StageDraftNotice = NAME_None;
+	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted ||
 	    (State->Phase == ETBPhase::Playing && !PC->IsLeaveMenuOpen()))
 	{
+		bConfirmingLeave = false;
 		bPlayersOpen = false;
 		KickSelection.Reset();
 		if (Options.IsValid() && Options->IsInViewport())
 		{
 			Options->Dismiss();
 		}
+	}
+	if (State->IsIgniting())
+	{
+		// 上下の黒帯と暗転は WBP_HudBlackout。ここは暗転の濃さを渡すだけ。
+		const double Elapsed = State->IgnitionElapsed();
+		const float Fade = 1.f - FMath::Clamp(6. * FMath::Min(Elapsed, FTBEscapeIgnition::Duration - Elapsed), 0., 1.);
+		if (UTBHudBlackout* Blackout = EnsureBlackoutWidget())
+		{
+			Blackout->ShowIgnition(Fade);
+			bBlackoutWanted = true;
+		}
+		return;
+	}
+	if (State->bTravelPending) bConfirmingLeave = false;
+	if ((bConfirmingLeave || bPlayersOpen) && State->Phase == ETBPhase::Lobby)
+	{
+		DrawLobby();
+	}
+	if (bConfirmingLeave)
+	{
+		const bool Host = PC->HasAuthority();
+		DrawConfirmation(TBText::String(Host ? TEXT("Root.Room.ConfirmClose") : TEXT("Root.Room.ConfirmLeave")),
+		    Host ? TBText::String(TEXT("Root.Room.CloseDetail")) : FString(), TEXT("CancelLeave"), TEXT("ConfirmLeave"),
+		    TBText::String(Host ? TEXT("Root.Room.Close") : TEXT("Stage.Leave")));
+		return;
 	}
 	if (bPlayersOpen)
 	{
@@ -135,44 +257,47 @@ void ATBHUD::DrawHUD()
 	if (State->Phase == ETBPhase::Lobby)
 	{
 		DrawLobby();
+		// ステージ設定の画面を開いている間は、ガイドを出さない。
+		if (!bLobbySettingsOpen && !bStagePickerOpen) DrawControls(*State, *PC);
 		return;
 	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted)
 	{
 		DrawResults(*State);
-		DrawResultCover(*State);
+		// 結果の札が出ているときだけ。
+		if (bResultsWanted) DrawControls(*State, *PC);
 	}
 	else
 	{
 		DrawMatch(*State, *PC);
-		if (PC->IsLeaveMenuOpen())
-		{
-			const float S = FMath::Min(Canvas->ClipX / 1280.f, Canvas->ClipY / 800.f);
-			const float X = Canvas->ClipX * .5f - 260 * S, Y = Canvas->ClipY * .5f - 210 * S;
-			DrawRect(FLinearColor(0, 0, 0, .45f), 0, 0, Canvas->ClipX, Canvas->ClipY);
-			PaperPanel(FLinearColor::White, X, Y, 520 * S, 420 * S);
-			DrawText(TEXT("ひとやすみ"), TBPaper::Accent, X + 32 * S, Y + 24 * S, PaperFont, 1.5f * S);
-			DrawText(TEXT("オンラインの試合は進み続けます。"), TBPaper::Muted, X + 32 * S, Y + 69 * S, PaperFont,
-			         .85f * S);
-			struct FMenuButton
-			{
-				FName Id;
-				const TCHAR* Label;
-			};
-			const FMenuButton Buttons[] = {{TEXT("Resume"), TEXT("あそびにもどる [Esc]")},
-			                               {TEXT("Unstuck"), TEXT("スタック解除（3秒待機）")},
-			                               {TEXT("Players"), TEXT("参加者一覧")},
-			                               {TEXT("OpenOptions"), TEXT("オプション")},
-			                               {TEXT("Leave"), TEXT("タイトルにもどる")}};
-			for (int32 I = 0; I < UE_ARRAY_COUNT(Buttons); ++I)
-			{
-				PaperPanel(TBPaper::Cream, X + 25 * S, Y + (105 + I * 60) * S, 470 * S, 50 * S);
-				DrawText(Buttons[I].Label, TBPaper::Ink, X + 45 * S, Y + (117 + I * 60) * S, PaperFont, S);
-				AddHitBox(FVector2D(X + 25 * S, Y + (105 + I * 60) * S), FVector2D(470 * S, 50 * S), Buttons[I].Id,
-				          true);
-			}
-		}
+		DrawControls(*State, *PC);
+		if (PC->IsLeaveMenuOpen()) DrawPause();
 	}
+}
+
+// 見た目と配置は WBP_HudPause が持つ。ここは出すだけ。押下とカーソルは、これまでのヒットボックスと同じ名前で HUD に届く。
+void ATBHUD::DrawPause()
+{
+	if (UTBHudPause* Widget = EnsurePauseWidget())
+	{
+		Widget->Show(this);
+		bPauseWanted = true;
+	}
+}
+
+UTBHudPause* ATBHUD::EnsurePauseWidget()
+{
+	if (PauseWidget) return PauseWidget;
+	if (bPauseWidgetFailed) return nullptr;
+	PauseWidget = UTBHudPause::Create(GetOwningPlayerController());
+	if (!PauseWidget)
+	{
+		bPauseWidgetFailed = true;
+		return nullptr;
+	}
+	// ポーズから開くオプション（50）より奥、参加者一覧（54）と確認（55）より奥。Canvas で描いていたころと同じ重なり方。
+	PauseWidget->AddToViewport(49);
+	return PauseWidget;
 }
 
 // 通常HUDに内部状態だけを追加する。ロビー・結果画面の操作は置き換えない。
@@ -208,10 +333,10 @@ void ATBHUD::DrawDebugHUD()
 	// おもちゃ本人にだけ見られ方を出す。人間には出さない。
 	if (const auto* Toy = Cast<ATBCharacter>(GetOwningPawn()); Toy && Viewer && Viewer->Team == ETBTeam::Toy)
 	{
-		Line(FString::Printf(TEXT("凝視: %s"), Toy->IsGazeFrozen() ? TEXT("止まっている")
-		                                    : Toy->IsGazed()      ? TEXT("凝視されている")
-		                                    : Toy->IsSeen()       ? TEXT("見られている")
-		                                                          : TEXT("なし")));
+		Line(FString::Format(TBText::Literal(TEXT("Canvas.DebugGaze")), {Toy->IsGazeFrozen() ? TBText::Literal(TEXT("Canvas.DebugFrozen"))
+		                                    : Toy->IsGazed()      ? TBText::Literal(TEXT("Canvas.DebugGazed"))
+		                                    : Toy->IsSeen()       ? TBText::Literal(TEXT("Canvas.DebugSeen"))
+		                                                          : TBText::Literal(TEXT("Canvas.DebugNone"))}));
 	}
 }
 
@@ -220,4 +345,98 @@ void ATBHUD::NotifyHitBoxBeginCursorOver(FName BoxName)
     Super::NotifyHitBoxBeginCursorOver(BoxName);
     if (auto* PC = GetOwningPlayerController())
         if (auto* Audio = PC->GetGameInstance()->GetSubsystem<UTBAudioSubsystem>()) Audio->PlaySoundEvent(ETBSoundEvent::UIHover);
+}
+
+// 今の場面と状態の札を集めて、WBP_HudControls に渡す。どの行を出すかは表（DT_HudGuide）が決める。
+void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Controller)
+{
+	FTBGuideContext Context;
+	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
+	auto* Character = Cast<ATBCharacter>(Controller.GetPawn());
+	if (MatchState.Phase == ETBPhase::Lobby)
+	{
+		Context.Scene = ETBGuideScene::Lobby;
+	}
+	else if (MatchState.Phase == ETBPhase::Results || MatchState.Phase == ETBPhase::Aborted)
+	{
+		Context.Scene = ETBGuideScene::Results;
+	}
+	else if (Player && Player->Team == ETBTeam::Human)
+	{
+		Context.Scene = ETBGuideScene::Human;
+	}
+	else if (Player && Player->Team == ETBTeam::Toy)
+	{
+		Context.Scene = Player->ToyState == ETBToyState::Boxed ? ETBGuideScene::Box : ETBGuideScene::Toy;
+	}
+	if (Context.Scene == ETBGuideScene::None) return;
+
+	if (Controller.HasAuthority()) Context.States.AddTag(TB::Guide::Tags::Host);
+	if (MatchState.BoxedCount > 0) Context.States.AddTag(TB::Guide::Tags::BoxHasToy);
+	if (Character && Context.Scene == ETBGuideScene::Human)
+	{
+		const bool bCarrying = Character->HasCarriedToy();
+		// 道具を持っている間のEは、置く操作だけになる。
+		const bool bItem = IsValid(Character->CarriedItem);
+		if (bItem) Context.States.AddTag(TB::Guide::Tags::CarryingItem);
+		if (bCarrying || bItem) Context.States.AddTag(TB::Guide::Tags::Carrying);
+		if (bCarrying || (!bItem && HasInteractionTarget(*Character))) Context.States.AddTag(TB::Guide::Tags::CanInteract);
+	}
+	if (Context.Scene == ETBGuideScene::Results && Controller.IsResultShown() && Controller.ResultViewCandidates().Num() > 1)
+		Context.States.AddTag(TB::Guide::Tags::CanSwitchView);
+	Context.bTalking = Controller.IsTransmittingVoice();
+	Context.bOpenMic = Controller.IsOpenMic();
+	if (Context.bTalking) Context.VoiceLevel = TB::LocalMicLevel(Controller);
+	if (!Context.bOpenMic) Context.States.AddTag(TB::Guide::Tags::PushToTalk);
+	const auto* Settings = UTBGameUserSettings::Get();
+	Context.bHidden = Settings && Settings->IsGuideHidden();
+
+	// 表の読み込みが終わるまで（または表が無いとき）は出さない。
+	if (!GuideTable) return;
+	const bool bLobby = Context.Scene == ETBGuideScene::Lobby;
+	if (UTBHudControls* Controls = EnsureControlsWidget(bLobby))
+	{
+		Controls->Show(TB::Guide::Build(GuideTable, &Controller, Context));
+		(bLobby ? bLobbyControlsWanted : bControlsWanted) = true;
+	}
+}
+
+bool ATBHUD::HasInteractionTarget(ATBCharacter& Character)
+{
+	constexpr double CheckInterval = 0.1;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now >= NextTargetCheck)
+	{
+		NextTargetCheck = Now + CheckInterval;
+		bHasTarget = TB::FindInteractionTarget(&Character).Actor != nullptr;
+	}
+	return bHasTarget;
+}
+
+UTBHudControls* ATBHUD::EnsureControlsWidget(bool bLobby)
+{
+	TObjectPtr<UTBHudControls>& Widget = bLobby ? LobbyControlsWidget : ControlsWidget;
+	bool& bFailed = bLobby ? bLobbyControlsWidgetFailed : bControlsWidgetFailed;
+	if (Widget) return Widget;
+	if (bFailed) return nullptr;
+	Widget = UTBHudControls::Create(GetOwningPlayerController(), bLobby);
+	if (!Widget)
+	{
+		bFailed = true;
+		return nullptr;
+	}
+	Widget->AddToPlayerScreen();
+	return Widget;
+}
+
+// 操作ガイドの表（DT_HudGuide）。DrawControls で同期に読むとカクつくので、HUD ができたときに非同期で読み始める。
+void ATBHUD::LoadGuideTable()
+{
+	const FSoftObjectPath Path(TEXT("/Game/UI/Guide/DT_HudGuide.DT_HudGuide"));
+	GuideTableHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Path,
+	    FStreamableDelegate::CreateWeakLambda(this, [this, Path]()
+	    {
+		    GuideTable = Cast<UDataTable>(Path.ResolveObject());
+		    if (!GuideTable) UE_LOG(LogToonStory, Log, TEXT("%s が読めないので、操作ガイドを出さない"), *Path.ToString());
+	    }));
 }

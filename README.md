@@ -1,60 +1,64 @@
 # Toy or Not?
 
-開発名は ToonStory。プロジェクトファイルやコードの名前はこのまま。
+『Toy or Not?』は、子ども側とおもちゃ側に分かれて遊ぶ非対称対戦アクションです。子どもはおもちゃを捕まえて箱に入れ、おもちゃは仲間を救助しながら電池を集めます。
 
-UE5 / C++ で開発中の対戦アクション（PvP）。
+開発名は ToonStory です。プロジェクトファイルとC++モジュールには、現在もこの名前を使っています。
 
 ## 概要
 
 | 項目 | 内容 |
-| --- | --- |
-| ジャンル | PvP 対戦アクション |
-| エンジン | Unreal Engine 5.8 / C++ |
-| プラットフォーム | Windows |
-| 開発環境 | Windows (Visual Studio 2022) / macOS (Xcode) |
-| 開発期間 | 2026.09 - |
-| 制作人数 | 3 名 |
+|---|---|
+| ジャンル | 非対称対戦アクション（PvP） |
+| エンジン・言語 | Unreal Engine 5.8 / C++ |
+| 対象プラットフォーム | Windows |
+| 開発環境 | Windows（Visual Studio 2022）/ macOS（Xcode） |
+| 開発期間 | 2026年9月〜 開発中 |
+| 制作人数 | 3名 |
 
-## 構成
+## 主なフォルダ構成
 
+```text
+.
+├── Source/
+│   ├── ToonStory/          ゲーム本体のC++コード
+│   │   ├── Core/           部屋の作成・参加、ロビー、試合進行
+│   │   ├── Character/      プレイヤーとNPCの移動・動作・見た目
+│   │   ├── GamePlay/       捕獲・救助・収集、ステージの仕掛け
+│   │   ├── UI/             メニュー、HUD、ロード画面を動かすC++コード
+│   │   ├── Audio/          BGM・効果音の再生と制御
+│   │   ├── Input/          キーの割り当て変更と操作キーの表示
+│   │   ├── Data/           ゲームルールやキャラクター設定の型定義
+│   │   └── Tests/          ロビー・試合進行・UIなどのUE自動テスト
+│   └── ToonStoryEditor/    エディタ専用のC++ツール
+├── Content/                WBP、マップ、モデル、音声など（Gitサブモジュール）
+├── Config/                 エンジンとゲームの設定
+├── Plugins/                エディタ拡張プラグイン
+├── Scripts/                ビルド・パッケージ作成などのスクリプト
+├── Tests/                  ゲームルールのテスト（RuleTests.cpp）
+└── docs/                   開発・試遊・検証の手順
 ```
-Source/     ゲームロジック (C++)
-  ToonStory/
-    Core/         試合管理、プレイヤー状態、部屋作成・検索・参加
-    Character/    キャラクター本体、移動、入力
-    GamePlay/     捕獲・収納・救助・収集、共通ルール計算
-    UI/           HUD
-    Data/         陣営・試合状態の型、設定
-    Tests/        保存済みステージ・再戦のAutomationテスト
-    ToonStory.*   モジュール設定
-Config/     エンジン・プロジェクト設定
-Content/    アセット（別リポジトリを submodule として接続）
-Plugins/    エディタ拡張
-docs/       開発ドキュメント
-```
 
-## ビルド
+## 開発環境での起動
 
-Unreal Engine 5.8 が必要。エディタは Windows / macOS どちらでも動く。
+Unreal Engine 5.8を使用します。Content/ は別リポジトリのサブモジュールなので、初回は次のコマンドでアセットも取得してください。
 
-```bash
 git clone --recurse-submodules https://github.com/daiMaruyama/toy-or-not.git
-```
 
-**Windows**（Visual Studio 2022）
+### Windows（Visual Studio 2022）
 
-1. `ToonStory.uproject` を右クリック →「Generate Visual Studio project files」
-2. 生成された `.sln` を開き、`Development Editor` / `Win64` でビルド
+1. ToonStory.uproject を右クリックし、Generate Visual Studio project files を選びます。
+2. 生成された .sln を開き、Development Editor / Win64 でビルドします。
+3. ToonStory.uproject を開いてエディタを起動します。
 
-**macOS**（Xcode）
+### macOS（Xcode）
 
-`ToonStory.uproject` をダブルクリックし、「modules are missing」のダイアログで **Yes** を押すとその場でビルドされる。
+ToonStory.uproject を開きます。初回起動時にモジュールのビルドを求められたら Yes を選びます。
 
-セットアップと開発フローの詳細は [docs/GIT_SETUP.md](docs/GIT_SETUP.md) を参照。
+必要なツール、OS別の設定、ビルドに失敗した場合の対処はセットアップ手順を参照してください。
 
 ## 試遊・検証
 
-- [Titleと画面遷移](docs/TITLE_FLOW.md)
-- [試遊手順](docs/PLAYTEST.md)
-- [受入テスト](docs/ACCEPTANCE_TESTS.md)
-- [UEエディタでのステージ編集](docs/STAGE_EDITING.md)
+- 試遊手順
+- タイトルからロビーまでの画面遷移
+- 受入テスト
+- UEエディタでのステージ編集

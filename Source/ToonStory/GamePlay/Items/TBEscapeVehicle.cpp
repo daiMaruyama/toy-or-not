@@ -10,6 +10,8 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "Sound/SoundBase.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "EngineUtils.h"
@@ -21,6 +23,14 @@ ATBEscapeVehicle::ATBEscapeVehicle()
 	PrimaryActorTick.bCanEverTick = true;
 	bAlwaysRelevant = true;
 	SetReplicateMovement(true);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Plane(TEXT("/Engine/BasicShapes/Plane"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Lamp(TEXT("/Game/Items/EscapeVehicle/M_IgnitionLens"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> Ignition(TEXT("/Game/Audio/SE/rc_ignition"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> ToyIgnition(TEXT("/Game/Audio/SE/rc_ignition_toy"));
+	LensPlane = Plane.Object;
+	LensMaterial = Lamp.Object;
+	IgnitionSound = Ignition.Object;
+	ToyIgnitionSound = ToyIgnition.Object;
 	Collision = CreateDefaultSubobject<UBoxComponent>(TEXT("VehicleCollision"));
 	Collision->SetBoxExtent(FVector(55.f, 40.f, 20.f));
 	Collision->SetCollisionProfileName(TEXT("BlockAllDynamic"));
@@ -72,6 +82,8 @@ void ATBEscapeVehicle::BeginPlay()
 	Super::BeginPlay();
 	LoadedData = VehicleData.LoadSynchronous();
 	StartTransform = GetActorTransform();
+	ParkedMeshLocation = Mesh->GetRelativeLocation();
+	ShotCenter = GetActorTransform().InverseTransformPosition(Mesh->Bounds.Origin);
 	BoardingArea->OnComponentBeginOverlap.AddDynamic(this, &ATBEscapeVehicle::OnBoardingOverlap);
 	for (FTBItemAction& Action : Actions) Action.MaxDistance = FMath::Max(1.f, Data().InteractionDistance);
 }
@@ -121,30 +133,51 @@ bool ATBEscapeVehicle::Board(ATBCharacter* Toy)
 	return true;
 }
 
+bool ATBEscapeVehicle::FindExitSpot(ATBCharacter* Toy, FVector& Destination) const
+{
+	const auto* Capsule = Toy->GetCapsuleComponent();
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(Radius, HalfHeight);
+	const auto Channel = Capsule->GetCollisionObjectType();
+	const FCollisionResponseParams Responses(Capsule->GetCollisionResponseToChannels());
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(TBEscapeVehicleLeave), false, Toy);
+	Query.AddIgnoredActor(this);
+	const FBox Area = BoardingArea->Bounds.GetBox() + Collision->Bounds.GetBox();
+	const FVector Seat = Area.GetCenter();
+	const FVector Extent = Area.GetExtent();
+	const double FloorZ = Collision->Bounds.GetBox().Min.Z;
+	const double Step = Toy->GetCharacterMovement()->MaxStepHeight;
+	const FVector Up = FVector::UpVector;
+	const float Angles[] = {90.f, -90.f, 180.f, 0.f, 45.f, -45.f, 135.f, -135.f};
+	for (const float Extra : {0.f, 2.f * Radius})
+	{
+		for (const float Angle : Angles)
+		{
+			const FVector Direction = FRotator(0, GetActorRotation().Yaw + Angle, 0).Vector();
+			const double Clearance = FVector::DotProduct(Direction.GetAbs(), Extent) + Radius + 3. + Extra;
+			FVector Probe = Seat + Direction * Clearance;
+			Probe.Z = FloorZ + HalfHeight + Step + 2.;
+			FHitResult Floor;
+			if (!GetWorld()->SweepSingleByChannel(Floor, Probe, Probe - Up * (Step + 2. * HalfHeight + 4.),
+				FQuat::Identity, Channel, Shape, Query, Responses) || Floor.bStartPenetrating ||
+				!Toy->GetCharacterMovement()->IsWalkable(Floor)) continue;
+			const FVector Standing = Floor.Location + Up * 2.;
+			const FVector Start(Seat.X, Seat.Y, FMath::Max(Standing.Z, FloorZ + HalfHeight + 2.));
+			if (GetWorld()->SweepTestByChannel(Start, Standing, FQuat::Identity, Channel, Shape, Query, Responses) ||
+				GetWorld()->OverlapBlockingTestByChannel(Standing, FQuat::Identity, Channel, Shape, Query, Responses)) continue;
+			Destination = Standing;
+			return true;
+		}
+	}
+	return false;
+}
+
 bool ATBEscapeVehicle::Leave(ATBCharacter* Toy)
 {
 	if (!HasAuthority() || !IsValid(Toy) || !Passengers.Contains(Toy)) return false;
-	const auto* Capsule = Toy->GetCapsuleComponent();
-	if (!Capsule) return false;
-	const float Radius = Capsule->GetScaledCapsuleRadius();
-	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
-	const FVector Directions[] = {GetActorRightVector(), -GetActorRightVector(), -GetActorForwardVector(), GetActorForwardVector()};
-	FCollisionQueryParams Query(SCENE_QUERY_STAT(TBEscapeVehicleLeave), false, Toy);
-	Query.AddIgnoredActor(this);
 	FVector Destination;
-	bool bFoundDestination = false;
-	for (const FVector& Direction : Directions)
-	{
-		const FVector Candidate = GetActorLocation() + Direction * (90.f + Radius) + FVector(0, 0, HalfHeight + 5.f);
-		if (!GetWorld()->OverlapBlockingTestByChannel(Candidate, FQuat::Identity, ECC_Pawn,
-		    FCollisionShape::MakeCapsule(Radius, HalfHeight), Query))
-		{
-			Destination = Candidate;
-			bFoundDestination = true;
-			break;
-		}
-	}
-	if (!bFoundDestination) return false;
+	if (!FindExitSpot(Toy, Destination)) return false;
 	const bool bWasDriver = IsDriver(Toy);
 	Passengers.Remove(Toy);
 	Toy->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
@@ -172,6 +205,7 @@ void ATBEscapeVehicle::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	if (!FMath::IsFinite(DeltaSeconds) || DeltaSeconds <= 0) return;
 	const auto* Match = TB::GS(GetWorld());
+	if (GetNetMode() != NM_DedicatedServer) UpdateIgnitionEffects(Match);
 	if (ResultStart >= 0)
 	{
 		// 壁を抜けてもカメラの前を通れるよう、当たり判定なしで線の上を進める。
@@ -239,6 +273,7 @@ void ATBEscapeVehicle::ResetRound()
 
 void ATBEscapeVehicle::EndPlay(const EEndPlayReason::Type Reason)
 {
+	StopIgnitionEffects();
 	if (HasAuthority()) ReleasePassengers();
 	Super::EndPlay(Reason);
 }
@@ -253,10 +288,11 @@ void ATBEscapeVehicle::ReleasePassengers()
 			{
 				Passengers.Pop();
 				Toy->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
-				Toy->EscapeVehicle = nullptr;
 				Toy->VehicleExitStarted = -1;
 				Toy->SetActorHiddenInGame(false);
 				Toy->SetActorEnableCollision(true);
+				// Restoring collision inside the boarding area can trigger a synchronous overlap.
+				Toy->EscapeVehicle = nullptr;
 				Toy->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 				Toy->ForceNetUpdate();
 			}

@@ -43,6 +43,7 @@
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Misc/ScopeExit.h"
 
 namespace
 {
@@ -59,6 +60,12 @@ void ATBGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
 	{
 		SpawnPoints.Add(*It);
+	}
+	// A furnished sublevel may include the publisher's preview start.
+	// Rooms with authored match starts use only those locations for arrivals and rounds.
+	if (SpawnPoints.ContainsByPredicate([](const AActor* Start) { return Start->ActorHasTag(TEXT("TBMatchStart")); }))
+	{
+		SpawnPoints.RemoveAll([](const AActor* Start) { return !Start->ActorHasTag(TEXT("TBMatchStart")); });
 	}
 	bBuildTestArena = !TBLobbySettings::IsLobby(GetWorld()) && bBuildTestArena && !TActorIterator<ATBBox>(GetWorld());
 }
@@ -95,6 +102,7 @@ ATBGameMode::ATBGameMode()
 void ATBGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+	ATBDummyToy::PrepareStageDolls(GetWorld());
 	if (bBuildTestArena)
 	{
 		BuildArena();
@@ -103,8 +111,8 @@ void ATBGameMode::BeginPlay()
 	{
 		const FString Map = GetWorld()->GetMapName();
 		MatchInfo->PlayerLimit = GameSession ? GameSession->MaxPlayers : 0;
-		MatchInfo->StageName = Map.Contains(TEXT("StylizedHouse")) ? TEXT("Stylized House")
-		                       : Map.Contains(TEXT("ToyWorldDemo")) ? TEXT("ToyWorld Demo")
+		MatchInfo->StageName = Map.Contains(TEXT("StylizedHouse")) ? TBLobbySettings::StageDisplayName(TBLobbySettings::HouseStageId)
+		                       : Map.Contains(TEXT("ToyWorldDemo")) ? TBLobbySettings::StageDisplayName(TBLobbySettings::DemoStageId)
 		                       : Map.Contains(TEXT("ToyWorld"))   ? TEXT("紙のひみつクラブ")
 		                                                          : TEXT("Test Arena");
 		TActorIterator<ATBBox> It(GetWorld());
@@ -431,7 +439,7 @@ void ATBGameMode::PostLogin(APlayerController* PlayerController)
 	Super::PostLogin(PlayerController);
 	SyncLobbyCounts();
 	// シームレストラベルでステージを移ったときはPostLoginを通らないので、部屋に入ったときだけ出る。
-	TB::Chat::BroadcastNotice(GetWorld(), ETBChatNotice::Joined, TB::Chat::DisplayName(PlayerController->PlayerState));
+	TB::Chat::AnnounceJoin(GetWorld(), PlayerController);
 	if (auto* ToyCharacter = Cast<ATBCharacter>(PlayerController->GetPawn()))
 	{
 		ToyCharacter->ApplyState();
@@ -465,9 +473,6 @@ void ATBGameMode::SyncLobbyCounts()
 	const int32 ParticipantLimit = GameSession ? GameSession->MaxPlayers : 0;
 	State->Settings.NPCHumans = FMath::Clamp(State->Settings.NPCHumans, 0, FMath::Max(0, ParticipantLimit - Count));
 	State->Settings.NPCToys = FMath::Clamp(State->Settings.NPCToys, 0, FMath::Max(0, ParticipantLimit - Count - State->Settings.NPCHumans));
-	// Reserve a real player for each team that has no NPC, when both teams can be filled.
-	const int32 MinimumHumans = Count > 0 && State->Settings.NPCHumans == 0 ? 1 : 0;
-	const int32 MaximumHumans = Count > 0 && State->Settings.NPCToys == 0 && (Count > 1 || State->Settings.NPCHumans > 0) ? Count - 1 : Count;
 	int32 HumanPreferences = 0, ToyPreferences = 0;
 	for (const APlayerState* Player : State->PlayerArray)
 	{
@@ -476,9 +481,10 @@ void ATBGameMode::SyncLobbyCounts()
 		HumanPreferences += Info->Preference == ETBTeam::Human ? 1 : 0;
 		ToyPreferences += Info->Preference == ETBTeam::Toy ? 1 : 0;
 	}
-	// Only "either" players may fill missing teams. Explicit choices are never overridden.
-	const int32 BalancedHumans = FMath::Clamp(State->Settings.Humans, MinimumHumans, MaximumHumans);
-	const int32 Humans = FMath::Clamp(BalancedHumans, HumanPreferences, Count - ToyPreferences);
+	// Counts are derived from choices, not a previous host-selected quota. Only random players fill remaining slots.
+	const FTBSettings Defaults;
+	const int32 Humans = TBRuleMath::AutoHumanPlayers(Count, HumanPreferences, ToyPreferences,
+	    State->Settings.NPCHumans, State->Settings.NPCToys, Defaults.Humans, Defaults.Toys);
 	if (State->Settings.Humans == Humans && State->Settings.Toys == Count - Humans) return;
 	State->Settings.Humans = Humans;
 	State->Settings.Toys = Count - Humans;
@@ -495,24 +501,15 @@ void ATBGameMode::SetRules(APlayerController* PlayerController, const FTBSetting
 	}
 	const int32 Count = LobbyPlayerCount();
 	FTBSettings Adjusted = Rules;
-	// A single changed field determines the other; explicit pairs must already match the lobby.
-	if (Rules.Humans != MatchInfo->Settings.Humans && Rules.Toys == MatchInfo->Settings.Toys)
-	{
-		if (Rules.Humans < 0 || Rules.Humans > Count) return;
-		Adjusted.Toys = Count - Rules.Humans;
-	}
-	else if (Rules.Toys != MatchInfo->Settings.Toys && Rules.Humans == MatchInfo->Settings.Humans)
-	{
-		if (Rules.Toys < 0 || Rules.Toys > Count) return;
-		Adjusted.Humans = Count - Rules.Toys;
-	}
+	// The host changes match rules and NPCs; player teams come only from individual choices and automatic assignment.
+	Adjusted.Humans = MatchInfo->Settings.Humans;
+	Adjusted.Toys = MatchInfo->Settings.Toys;
 	const int32 ParticipantLimit = GameSession ? GameSession->MaxPlayers : 0;
 	const int32 NPCLimit = FMath::Max(0, ParticipantLimit - 1); // Reserve a slot for the host.
 	// 下限はロビーの最短より緩め、テスト用コマンドの短い試合も通す。
-	if (!GameSession || Adjusted.Humans < 0 || Adjusted.Toys < 0 ||
-	    Rules.NPCHumans < 0 || Rules.NPCHumans > NPCLimit || Rules.NPCToys < 0 || Rules.NPCToys > NPCLimit ||
+	if (!GameSession || Rules.NPCHumans < 0 || Rules.NPCHumans > NPCLimit || Rules.NPCToys < 0 || Rules.NPCToys > NPCLimit ||
 	    int64(Count) + Rules.NPCHumans + Rules.NPCToys > ParticipantLimit ||
-	    int64(Adjusted.Humans) + Adjusted.Toys != Count || Count > GameSession->MaxPlayers || !FMath::IsFinite(Rules.Duration) ||
+	    Count > GameSession->MaxPlayers || !FMath::IsFinite(Rules.Duration) ||
 	    Rules.Duration < 10 || Rules.Duration > TB::Rules().Match.MaxDuration || Rules.RequiredItems < 1)
 	{
 		return;
@@ -528,7 +525,7 @@ void ATBGameMode::SetRules(APlayerController* PlayerController, const FTBSetting
 }
 
 // 人数・Ready・マップ構成を確認してから陣営を割り当て、試合を開始する。
-void ATBGameMode::StartRound(APlayerController* PlayerController)
+void ATBGameMode::StartRound(APlayerController* PlayerController, float StageRevealSeconds)
 {
 	auto* MatchInfo = TB::GS(GetWorld());
 	auto* HostController = Cast<ATBController>(PlayerController);
@@ -575,6 +572,12 @@ void ATBGameMode::StartRound(APlayerController* PlayerController)
 			return;
 		}
 	}
+	TBLobbySettings::ResolveStageForStart(GetWorld());
+	ON_SCOPE_EXIT
+	{
+		if (!MatchInfo->bTravelPending && MatchInfo->Phase != ETBPhase::Playing)
+			TBLobbySettings::ResetStageResolution(GetWorld());
+	};
 	if (TBLobbySettings::ShouldTravelToStage(GetWorld()))
 	{
 		if (!TBLobbySettings::Travel(this, true) && HostController)
@@ -871,6 +874,7 @@ void ATBGameMode::StartRound(APlayerController* PlayerController)
 	DrawLooks(NPCPlacements);
 	MatchInfo->Collected = 0;
 	MatchInfo->bEscapePhase = false;
+	MatchInfo->Ignition = {};
 	MatchInfo->bVehicleEscapeResult = false;
 	MatchInfo->EscapedPlayers.Reset();
 	ClearResultPresentation();
@@ -881,7 +885,7 @@ void ATBGameMode::StartRound(APlayerController* PlayerController)
 	MatchInfo->HidePreparation.bHiding = true;
 	PreparationRound = PreparationViewAttempt;
 	MatchInfo->HidePreparation.Round = PreparationRound;
-	MatchInfo->HidePreparation.StartsAt = MatchInfo->GetServerWorldTimeSeconds();
+	MatchInfo->HidePreparation.StartsAt = MatchInfo->GetServerWorldTimeSeconds() + StageRevealSeconds;
 	MatchInfo->HidePreparation.EndsAt = MatchInfo->HidePreparation.StartsAt + TB::Rules().Match.HidePreparationSeconds;
 	MatchInfo->EndTime = 0;
 	MatchInfo->Phase = ETBPhase::Playing;
@@ -931,7 +935,8 @@ void ATBGameMode::StartRound(APlayerController* PlayerController)
 		if (!CheckCommittedParticipants()) return;
 		if (auto* PC = Cast<ATBController>(Entry.Controller.Get()))
 		{
-			if (CommittedEntrance.IsValid() && Entry.AssignedTeam == ETBTeam::Human)
+			if ((CommittedEntrance.IsValid() && Entry.AssignedTeam == ETBTeam::Human) ||
+			    (Entry.Start.IsValid() && Entry.Start->ActorHasTag(TEXT("TBMatchStart"))))
 			{
 				const FRotator Facing(0, Entry.Destination.Rotator().Yaw, 0);
 				PC->SetControlRotation(Facing);
@@ -1057,6 +1062,7 @@ void ATBGameMode::ReturnFinishedMatchToLobby()
 	ResetStageInteractions();
 	State->Collected = 0;
 	State->bEscapePhase = false;
+	State->Ignition = {};
 	State->bVehicleEscapeResult = false;
 	State->EscapedPlayers.Reset();
 	ClearResultPresentation();
@@ -1065,6 +1071,7 @@ void ATBGameMode::ReturnFinishedMatchToLobby()
 	State->Winner = ETBWinner::None;
 	State->Reason.Reset();
 	State->Phase = ETBPhase::Lobby;
+	TBLobbySettings::ResetStageResolution(GetWorld());
 	SyncLobbyCounts();
 	State->ForceNetUpdate();
 	SpawnCursor = 0;
@@ -1307,11 +1314,22 @@ void ATBGameMode::Tick(float DeltaSeconds)
 		return;
 	}
 	if (AdvanceHidePreparation()) return;
+	if (auto* Match = TB::GS(GetWorld()); Match->IsIgniting())
+	{
+		const double Elapsed = Match->GetServerWorldTimeSeconds() - Match->Ignition.StartsAt;
+		if (Elapsed >= FTBEscapeIgnition::Duration)
+		{
+			Match->EndTime += Elapsed;
+			Match->bEscapePhase = true;
+			Match->ForceNetUpdate();
+		}
+		return;
+	}
 	for (TActorIterator<ATBMomArrivalZone> It(GetWorld());It;++It) It->Advance(DeltaSeconds);
 	if (!TB::Playing(GetWorld())) return;
 	EvaluateGaze(DeltaSeconds);
 	CheckWin();
-	EventDirector->Advance(DeltaSeconds);
+	if (!TB::GS(GetWorld())->IsIgniting()) EventDirector->Advance(DeltaSeconds);
 }
 
 // Returns true while preparation (or its cancellation) consumes this server tick.
@@ -1349,6 +1367,7 @@ bool ATBGameMode::AdvanceHidePreparation()
 	}
 	if (State->GetServerWorldTimeSeconds() < State->HidePreparation.EndsAt) return true;
 	State->HidePreparation.bHiding = false;
+	State->HidePreparation.EndsAt = State->GetServerWorldTimeSeconds();
 	if (RoundEntrance.IsValid()) RoundEntrance->SetPreparing(false);
 	State->EndTime = State->GetServerWorldTimeSeconds() + State->Settings.Duration;
 	State->ForceNetUpdate();
@@ -1359,12 +1378,20 @@ bool ATBGameMode::AdvanceHidePreparation()
 bool ATBGameMode::StartEscapePhase()
 {
 	auto* Match = TB::GS(GetWorld());
-	if (!Match || Match->Phase != ETBPhase::Playing || Match->IsPreparing() || Match->bEscapePhase || Match->Remaining() <= 0.f)
+	if (!Match || Match->Phase != ETBPhase::Playing || Match->IsPreparing() || Match->IsIgniting() || Match->bEscapePhase || Match->Remaining() <= 0.f)
 		return false;
+	TActorIterator<ATBEscapeVehicle> Vehicle(GetWorld());
+	if (!Vehicle) return false;
 	const float Configured = TB::Rules().Match.EscapeMinimumRemainingSeconds;
 	const float Minimum = FMath::IsFinite(Configured) ? FMath::Max(0.f, Configured) : 30.f;
 	Match->EndTime = FMath::Max(Match->EndTime, Match->GetServerWorldTimeSeconds() + Minimum);
-	Match->bEscapePhase = true;
+	Match->Ignition.Vehicle = *Vehicle;
+	Match->Ignition.StartsAt = Match->GetServerWorldTimeSeconds();
+	for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->bHoldingInteract) It->ClearHeldInteraction();
+		It->ApplyState();
+	}
 	Match->ForceNetUpdate();
 	return true;
 }
@@ -1373,7 +1400,7 @@ bool ATBGameMode::StartEscapePhase()
 void ATBGameMode::CheckWin()
 {
 	auto* MatchInfo = TB::GS(GetWorld());
-	if (!MatchInfo || MatchInfo->Phase != ETBPhase::Playing || MatchInfo->IsPreparing())
+	if (!MatchInfo || MatchInfo->Phase != ETBPhase::Playing || MatchInfo->IsPreparing() || MatchInfo->IsIgniting())
 	{
 		return;
 	}
@@ -1439,7 +1466,7 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort)
 	}
 }
 
-// 車で脱出したら車、人間が勝って箱の部屋があればふた、それ以外はママの吹き出しで覆う。
+// 車で脱出したら車、人間が勝って箱の部屋があればふた。それ以外はすぐに結果を表示する。
 void ATBGameMode::BeginResultPresentation()
 {
 	auto* State = TB::GS(GetWorld());
@@ -1447,7 +1474,6 @@ void ATBGameMode::BeginResultPresentation()
 	ClearResultPresentation();
 	const auto& Feel = TB::PresentationData().Result;
 	State->ResultStartTime = State->GetServerWorldTimeSeconds();
-	State->ResultStyle = ETBResultStyle::Mom;
 	if (State->Winner == ETBWinner::Toys && State->bVehicleEscapeResult)
 	{
 		// 車が何台かあるときは、脱出した子が乗っている車を選ぶ。
@@ -1484,7 +1510,8 @@ void ATBGameMode::BeginResultPresentation()
 	}
 	bResultPlaced = false;
 	// 結果の画面を見られる時間は変えず、演出の分だけ延ばす。
-	State->EndTime = State->ResultStartTime + Feel.CoverSeconds + Feel.RevealSeconds + ResultDurationSeconds;
+	const float TransitionSeconds = State->ResultStyle == ETBResultStyle::None ? 0.f : Feel.CoverSeconds + Feel.RevealSeconds;
+	State->EndTime = State->ResultStartTime + TransitionSeconds + ResultDurationSeconds;
 	State->ForceNetUpdate();
 }
 

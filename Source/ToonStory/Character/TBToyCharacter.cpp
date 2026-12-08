@@ -5,7 +5,6 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/ChildActorComponent.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Components/StaticMeshComponent.h"
 #include "Core/TBPlayerState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Net/UnrealNetwork.h"
@@ -46,6 +45,9 @@ void ATBToyCharacter::UpdateAppearance(bool bToy)
 			ToyVisual->SetChildActorClass(nullptr);
 		}
 		AppliedVisual.Reset();
+		FallenSupport = {};
+		// 人間の間は Tick で傾きを戻さないので、ここで立たせる。残すと人間の視点が倒れたままになる。
+		FallenAngle = 0;
 		// 人間のCarryAnchor補正は専用サーバーでも必要。
 		Super::UpdateAppearance(false);
 		return;
@@ -108,6 +110,12 @@ void ATBToyCharacter::UpdateAppearance(bool bToy)
 	bAppliedPause = bPause;
 }
 
+float ATBToyCharacter::GetFallenViewPitch() const
+{
+	// 体が前へ倒れるおもちゃ（テディ）は床を見る。仰向けと横倒しは天井を見る。
+	return TBToyPresentation::FallRotation(ToyVisual->GetChildActor(), 90.f).Pitch < 0.f ? -90.f : 90.f;
+}
+
 void ATBToyCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -115,16 +123,25 @@ void ATBToyCharacter::Tick(float DeltaSeconds)
 	{
 		return;
 	}
-	TBToyPresentation::Animate(ToyVisual->GetChildActor(), GetVelocity().Size2D(), IsMovementLocked());
+	const float TargetAngle = IsToyFallen() ? 90.f : 0.f;
+	FallenAngle = FMath::FInterpConstantTo(FallenAngle, TargetAngle, DeltaSeconds, 450.f);
+	if (Carrier || IsPhysicsLocked()) FallenAngle = 0;
+	ToyVisual->SetRelativeRotation(TBToyPresentation::FallRotation(ToyVisual->GetChildActor(), FallenAngle));
+	TBToyPresentation::Animate(ToyVisual->GetChildActor(), GetVelocity().Size2D(), IsMovementLocked() || FallenAngle > .01f);
+	if (FallenAngle <= .01f) FallenSupport = {};
 	if (Carrier)
 	{
-		TBToyPresentation::Grip(ToyVisual, Carrier->GetCarryGripLocation(), GripCache);
+		TBToyPresentation::Grip(ToyVisual, Carrier, GripCache);
 	}
-	if (!Carrier && GetCharacterMovement()->IsMovingOnGround())
+	const auto* Movement = GetCharacterMovement();
+	const bool bFrozenOnFloor = IsGazeFrozen() && Movement->CurrentFloor.IsWalkableFloor() &&
+	    Movement->CurrentFloor.GetDistanceToFloor() <= UCharacterMovementComponent::MAX_FLOOR_DIST;
+	if (!Carrier && (Movement->IsMovingOnGround() || bFrozenOnFloor))
 	{
-		TBToyPresentation::Ground(ToyVisual, GetActorLocation().Z -
-		                                         GetCapsuleComponent()->GetScaledCapsuleHalfHeight() -
-		                                         GetCharacterMovement()->CurrentFloor.FloorDist);
+		const float FloorZ = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight() -
+		    GetCharacterMovement()->CurrentFloor.FloorDist;
+		if (FallenAngle > .01f) TBToyPresentation::GroundFallen(ToyVisual, FloorZ, FallenSupport);
+		else TBToyPresentation::Ground(ToyVisual, FloorZ);
 	}
 }
 

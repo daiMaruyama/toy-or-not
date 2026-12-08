@@ -14,6 +14,7 @@
 #include "GamePlay/TBLocalIllumination.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "UI/TBUIText.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -23,8 +24,6 @@ namespace
 
 ATBMotionSensorLight::ATBMotionSensorLight()
 {
-	DisplayName = NSLOCTEXT("TBItems", "MotionSensorLight", "人感センサーライト");
-
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	Mesh->SetStaticMesh(Cylinder.Object);
 	Mesh->SetRelativeLocation(FVector(0, 0, 4));
@@ -49,6 +48,7 @@ const UTBMotionSensorLightData& ATBMotionSensorLight::Data() const
 void ATBMotionSensorLight::BeginPlay()
 {
 	Super::BeginPlay();
+	DisplayName = TBText::Get(TEXT("Item.MotionSensorLight"));
 	LoadedData = SensorData.LoadSynchronous();
 	for (auto& Action : Actions) Action.MaxDistance = FMath::Max(1.f, Data().InteractionDistance);
 	PointLight->SetAttenuationRadius(FMath::Max(1.f, Data().Radius));
@@ -141,8 +141,8 @@ void ATBMotionSensorLight::OnRep_Lit()
 	}
 }
 
-void ATBMotionSensorLight::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const
+void ATBMotionSensorLight::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
-	Super::GetLifetimeReplicatedProps(Out);
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ATBMotionSensorLight, bLit);
 }

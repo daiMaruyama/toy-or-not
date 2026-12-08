@@ -14,15 +14,18 @@ namespace TB::Keys
 	inline const FName MoveLeft(TEXT("Common_Move_Left"));
 	inline const FName MoveRight(TEXT("Common_Move_Right"));
 	inline const FName Jump(TEXT("Common_Jump"));
+	inline const FName PushToTalk(TEXT("Common_PushToTalk"));
 	inline const FName EmoteWave(TEXT("Common_EmoteWave"));
 	inline const FName EmoteCheer(TEXT("Common_EmoteCheer"));
 	inline const FName EmoteDance(TEXT("Common_EmoteDance"));
 	inline const FName EmoteSurprise(TEXT("Common_EmoteSurprise"));
 	inline const FName EmoteHairDisappear(TEXT("Common_EmoteHairDisappear"));
+	inline const FName GuideToggle(TEXT("Common_GuideToggle"));
 	inline const FName HumanCrouch(TEXT("Human_Crouch"));
 	inline const FName HumanInteract(TEXT("Human_Interact"));
 	inline const FName HumanDrop(TEXT("Human_Drop"));
 	inline const FName HumanGaze(TEXT("Human_Gaze"));
+	inline const FName ToyFall(TEXT("Toy_Fall"));
 	inline const FName ToySprint(TEXT("Toy_Sprint"));
 	inline const FName ToyInteract(TEXT("Toy_Interact"));
 inline const FName ToyPush(TEXT("Toy_Push"));
@@ -41,13 +44,12 @@ inline const FName ToyPush(TEXT("Toy_Push"));
  */
 namespace TB::Notices
 {
-	inline constexpr const TCHAR* ItemsAutoCollect = TEXT("Items collect automatically while touching. {Toy_Interact} is for rescue.");
 	inline constexpr const TCHAR* ReadyRequired = TEXT("Every player must press {Lobby_Ready} to be ready.");
 
 	/** 上の全部 */
 	inline TArray<const TCHAR*> All()
 	{
-		return {ItemsAutoCollect, ReadyRequired};
+		return {ReadyRequired};
 	}
 }
 
@@ -91,6 +93,4 @@ namespace TB
 	TOONSTORY_API FString KeyLabel(const APlayerController* PC, FName MappingName);
 	/** 移動の4つをまとめた表示。4つとも1文字ならWASDのようにつなげ、そうでなければ/で区切る。全部引けなければ「?」。 */
 	TOONSTORY_API FString MoveKeysLabel(const APlayerController* PC);
-	/** 試合中の画面の下に出す操作ヒント。人間と人形で出す行が違う。 */
-	TOONSTORY_API FString MatchHintText(const APlayerController* PC, bool bHuman);
 }

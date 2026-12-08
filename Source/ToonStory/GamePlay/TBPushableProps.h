@@ -2,9 +2,13 @@
 #pragma once
 
 class AStaticMeshActor;
+class ULevel;
+class UStaticMeshComponent;
 
 namespace TBPushableProps
 {
-	/** Enable reviewed small props in the two playrooms without modifying their authored levels. */
-	bool TryEnable(AStaticMeshActor& Prop);
+	void ConfigureCharacterCollision(UStaticMeshComponent& Part);
+	enum class ESelection { None, TaggedOnly, TaggedOrReviewedMesh };
+	ESelection SelectionForLevel(const ULevel& Level);
+	bool TryEnable(AStaticMeshActor& Prop, ESelection Selection);
 }

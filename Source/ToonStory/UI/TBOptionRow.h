@@ -3,29 +3,30 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Types/SlateEnums.h"
 #include "TBOptionRow.generated.h"
 
+class UProgressBar;
+class UComboBoxString;
 class UButton;
-class UFont;
 class USlider;
+class UTBChoiceItem;
 class UTextBlock;
-class UTexture2D;
 
-/** オプション画面の1行。「<」「>」で値を1つずつ動かし、bBar の行はスライダーでも動かせる。
-    値の読み書きは、行を作る側が関数で渡す。 */
+/** 設定の 1 行（スライダー型か選択肢型）。見た目と配置は WBP_OptionRow 系が持ち、C++ は値と入力だけを扱う。 */
 UCLASS()
 class TOONSTORY_API UTBOptionRow : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	void Build(const FString& Label, UFont* Font, UTexture2D* Paper, bool bBar);
+	void SetLabel(const FText& Label);
 	void Refresh();
-	TFunction<void(int32 Steps)> Step;
 	TFunction<FString()> Value;
+	TFunction<TArray<FString>()> Choices;
+	TFunction<void(int32 Index)> Select;
+	bool IsChoiceOpen() const;
 	// 0〜1。スライダーがあるときだけ使う。
 	TFunction<float()> Fill;
-	// その向きにまだ動かせるか。端まで来たら、その向きのボタンを押せなくする。
-	TFunction<bool(int32 Steps)> CanStep;
 	// スライダーを動かしている途中（0〜1）。すぐ反映してよいものだけ反映し、保存はしない。
 	TFunction<void(float Fraction)> Slide;
 	// スライダーから手を離したとき。ここで保存する。
@@ -35,27 +36,43 @@ public:
 	// 値を変えたあと。ほかの行の表示も変わることがある。
 	TFunction<void()> Changed;
 
+protected:
+	virtual void NativeOnInitialized() override;
+
 private:
 	UFUNCTION()
-	void Down();
+	UWidget* ChoiceText(FString Choice);
 	UFUNCTION()
-	void Up();
+	void SelectChoice(FString Choice, ESelectInfo::Type Source);
 	UFUNCTION()
 	void SliderMoved(float Fraction);
+	UFUNCTION() void Decrease();
+	UFUNCTION() void Increase();
 	UFUNCTION()
 	void SliderGrabbed();
 	UFUNCTION()
 	void SliderReleased();
-	void Move(int32 Steps);
 	void RefreshText();
 	bool bDragging = false;
 	bool bRefreshing = false;
-	UPROPERTY(Transient)
-	TObjectPtr<UButton> DownButton;
-	UPROPERTY(Transient)
-	TObjectPtr<UButton> UpButton;
-	UPROPERTY(Transient)
+	// 選択肢の一覧の 1 行に使う WBP（WBP_ChoiceItem）。選択肢型の行の WBP で指定する。
+	UPROPERTY(EditDefaultsOnly, Category = "Option Row")
+	TSubclassOf<UTBChoiceItem> ChoiceItemClass;
+	// 見出し。どの型の行にもある。
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UTextBlock> OptionLabel;
+	// 選択肢型の行だけにある。
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
+	TObjectPtr<UComboBoxString> Picker;
+	// 以下はスライダー型の行だけにある。
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
+	TObjectPtr<UButton> MinusButton;
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
+	TObjectPtr<UButton> PlusButton;
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
+	TObjectPtr<UProgressBar> TrackFill;
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<USlider> Slider;
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> ValueText;
 };

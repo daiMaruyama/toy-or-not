@@ -1,6 +1,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Tests/TBTestMatch.h"
+#include "Tests/TBKeyRemapper.h"
 #include "Character/TBCharacter.h"
 #include "Core/TBController.h"
 #include "Core/TBGameState.h"
@@ -13,6 +14,9 @@
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
+#include "Core/TBGameUserSettings.h"
+#include "Framework/Application/SlateApplication.h"
+#include "GameFramework/PlayerInput.h"
 #include "InputMappingContext.h"
 #include "PlayerMappableKeySettings.h"
 #include "Misc/ScopeExit.h"
@@ -101,6 +105,9 @@ bool FTBRegisteredSurviveGCTest::RunTest(const FString& Parameters)
 	PC->SyncInputContexts();
 	TestTrue(TEXT("Sprint is still bound to the IMC action"),
 	         IsStartedBound(PawnInput, ActionOfKey(Settings->ToyContext.LoadSynchronous(), EKeys::LeftShift)));
+	TestTrue(TEXT("Toy fall reuses the bound crouch action with a separate role mapping"),
+	    ActionOfKey(Settings->ToyContext.LoadSynchronous(), EKeys::LeftControl) == Settings->CrouchAction.LoadSynchronous() &&
+	    IsStartedBound(PawnInput, Settings->CrouchAction.LoadSynchronous()));
 	const UInputAction* Push = Settings->PushAction.LoadSynchronous();
 	const UInputMappingContext* Toys = Settings->ToyContext.LoadSynchronous();
 	TestTrue(TEXT("Mouse and gamepad both trigger toy push"), Push &&
@@ -178,5 +185,92 @@ bool FTBRegisteredSurviveGCTest::RunTest(const FString& Parameters)
 		    ConflictKey.IsValid() && TB::CheckRemap(PC, EmoteNames[Index], ConflictKey).Result == TB::ERemapResult::Conflict);
 	}
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPushToTalkInputTest, "ToonStory.Input.PushToTalk",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBPushToTalkInputTest::RunTest(const FString&)
+{
+	UWorld* World = nullptr;
+	for (const auto& Context : GEngine->GetWorldContexts())
+		if (Context.WorldType == EWorldType::Game) World = Context.World();
+	auto* PC = World ? Cast<ATBController>(World->GetFirstPlayerController()) : nullptr;
+	auto* Settings = UTBGameUserSettings::Get();
+	if (!PC || !PC->GetLocalPlayer() || !PC->PlayerInput || !Settings || !FSlateApplication::IsInitialized())
+	{ AddError(TEXT("Requires a local game controller")); return false; }
+	auto* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer());
+	const auto* Config = GetDefault<UTBInputSettings>();
+	const auto* Talk = Config->PushToTalkAction.LoadSynchronous();
+	TB::FKeyboardKey Saved;
+	if (!Sub || !TestNotNull(TEXT("Talk action"), Talk) ||
+	    !TestTrue(TEXT("Common mapping defaults to V"), ActionOfKey(Config->CommonContext.LoadSynchronous(), EKeys::V) == Talk) ||
+	    !TestTrue(TEXT("Registered keyboard slot"), TB::FindKeyboardKey(PC, TB::Keys::PushToTalk, Saved))) return false;
+
+	auto& Slate = FSlateApplication::Get();
+	const bool bActive = Slate.IsActive();
+	const bool bPTT = Settings->UsesPushToTalk();
+	const bool bOpen = PC->bOpenMicAllowed;
+	const bool bMenu = PC->bLobbyInput, bPointer = PC->bShowMouseCursor;
+	FKey NewKey;
+	for (FKey Candidate : {EKeys::B, EKeys::N, EKeys::M, EKeys::F10})
+		if (Saved.Key != Candidate && TB::CheckRemap(PC, TB::Keys::PushToTalk, Candidate).Result == TB::ERemapResult::OK)
+		{ NewKey = Candidate; break; }
+	if (!TestTrue(TEXT("Fixture has a free key"), NewKey.IsValid())) return false;
+	FModifyContextOptions Options;
+	Options.bForceImmediately = true;
+	ON_SCOPE_EXIT
+	{
+		PC->FlushPressedKeys();
+		Sub->RequestRebuildControlMappings(Options);
+		PC->UpdateMenuInput(bMenu, bPointer);
+		Settings->SetPushToTalk(bPTT);
+		PC->ClientEnableNetworkVoice_Implementation(bOpen);
+		if (!bActive) Slate.OnApplicationActivationChanged(false);
+	};
+	FTBKeyRemapper Remapper(*this, Sub->GetUserSettings());
+	if (!Remapper.Remember(TB::Keys::PushToTalk)) return false;
+	if (!bActive) Slate.OnApplicationActivationChanged(true);
+	PC->UpdateMenuInput(false);
+	PC->ClientEnableNetworkVoice_Implementation(true);
+	Settings->SetPushToTalk(true);
+	if (!TestTrue(TEXT("Talk key can be remapped"), TB::Remap(PC, TB::Keys::PushToTalk, NewKey).Result == TB::ERemapResult::OK)) return false;
+	Sub->RequestRebuildControlMappings(Options);
+	TestEqual(TEXT("Displayed key follows remap"), TB::KeyLabel(PC, TB::Keys::PushToTalk), TB::FormatKey(NewKey));
+	const TArray<UInputComponent*> Stack = {PC->InputComponent};
+	auto Send = [&](FKey Key, EInputEvent Event)
+	{
+		FInputKeyEventArgs Args(nullptr, FInputDeviceId::CreateFromInternalId(0), Key, Event == IE_Released ? 0.0 : 1.0, .016f, 1, 0);
+		Args.Event = Event;
+		PC->PlayerInput->InputKey(Args);
+		PC->PlayerInput->ProcessInputStack(Stack, .016f, false);
+	};
+	auto Sends = [&] { return PC->LastVoiceTransmission.Get(false); };
+	Send(EKeys::V, IE_Pressed);
+	TestFalse(TEXT("Old default key stays silent"), Sends());
+	Send(EKeys::V, IE_Released);
+	Send(NewKey, IE_Pressed);
+	TestTrue(TEXT("Remapped key starts sending"), Sends());
+	Send(NewKey, IE_Released);
+	TestFalse(TEXT("Releasing the key stops sending"), Sends());
+	Send(NewKey, IE_Pressed);
+	PC->UpdateMenuInput(true);
+	TestFalse(TEXT("Opening a menu stops a held transmission"), Sends());
+	Send(NewKey, IE_Released);
+	PC->UpdateMenuInput(false);
+	Send(NewKey, IE_Pressed);
+	TestTrue(TEXT("Fresh press after closing the menu works"), Sends());
+	const auto* Enhanced = CastChecked<UEnhancedInputComponent>(PC->InputComponent);
+	for (const auto& Binding : Enhanced->GetActionEventBindings())
+		if (Binding->GetAction() == Talk && Binding->GetTriggerEvent() == ETriggerEvent::Canceled)
+			Binding->Execute(FInputActionInstance(Talk));
+	TestFalse(TEXT("Canceled action stops sending"), Sends());
+	Send(NewKey, IE_Released);
+	Send(NewKey, IE_Pressed);
+	TestTrue(TEXT("Press before viewport focus loss sends"), Sends());
+	PC->FlushPressedKeys();
+	TestFalse(TEXT("Viewport input flush stops transmission"), Sends());
+	Settings->SetPushToTalk(false);
+	TestTrue(TEXT("Changing to open mic applies immediately"), Sends());
+	return !HasAnyErrors();
 }
 #endif

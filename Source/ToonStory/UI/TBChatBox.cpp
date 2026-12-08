@@ -1,102 +1,79 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBChatBox.h"
-#include "TBPaperStyle.h"
+#include "UI/TBUIText.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Blueprint/WidgetTree.h"
-#include "Components/Border.h"
-#include "Components/CanvasPanel.h"
-#include "Components/CanvasPanelSlot.h"
+#include "Components/Button.h"
 #include "Components/EditableText.h"
-#include "Components/HorizontalBox.h"
-#include "Components/HorizontalBoxSlot.h"
-#include "Components/ScaleBox.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
 #include "Core/TBChat.h"
 #include "Core/TBController.h"
 #include "Data/TBRuleData.h"
 #include "Engine/GameInstance.h"
 #include "HAL/PlatformTime.h"
+#include "ToonStory.h"
+#include "UI/TBChatLine.h"
 
 namespace
 {
-	// 仮の配置（本番のUIが決まるまで）。1280x800の板の上で左下。ロビーは下の板のすぐ上、結果画面は角。
-	constexpr float PanelX = 68, PanelW = 520, PanelH = 220;
-	constexpr float LobbyBottom = 636, ResultsBottom = 776;
-	// 仮の色。名前は自分とほかの人で分け、出入りのお知らせは山吹色。
-	const FLinearColor SelfName(1.f, .74f, .42f), OtherName(.58f, .86f, 1.f), Body(.97f, .95f, .9f), Notice(1.f, .84f, .25f);
+	const TCHAR* ChatBoxPath = TEXT("/Game/UI/Designer/WBP_ChatBox.WBP_ChatBox_C");
+
+	UClass* LoadChatBoxClass()
+	{
+		UClass* Class = LoadClass<UTBChatBox>(nullptr, ChatBoxPath);
+		if (!Class)
+		{
+			UE_LOG(LogToonStory, Error, TEXT("%s が見つからないので、チャットを出せない"), ChatBoxPath);
+		}
+		return Class;
+	}
+}
+
+UTBChatBox* UTBChatBox::Create(APlayerController* Owner)
+{
+	UClass* Class = Owner ? LoadChatBoxClass() : nullptr;
+	return Class ? CreateWidget<UTBChatBox>(Owner, Class) : nullptr;
+}
+
+UTBChatBox* UTBChatBox::Create(UGameInstance* Owner)
+{
+	UClass* Class = Owner ? LoadChatBoxClass() : nullptr;
+	return Class ? CreateWidget<UTBChatBox>(Owner, Class) : nullptr;
 }
 
 void UTBChatBox::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-	PaperFont = TBPaper::Font(this);
+	if (!Panel)
+	{
+		UE_LOG(LogToonStory, Error, TEXT("チャットは WBP_ChatBox から作ること（UTBChatBox::Create）"));
+		return;
+	}
+	bLinesReady = LineClass && NoticeClass;
+	if (!bLinesReady)
+	{
+		UE_LOG(LogToonStory, Error, TEXT("WBP_ChatBox の LineClass と NoticeClass が未設定なので、チャットの行を出せない"));
+	}
 	// 板の外のクリックはHUDのボタンへ通す。
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	auto* Root = WidgetTree->ConstructWidget<UCanvasPanel>();
-	WidgetTree->RootWidget = Root;
-	auto* Scale = WidgetTree->ConstructWidget<UScaleBox>();
-	Scale->SetStretch(EStretch::ScaleToFit);
-	auto* ScaleSlot = Root->AddChildToCanvas(Scale);
-	ScaleSlot->SetAnchors(FAnchors(0, 0, 1, 1));
-	ScaleSlot->SetOffsets(FMargin(0));
-	auto* Size = WidgetTree->ConstructWidget<USizeBox>();
-	Size->SetWidthOverride(1280);
-	Size->SetHeightOverride(800);
-	Scale->SetContent(Size);
-	auto* Board = WidgetTree->ConstructWidget<UCanvasPanel>();
-	Size->SetContent(Board);
-	for (UWidget* Layer : TArray<UWidget*>{Root, Scale, Size, Board})
-	{
-		Layer->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	}
-
-	Panel = WidgetTree->ConstructWidget<UVerticalBox>();
-	PanelSlot = Board->AddChildToCanvas(Panel);
-	PanelSlot->SetSize(FVector2D(PanelW, PanelH));
-	LogBack = WidgetTree->ConstructWidget<UBorder>();
-	LogBack->SetPadding(FMargin(10, 6));
-	LogBack->SetVerticalAlignment(VAlign_Bottom);
-	Panel->AddChildToVerticalBox(LogBack)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	Scroll = WidgetTree->ConstructWidget<UScrollBox>();
-	Scroll->SetScrollBarVisibility(ESlateVisibility::Collapsed);
-	// 消えた行の場所を残すので、閉じていてもスクロール位置が0を超える。上下の影が罫線に見えるので描かない。
-	FScrollBoxStyle ScrollStyle = Scroll->GetWidgetStyle();
-	ScrollStyle.SetTopShadowBrush(FSlateNoResource()).SetBottomShadowBrush(FSlateNoResource());
-	Scroll->SetWidgetStyle(ScrollStyle);
-	LogBack->SetContent(Scroll);
-	LineBox = WidgetTree->ConstructWidget<UVerticalBox>();
-	Scroll->AddChild(LineBox);
-
-	InputBack = WidgetTree->ConstructWidget<UBorder>();
-	InputBack->SetBrushColor(TBPaper::Cream);
-	InputBack->SetPadding(FMargin(10, 6));
-	Panel->AddChildToVerticalBox(InputBack)->SetPadding(FMargin(0, 4, 0, 0));
-	Input = WidgetTree->ConstructWidget<UEditableText>();
-	Input->SetFont(FSlateFontInfo(PaperFont, 15));
-	FEditableTextStyle Style = Input->WidgetStyle;
-	Style.SetColorAndOpacity(TBPaper::Ink);
-	Input->SetWidgetStyle(Style);
-	Input->SetHintText(FText::FromString(FString::Printf(TEXT("Enterで送る ／ Escでやめる（%d文字まで）"), TB::Rules().Chat.MaxLength)));
-	// 早すぎて送れなかったときも、打ち直さずに続けられるようにフォーカスを残す。
-	Input->SetClearKeyboardFocusOnCommit(false);
 	Input->OnTextChanged.AddDynamic(this, &UTBChatBox::TextChanged);
 	Input->OnTextCommitted.AddDynamic(this, &UTBChatBox::TextCommitted);
-	InputBack->SetContent(Input);
-	// 閉じている間は、入力欄の出る所に開き方を出す。
-	OpenHint = WidgetTree->ConstructWidget<UTextBlock>();
-	OpenHint->SetText(FText::FromString(TEXT("Enter チャットを開く")));
-	OpenHint->SetFont(FSlateFontInfo(PaperFont, 13));
-	OpenHint->SetColorAndOpacity(FLinearColor(1, 1, 1, .75f));
-	OpenHint->SetShadowOffset(FVector2D(1, 1));
-	OpenHint->SetShadowColorAndOpacity(FLinearColor(0, 0, 0, .8f));
-	Panel->AddChildToVerticalBox(OpenHint)->SetPadding(FMargin(10, 4, 0, 0));
+	SendChatButton->OnClicked.AddDynamic(this, &UTBChatBox::SendClicked);
+	OpenChatButton->OnClicked.AddDynamic(this, &UTBChatBox::OpenClicked);
+	ApplyTexts();
 	SetResultsLayout(false);
 	SetOpen(false);
+}
+
+void UTBChatBox::ApplyTexts()
+{
+	Input->SetHintText(TBText::Get(TEXT("Root.Chat.Placeholder")));
+	SendCaption->SetText(TBText::Get(TEXT("Root.Chat.Send")));
+	OpenCaption->SetText(TBText::Get(TEXT("Root.Chat.EnterPrompt")));
 }
 
 void UTBChatBox::SetResultsLayout(bool bInResults)
@@ -107,16 +84,30 @@ void UTBChatBox::SetResultsLayout(bool bInResults)
 	}
 	bLayoutApplied = true;
 	bResults = bInResults;
-	PanelSlot->SetPosition(FVector2D(PanelX, (bResults ? ResultsBottom : LobbyBottom) - PanelH));
+	UpdatePanelLayout();
+}
+
+// 状態（開いている・結果画面で閉じている）に合わせて、WBP の部品を選ぶ。見た目と寸法は WBP が持つ。
+void UTBChatBox::UpdatePanelLayout()
+{
+	const bool Compact = bResults && !bOpen;
+	PanelSize->SetHeightOverride(bOpen ? OpenHeight : ClosedHeight);
+	BottomMargin->SetHeightOverride(bResults ? ResultsBottomMargin : LobbyBottomMargin);
+	InputPlate->SetVisibility(Compact ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	SendChatButton->SetVisibility(Compact ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	LogFace->SetVisibility(Compact ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	InputFace->SetVisibility(Compact ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	OpenChatButton->SetVisibility(bOpen || Compact ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 }
 
 void UTBChatBox::SetOpen(bool bInOpen)
 {
 	bOpen = bInOpen;
-	Panel->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
-	LogBack->SetBrushColor(FLinearColor(0, 0, 0, bOpen ? .5f : 0.f));
-	InputBack->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	OpenHint->SetVisibility(bOpen ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	UpdatePanelLayout();
+	Panel->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::SelfHitTestInvisible);
+	LogBack->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
+	InputBack->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	Input->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::Hidden);
 	if (bOpen)
 	{
 		Input->SetKeyboardFocus();
@@ -158,25 +149,10 @@ void UTBChatBox::Sync(const UTBChatLog& Log)
 
 void UTBChatBox::AddLine(const FTBChatLine& Line)
 {
-	auto MakeText = [this](const FString& Value, FLinearColor Color)
-	{
-		auto* Block = WidgetTree->ConstructWidget<UTextBlock>();
-		Block->SetText(FText::FromString(Value));
-		Block->SetFont(FSlateFontInfo(PaperFont, 15));
-		Block->SetColorAndOpacity(Color);
-		Block->SetShadowOffset(FVector2D(1, 1));
-		Block->SetShadowColorAndOpacity(FLinearColor(0, 0, 0, .8f));
-		return Block;
-	};
-	auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
-	if (!Line.bNotice)
-	{
-		Row->AddChildToHorizontalBox(MakeText(Line.Name + TEXT(": "), Line.bSelf ? SelfName : OtherName));
-	}
-	auto* Text = MakeText(Line.Text, Line.bNotice ? Notice : Body);
-	Text->SetAutoWrapText(true);
-	Row->AddChildToHorizontalBox(Text)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	LineBox->AddChildToVerticalBox(Row)->SetPadding(FMargin(0, 1));
+	auto* Row = CreateWidget<UTBChatLine>(this, Line.bNotice ? NoticeClass : LineClass);
+	// 履歴に陣営情報は無い。青いラベルは送信者の表示で、陣営色ではない。
+	Row->SetLine(Line.Name, Line.bNotice ? TBText::TranslateNotice(Line.Text) : Line.Text);
+	LineBox->AddChildToVerticalBox(Row);
 	LineWidgets.Add(Row);
 	LineIds.Add(Line.Id);
 	LineOpacity.Add(-1.f); // まだ何も入れていない
@@ -186,12 +162,32 @@ void UTBChatBox::AddLine(const FTBChatLine& Line)
 // 消えた行はCollapsedにせず、透明のまま場所を残す。高さが減ると、ScrollToEndが古い高さで処理される数フレームに、残りの行がずれるため。
 void UTBChatBox::RefreshLines(const UTBChatLog& Log, double Now)
 {
-	if (Log.GetRevision() != BuiltRevision)
+	if (!bLinesReady)
+	{
+		return;
+	}
+	if (BuiltLanguageRevision != TBText::GetRevision())
+	{
+		LineBox->ClearChildren();
+		LineWidgets.Reset();
+		LineIds.Reset();
+		LineOpacity.Reset();
+		ApplyTexts();
+	}
+	if (Log.GetRevision() != BuiltRevision || BuiltLanguageRevision != TBText::GetRevision())
 	{
 		Sync(Log);
+		BuiltLanguageRevision = TBText::GetRevision();
 	}
 	const double ShowSeconds = TB::Rules().Chat.ShowSeconds;
 	const auto& Lines = Log.GetLines();
+	// ログの板は、閉じている間は最後の行と一緒に出て一緒に薄れる。行が無ければ空の板は出さない。
+	const float BoardOpacity = bOpen ? 1.f
+	    : Lines.IsEmpty() ? 0.f : FMath::Clamp(float(ShowSeconds - (Now - Lines.Last().Time)), 0.f, 1.f);
+	if (LogFace->GetRenderOpacity() != BoardOpacity)
+	{
+		LogFace->SetRenderOpacity(BoardOpacity);
+	}
 	for (int32 Index = 0; Index < LineWidgets.Num() && Index < Lines.Num(); ++Index)
 	{
 		const float Opacity = bOpen ? 1.f : FMath::Clamp(float(ShowSeconds - (Now - Lines[Index].Time)), 0.f, 1.f);
@@ -258,6 +254,20 @@ void UTBChatBox::TextCommitted(const FText& Text, ETextCommit::Type Method)
 	}
 	Input->SetText(FText::GetEmpty());
 	PC->CloseChat();
+}
+
+void UTBChatBox::SendClicked()
+{
+	if (!bOpen) { OpenClicked(); return; }
+	if (!Input) return;
+	TextCommitted(Input->GetText(), ETextCommit::OnEnter);
+	// 連続送信制限などで送れなかった場合は、入力を残してすぐ修正できるようにする。
+	if (bOpen) Input->SetKeyboardFocus();
+}
+
+void UTBChatBox::OpenClicked()
+{
+	if (auto* PC = Cast<ATBController>(GetOwningPlayer())) PC->OpenChat();
 }
 
 FReply UTBChatBox::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent)

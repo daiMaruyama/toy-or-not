@@ -1,26 +1,93 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBLoadingScreenSubsystem.h"
+#include "UI/TBUIText.h"
 #include "STBLoadingScreen.h"
 #include "TBLoadingScreenSettings.h"
 #include "Character/TBCharacter.h"
 #include "Core/TBController.h"
+#include "Core/TBGameMode.h"
+#include "Data/TBDataSettings.h"
+#include "Engine/AssetManager.h"
+#include "UI/TBHudLobby.h"
 #include "Core/TBGameState.h"
 #include "Core/TBLobbySettings.h"
+#include "Core/TBLobbyArrivalGate.h"
 #include "Core/TBPlayerState.h"
-#include "Core/TBSession.h"
-#include "UI/TBPaperStyle.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
-#include "GameMapsSettings.h"
-#include "Misc/PackageName.h"
+#include "Async/Async.h"
+#include "ImageUtils.h"
+#include "Misc/App.h"
+#include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
 #include "MoviePlayer.h"
 #include "UObject/UObjectGlobals.h"
 #include "Widgets/SWeakWidget.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+bool UTBLoadingScreenSubsystem::IsViewportMoviePlayingForReview() const
+{
+	const auto* Player = Screen ? Screen->GetPlaybackForReview() : nullptr;
+	return Player && Player->IsPlaying();
+}
+#endif
+
+bool UTBLoadingScreenSubsystem::IsCovering(const UGameInstance* Instance)
+{
+	const auto* Loading = UGameInstance::GetSubsystem<UTBLoadingScreenSubsystem>(Instance);
+	return Loading && Loading->IsCoveringViewport();
+}
+
+bool UTBLoadingScreenSubsystem::IsClosingOverDeparture(const UWorld* World)
+{
+	if (!World) return false;
+	const auto* Loading = UGameInstance::GetSubsystem<UTBLoadingScreenSubsystem>(World->GetGameInstance());
+	if (!Loading || !Loading->Overlay || Loading->TravelFromWorld.Get() != World) return false;
+	const auto* State = World->GetGameState<ATBGameState>();
+	if (!State || (State->Phase != ETBPhase::Lobby && State->Phase != ETBPhase::Results && State->Phase != ETBPhase::Aborted))
+		return false;
+	return FPlatformTime::Seconds() - Loading->TravelShownAt < GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds * .5f;
+}
+
+void UTBLoadingScreenSubsystem::BeginReplicatedDeparture(UWorld* World)
+{
+	auto* Loading = World ? UGameInstance::GetSubsystem<UTBLoadingScreenSubsystem>(World->GetGameInstance()) : nullptr;
+	if (!Loading || !World->GetGameViewport() || World->IsInSeamlessTravel() || !FApp::CanEverRender()) return;
+	// The engine's travel notification can arrive first. Keep its destination and curtain progress.
+	if (Loading->Overlay && Loading->TravelFromWorld.Get() == World && Loading->TravelShownAt > 0.) return;
+	Loading->NotePreClientTravel(FString(), TRAVEL_Absolute, true);
+	if (Loading->Screen)
+	{
+		Loading->Screen->Restart();
+		Loading->TravelShownAt = Loading->Screen->GetShownAt();
+	}
+}
+
+bool UTBLoadingScreenSubsystem::DeferForCurtain(UWorld* World, const FString& URL, FSimpleDelegate Travel, bool bSeamless)
+{
+	auto* Loading = World ? UGameInstance::GetSubsystem<UTBLoadingScreenSubsystem>(World->GetGameInstance()) : nullptr;
+	if (!Loading || !World->GetGameViewport() || !FApp::CanEverRender() ||
+	    GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds <= 0.f) return false;
+	Loading->NotePreClientTravel(URL, TRAVEL_Absolute, bSeamless);
+	if (!Loading->Screen) return false;
+	Loading->Screen->Restart();
+	Loading->Screen->HoldDepartureCurtain();
+	Loading->TravelShownAt = Loading->Screen->GetShownAt();
+	Loading->PendingDeparture = MoveTemp(Travel);
+	return true;
+}
+
+void UTBLoadingScreenSubsystem::SealDeparture(UWorld* World)
+{
+	if (!World || World->GetGameInstance() != GetGameInstance()) return;
+	ShowOverlay();
+	if (Screen) Screen->FinishDeparture(GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds);
+}
 
 // FURLはマップ名がないとき既定のマップ（タイトル）を返すため使わない。
 FString UTBLoadingScreenSubsystem::MapNameFromURL(const FString& URL)
@@ -49,26 +116,73 @@ void UTBLoadingScreenSubsystem::NotePreClientTravel(const FString& PendingURL, E
 	TravelDestMap = MapNameFromURL(PendingURL);
 	TravelFromWorld = GetGameInstance()->GetWorld();
 	bTravelSeamless = bSeamless;
+	ExitBeganAt = 0.;
+	BeginArrivalPreload();
+	if (TravelShownAt <= 0.) TravelShownAt = FPlatformTime::Seconds();
+	ShowOverlay();
+	if (Screen)
+	{
+		Screen->SetStatus(TBText::Get(TEXT("Root.Loading.Prepare")));
+		Screen->SetExit(0.f);
+		// Blocking map loads start the native stream at frame zero. Reveal its poster until then.
+		Screen->SetMovieVisible(bSeamless || !bHadWorld || GIsEditor || !IsMoviePlayerEnabled());
+	}
+}
+
+void UTBLoadingScreenSubsystem::BeginArrivalPreload()
+{
+	if (ArrivalPreload.IsValid()) return;
+	const auto* Data = GetDefault<UTBDataSettings>();
+	TArray<FSoftObjectPath> Paths{Data->RuleData.ToSoftObjectPath(), Data->CharacterData.ToSoftObjectPath(),
+	                              FSoftObjectPath(ATBCharacter::HumanPosePath), FSoftObjectPath(UTBHudLobby::ClassPath),
+	                              // 髪を揺らしはじめるとき、エンジンのGroomがこの2つを同期で読む。
+	                              FSoftObjectPath(TEXT("/HairStrands/Emitters/StableSpringsSystem.StableSpringsSystem")),
+	                              FSoftObjectPath(TEXT("/HairStrands/Emitters/StableRodsSystem.StableRodsSystem"))};
+	const UClass* PawnClass = GetDefault<ATBGameMode>()->DefaultPawnClass;
+	if (const auto* Pawn = PawnClass ? Cast<ATBCharacter>(PawnClass->GetDefaultObject()) : nullptr)
+	{
+		Paths.Add(Pawn->ChildMesh.ToSoftObjectPath());
+		Paths.Add(Pawn->ChildAnimation.ToSoftObjectPath());
+	}
+	Paths.RemoveAll([](const FSoftObjectPath& Path) { return Path.IsNull(); });
+	ArrivalPreload = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths);
+}
+
+void UTBLoadingScreenSubsystem::ReleaseArrivalPreload()
+{
+	if (ArrivalPreload.IsValid()) ArrivalPreload->ReleaseHandle();
+	ArrivalPreload.Reset();
+	// 到着が終わるか失敗したら、見た目とマイクを止めたままにしない。
+	if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>()) Gate->Release();
+	ClosedSeenFrame = 0;
+	LightFrames = 0;
 }
 
 bool UTBLoadingScreenSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
-	return !IsRunningDedicatedServer() && GetDefault<UTBLoadingScreenSettings>()->bEnabled;
+	return !CastChecked<UGameInstance>(Outer)->IsDedicatedServerInstance() && GetDefault<UTBLoadingScreenSettings>()->bEnabled;
 }
 
 void UTBLoadingScreenSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
-	for (const auto& Path : GetDefault<UTBLoadingScreenSettings>()->Toys)
+	FilmPosters.SetNum(STBLoadingScreen::EditionCount);
+	if (FApp::CanEverRender() && FModuleManager::Get().LoadModule(TEXT("ImageWrapper")))
 	{
-		if (UTexture2D* Texture = Path.LoadSynchronous())
+		for (int32 Index = 0; Index < STBLoadingScreen::EditionCount; ++Index)
 		{
-			Texture->bForceMiplevelsToBeResident = true;
-			ToyTextures.Add(Texture);
+			const FString Path = FPaths::ProjectContentDir() / TEXT("Movies") /
+				(FString(STBLoadingScreen::MovieName(Index)) + TEXT("Poster.jpg"));
+			PendingPosters.Add(Async(EAsyncExecution::ThreadPool, [Path]() -> TSharedPtr<FImage>
+			{
+				TSharedPtr<FImage> Image = MakeShared<FImage>();
+				return FImageUtils::LoadImage(*Path, *Image) ? Image : nullptr;
+			}));
 		}
 	}
 	PreClientTravelHandle = GetGameInstance()->OnNotifyPreClientTravel().AddUObject(this, &ThisClass::NotePreClientTravel);
-	PreLoadHandle = FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &ThisClass::PreLoadMap);
+	PreLoadHandle = FCoreUObjectDelegates::PreLoadMapWithContext.AddUObject(this, &ThisClass::PreLoadMap);
+	FWorldDelegates::OnSeamlessTravelTransition.AddUObject(this, &ThisClass::SealDeparture);
 	PostLoadHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::PostLoadMap);
 	if (GEngine)
 	{
@@ -80,7 +194,10 @@ void UTBLoadingScreenSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 void UTBLoadingScreenSubsystem::Deinitialize()
 {
 	GetGameInstance()->OnNotifyPreClientTravel().Remove(PreClientTravelHandle);
-	FCoreUObjectDelegates::PreLoadMap.Remove(PreLoadHandle);
+	FCoreUObjectDelegates::PreLoadMapWithContext.Remove(PreLoadHandle);
+	ReleaseArrivalPreload();
+	FWorldDelegates::OnSeamlessTravelTransition.RemoveAll(this);
+	PendingDeparture.Unbind();
 	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadHandle);
 	if (GEngine)
 	{
@@ -89,63 +206,153 @@ void UTBLoadingScreenSubsystem::Deinitialize()
 	}
 	StopMovie();
 	RemoveOverlay();
+	Screen.Reset();
 	MovieScreen.Reset();
+	for (auto& Future : PendingPosters)
+		if (Future.IsValid()) Future.Wait();
 	Super::Deinitialize();
 }
 
+void UTBLoadingScreenSubsystem::FinishPostersIfReady()
+{
+	for (int32 Index = 0; Index < PendingPosters.Num(); ++Index)
+	{
+		auto& Future = PendingPosters[Index];
+		if (!Future.IsValid() || !Future.IsReady()) continue;
+		if (const auto Image = Future.Consume())
+		{
+			FilmPosters[Index] = FImageUtils::CreateTexture2DFromImage(*Image);
+			if (Index == FilmEdition && Screen) Screen->SetViewportPoster(FilmPosters[Index]);
+		}
+	}
+}
+
+void UTBLoadingScreenSubsystem::SelectFilmForTravel()
+{
+	if (bFilmSelected) return;
+	FilmEdition = (FilmEdition + 1) % STBLoadingScreen::EditionCount;
+	bFilmSelected = true;
+	Screen.Reset();
+}
+
 // マップを丸ごと読み直す直前。読み込みの間はゲームの処理が止まるので、MoviePlayer に描かせる。
-void UTBLoadingScreenSubsystem::PreLoadMap(const FString& MapName)
+void UTBLoadingScreenSubsystem::PreLoadMap(const FWorldContext& Context, const FString& MapName)
 {
 	const UWorld* World = GetGameInstance()->GetWorld();
-	// 起動直後の最初の読み込みと、エディタのプレイには出さない。裏で切り替える移動はかぶせる方で扱う。
-	if (!bHadWorld || GIsEditor || !IsMoviePlayerEnabled() || (World && World->IsInSeamlessTravel())) return;
-	RemoveOverlay();
-	MovieScreen = SNew(STBLoadingScreen);
-	// 部屋の操作中ならその状態を、そうでなければ行き先から決める（部屋をつくった直後は操作が終わっている）。
-	const auto* Session = GetGameInstance()->GetSubsystem<UTBSession>();
-	const bool bToTitle = FPackageName::GetShortName(MapName) == FPackageName::GetShortName(UGameMapsSettings::GetGameDefaultMap());
-	MovieScreen->SetStatus(FText::FromString(Session && Session->IsBusy() ? TBPaper::Status(Session->Status)
-	                                         : bToTitle                   ? FString(TEXT("タイトルにもどっています…"))
-	                                                                      : FString(TEXT("部屋に入っています…"))));
-	MovieScreen->Restart();
+	if (!bHadWorld || Context.OwningGameInstance != GetGameInstance() || (World && World->IsInSeamlessTravel())) return;
+	SealDeparture(GetGameInstance()->GetWorld());
+	FinishPostersIfReady();
+	SelectFilmForTravel();
+	const FText Status = TBText::Get(TEXT("Root.Loading.Prepare"));
+	bHardLoad = true;
+	LoadedAt = FPlatformTime::Seconds();
+	if (TravelShownAt <= 0.) TravelShownAt = LoadedAt;
+	// PIE viewports share one editor process. Keep each transition in the owning viewport.
+	if (GIsEditor || !IsMoviePlayerEnabled())
+	{
+		MovieScreen.Reset();
+		ShowOverlay();
+		if (Screen)
+		{
+			Screen->SetMovieVisible(true);
+			Screen->SetStatus(Status);
+		}
+		return;
+	}
+	MovieScreen = SNew(STBLoadingScreen).Backdrop(ETBLoadingBackdrop::NativeMovie).Edition(FilmEdition).Poster(FilmPosters[FilmEdition]);
+	if (Screen) MovieScreen->ContinueFrom(*Screen);
+	MovieScreen->FinishDeparture(GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds);
+	MovieScreen->SetStatus(Status);
 	FLoadingScreenAttributes Attributes;
 	Attributes.WidgetLoadingScreen = MovieScreen;
+	Attributes.MoviePaths.Add(STBLoadingScreen::MovieName(FilmEdition));
+	Attributes.PlaybackType = MT_LoadingLoop;
 	Attributes.bAutoCompleteWhenLoadingCompletes = true;
 	Attributes.bMoviesAreSkippable = false;
 	Attributes.MinimumLoadingScreenDisplayTime = 0.f;
 	GetMoviePlayer()->SetupLoadingScreen(Attributes);
-	if (!GetMoviePlayer()->IsMovieCurrentlyPlaying()) GetMoviePlayer()->PlayMovie();
-	bHardLoad = true;
+	if (!GetMoviePlayer()->PlayMovie())
+	{
+		// A registered streamer can still refuse the file. A widget-only loading screen remains valid.
+		MovieScreen->ShowNativePoster();
+		Attributes.MoviePaths.Reset();
+		GetMoviePlayer()->SetupLoadingScreen(Attributes);
+		GetMoviePlayer()->PlayMovie();
+	}
+	else if (GetMoviePlayer()->GetMovieName().IsEmpty())
+	{
+		MovieScreen->ShowNativePoster();
+	}
+	else
+	{
+		NativeFilmStartedAt = FPlatformTime::Seconds();
+		if (Screen) Screen->SetMovieVisible(false);
+	}
 }
 
 // 読み終わったら、同じ絵をゲーム画面にかぶせ直し、キャラが出るまで待ってから薄れさせる。
 void UTBLoadingScreenSubsystem::PostLoadMap(UWorld* World)
 {
+	if (!World || World->GetGameInstance() != GetGameInstance()) return;
 	bHadWorld = true;
 	// マップを丸ごと読み直したら行き先は使い終わり。裏で切り替える移動は、この通知がGameStateの届く前にも来るので、Tickの到着判定に任せる。
 	if (!bTravelSeamless) TravelDestMap.Reset();
 	if (!bHardLoad) return;
 	LoadedAt = FPlatformTime::Seconds();
 	ShowOverlay();
+	// MoviePlayerの絵は、このあとの最初の描画で止まる。今の位置へ先にSeekしておき、引き継いだらそこから続ける。
+	if (Screen && MovieScreen && NativeFilmStartedAt > 0.)
+	{
+		Screen->PrepareResume(LoadedAt - NativeFilmStartedAt);
+		Screen->HoldNativeFrame(*MovieScreen);
+	}
+	// 部屋に入ったときは、動画を少し流してから出口の幕を閉じる。ほかの参加者の見た目とマイクの起動は、閉じきった幕の裏で行う。
+	// 部屋を作ったときは誰も届かないので閉じず、最低表示時間まで動画を見せる。
+	if (MovieScreen && World->GetNetMode() == NM_Client)
+	{
+		if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>()) Gate->Hold();
+		ClosedSeenFrame = 0;
+		LightFrames = 0;
+		// 準備が早く終わっても、動画が見えはじめてから2秒は流す。
+		constexpr double JoinFilmSeconds = 2.;
+		ArrivalCloseAt = FMath::Max(LoadedAt, (NativeFilmStartedAt > 0. ? NativeFilmStartedAt : LoadedAt) + JoinFilmSeconds);
+		MovieScreen->BeginArrivalClose(ArrivalCloseAt);
+		if (Screen) Screen->BeginArrivalClose(ArrivalCloseAt);
+	}
 }
 
-void UTBLoadingScreenSubsystem::Failed(UWorld*, UNetDriver*, ENetworkFailure::Type, const FString&)
+void UTBLoadingScreenSubsystem::Failed(UWorld* World, UNetDriver*, ENetworkFailure::Type, const FString&)
 {
-	TravelDestMap.Reset();
-	StopMovie();
-	bHardLoad = false;
+	EndFailedTravel(World);
 }
 
-void UTBLoadingScreenSubsystem::TravelFailed(UWorld*, ETravelFailure::Type, const FString&)
+void UTBLoadingScreenSubsystem::TravelFailed(UWorld* World, ETravelFailure::Type, const FString&)
 {
+	EndFailedTravel(World);
+}
+
+void UTBLoadingScreenSubsystem::EndFailedTravel(UWorld* World)
+{
+	// A failed map handoff can report a null world after this context has lost its old one.
+	if (World ? World->GetGameInstance() != GetGameInstance() : GetGameInstance()->GetWorld() != nullptr) return;
+	ReleaseArrivalPreload();
 	TravelDestMap.Reset();
 	StopMovie();
+	NativeFilmStartedAt = 0.;
+	PendingDeparture.Unbind();
+	if (Screen) Screen->FinishDeparture(GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds);
+	bFilmSelected = false;
 	bHardLoad = false;
+	bTravelSeamless = false;
+	TravelShownAt = 0.;
+	ExitBeganAt = 0.;
+	SwitchUntil = 0.;
+	RemoveOverlay();
 }
 
 void UTBLoadingScreenSubsystem::StopMovie()
 {
-	if (IsMoviePlayerEnabled() && GetMoviePlayer()->IsMovieCurrentlyPlaying()) GetMoviePlayer()->StopMovie();
+	if (MovieScreen && IsMoviePlayerEnabled() && GetMoviePlayer()->IsMovieCurrentlyPlaying()) GetMoviePlayer()->StopMovie();
 }
 
 void UTBLoadingScreenSubsystem::ShowOverlay()
@@ -154,16 +361,17 @@ void UTBLoadingScreenSubsystem::ShowOverlay()
 	if (!Viewport) return;
 	// 読み込み直後にエンジンが画面の部品を組み直して外すことがあるので、外れていたら付け直す。
 	if (Overlay && OverlayViewport.Get() == Viewport && Overlay->IsParentValid()) return;
-	const TSharedPtr<STBLoadingScreen> Keep = Screen;
-	const int8 KeepLabel = LabelReturning;
-	RemoveOverlay();
-	Screen = Keep;
-	// 付け直しでは、Screenと同じく文字の向きの記録も引き継ぐ。
-	if (Keep) LabelReturning = KeepLabel;
+	const bool bNew = !Overlay;
+	if (Overlay && OverlayViewport.IsValid()) OverlayViewport->RemoveViewportWidgetContent(Overlay.ToSharedRef());
+	SelectFilmForTravel();
 	if (!Screen)
+		Screen = SNew(STBLoadingScreen).Backdrop(ETBLoadingBackdrop::ViewportMovie).Edition(FilmEdition).Poster(FilmPosters[FilmEdition]);
+	if (bNew)
 	{
-		Screen = SNew(STBLoadingScreen);
+		Screen->Restart();
 		if (bHardLoad && MovieScreen) Screen->ContinueFrom(*MovieScreen);
+		if (bHardLoad) Screen->FinishDeparture(GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds);
+		Screen->SetMovieVisible(NativeFilmStartedAt <= 0.);
 	}
 	Overlay = SNew(SWeakWidget).PossiblyNullContent(Screen);
 	// チャットやメニューより手前、確認用の表示より奥。
@@ -176,7 +384,10 @@ void UTBLoadingScreenSubsystem::RemoveOverlay()
 	if (Overlay && OverlayViewport.IsValid()) OverlayViewport->RemoveViewportWidgetContent(Overlay.ToSharedRef());
 	Overlay.Reset();
 	OverlayViewport.Reset();
-	Screen.Reset();
+	// Keep this game's decoder and render resource alive across world teardown, and pause while hidden.
+	if (Screen) Screen->SetMovieVisible(false);
+	ReleaseArrivalPreload();
+	ArrivalCloseAt = 0.;
 	LabelReturning = -1;
 }
 
@@ -202,12 +413,59 @@ bool UTBLoadingScreenSubsystem::AppearancesReady(UWorld* World)
 	return true;
 }
 
+// 部屋にいる全員のキャラが届いて見た目が決まり、そのフレームが重くないか。
+bool UTBLoadingScreenSubsystem::ArrivalReady(UWorld* World, float DeltaTime)
+{
+	const auto* State = World ? World->GetGameState<ATBGameState>() : nullptr;
+	bool bAll = State != nullptr;
+	if (State)
+	{
+		for (const APlayerState* Player : State->PlayerArray)
+		{
+			bool bFound = false;
+			for (TActorIterator<ATBCharacter> It(World); It && !bFound; ++It)
+				bFound = It->GetPlayerState() == Player && It->HasAppearance() && It->HasHumanLook();
+			if (!bFound)
+			{
+				bAll = false;
+				break;
+			}
+		}
+	}
+	const auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>();
+	if (Gate && Gate->IsHeld()) bAll = false;
+	// 見た目を付けたあと、初めて描くフレームが1〜2回重い。それを過ぎて重くないフレームが続いてから開く。
+	LightFrames = bAll && DeltaTime < .1f ? LightFrames + 1 : 0;
+	return LightFrames >= 3;
+}
+
 void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 {
+	FinishPostersIfReady();
 	const auto* Settings = GetDefault<UTBLoadingScreenSettings>();
-	bool bCover = ShouldCoverSeamless();
-	// ロビーと試合の切り替わり。読み込みはほとんどないが、いきなり画面が変わらないよう、少しの間かぶせてフェードでつなぐ。
 	UWorld* World = GetGameInstance()->GetWorld();
+	const double Now = FPlatformTime::Seconds();
+	if (PendingDeparture.IsBound())
+	{
+		ShowOverlay();
+		if (Screen && Screen->IsHoldingDeparture())
+		{
+			if (!Screen->HasPaintedClosed() && Now - TravelShownAt < Settings->FadeInSeconds * .5 + .25) return;
+			Screen->FinishDeparture(Settings->FadeInSeconds);
+		}
+		// Reveal the film in the old viewport before a blocking load can interrupt the motion.
+		// An invisible window may stop painting, but must still be able to join or leave a room.
+		if (Screen && Screen->GetFilmReveal() < 1.f &&
+		    Now - FMath::Max(TravelShownAt, Screen->GetLastRevealPaint()) < Settings->FadeInSeconds + 1.) return;
+		FSimpleDelegate Travel = MoveTemp(PendingDeparture);
+		if (TravelFromWorld.Get() == World) Travel.ExecuteIfBound();
+		return;
+	}
+	// The result-to-lobby trip can have no preparation mask at all. Cover the engine's
+	// complete seamless journey, even when a local controller missed the destination URL.
+	const bool bSeamless = World && World->IsInSeamlessTravel();
+	if (bSeamless && TravelShownAt == 0.) TravelShownAt = Now;
+	bool bCover = bSeamless || ShouldCoverSeamless();
 	// 行き先のマップに着いてGameStateが届いたら、行き先は使い終わり。つなぎのマップでは残す。
 	if (!TravelDestMap.IsEmpty() && World && World != TravelFromWorld.Get() && World->GetGameState<ATBGameState>() &&
 	    World->GetMapName().EndsWith(TravelDestMap))
@@ -215,7 +473,7 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	if (const auto* State = World ? World->GetGameState<ATBGameState>() : nullptr)
 	{
 		const uint8 Phase = uint8(State->Phase);
-		if (PhaseWorld.Get() == World && Phase != LastPhase &&
+		if (TravelShownAt <= 0. && PhaseWorld.Get() == World && Phase != LastPhase &&
 		    (Phase == uint8(ETBPhase::Lobby) || LastPhase == uint8(ETBPhase::Lobby)))
 		{
 			SwitchUntil = FPlatformTime::Seconds() + Settings->MatchSwitchSeconds;
@@ -225,15 +483,25 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 		PhaseWorld = World;
 		LastPhase = Phase;
 	}
-	if (FPlatformTime::Seconds() < SwitchUntil) bCover = true;
+	const auto* Match = World ? World->GetGameState<ATBGameState>() : nullptr;
+	const bool bPlaying = Match && Match->Phase == ETBPhase::Playing;
+	if (Now < SwitchUntil) bCover = true;
 	// 読み終わっても、MoviePlayer はしばらく画面の一番上に出たまま。消えるまでは下のかぶせを薄れさせない。
-	if (bHardLoad && IsMoviePlayerEnabled() && GetMoviePlayer()->IsMovieCurrentlyPlaying())
+	if (bHardLoad && MovieScreen && IsMoviePlayerEnabled() && GetMoviePlayer()->IsMovieCurrentlyPlaying())
 	{
 		LoadedAt = FPlatformTime::Seconds();
 		bCover = true;
 	}
 	else if (bHardLoad)
 	{
+		if (MovieScreen && Screen)
+		{
+			Screen->ContinueFilmReveal(*MovieScreen);
+			Screen->ContinueArrivalClose(*MovieScreen);
+			Screen->SetMovieVisible(true, NativeFilmStartedAt);
+			NativeFilmStartedAt = 0.;
+			MovieScreen.Reset();
+		}
 		// キャラのいない画面（タイトル）は待たずに明ける。
 		// 待つ上限は、コントローラーがいなくても効かせる。出てこないままだと、画面がずっと覆われてしまう。
 		const auto* Controller = GetGameInstance()->GetFirstLocalPlayerController();
@@ -242,19 +510,36 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 		if (bReady) bHardLoad = false;
 		else bCover = true;
 	}
-	// みんなの見た目が決まり、走っているおもちゃが箱に隠れきるまでは出しておく。
+	// みんなの見た目が決まれば、動画の再生位置にかかわらずゲームに戻る。
 	// 試合中は隠れる時間や入口の演出が進んでいるので、待たずに明ける。
-	const auto* Match = World ? World->GetGameState<ATBGameState>() : nullptr;
-	const bool bPlaying = Match && Match->Phase == ETBPhase::Playing;
-	if (bCover || bPlaying || !Overlay || !Screen || Screen->GetExit() > 0.f) SettleFrom = 0;
-	else
+	// マップを読み直して着いたときは、部屋にいる全員のキャラがそろい、その最初の重い描画が閉じた幕の裏で
+	// 済むまで待ち、幕は一度だけ開く（開きはじめたら、キャラが遅れて届いても閉じ直さない）。
+	// 着いたときの幕が閉じきって画面に出たら（描いた次のフレーム）、止めていた見た目とマイクを始めてよい。
+	// 部屋に入るとき以外（試合への移動など）は止めない。
+	if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>(); Gate && Gate->IsHeld())
 	{
-		const double Now = FPlatformTime::Seconds();
-		if (SettleFrom <= 0) SettleFrom = Now;
-		if (Now - SettleFrom < Settings->SettleWaitSeconds && (!AppearancesReady(World) || !Screen->IsToyHidden())) bCover = true;
+		const bool bJoinLobby = !Match || (Match->Phase == ETBPhase::Lobby && !Match->bTravelPending);
+		if (ClosedSeenFrame == 0 && Screen && !MovieScreen.IsValid() && Screen->GetArrivalClosed() >= .5f) ClosedSeenFrame = GFrameCounter;
+		const bool bShown = ClosedSeenFrame > 0 && GFrameCounter > ClosedSeenFrame;
+		if (!bJoinLobby || bShown || ArrivalCloseAt <= 0. || Now - LoadedAt > Settings->SettleWaitSeconds) Gate->Release();
 	}
-	if (bCover)
+	const bool bArrival = ArrivalCloseAt > 0.;
+	const bool bOpening = Screen && Screen->GetExit() > 0.f;
+	if (bCover || bPlaying || !Overlay || !Screen || (bOpening && !bArrival)) SettleFrom = 0;
+	else if (!bOpening)
 	{
+		if (SettleFrom <= 0) SettleFrom = Now;
+		const bool bReady = bArrival ? ArrivalReady(World, DeltaTime) : AppearancesReady(World);
+		if (Now - SettleFrom < Settings->SettleWaitSeconds && !bReady) bCover = true;
+	}
+	// A fast GameState update must not cut the film. The server reserves the stage's
+	// presentation window before starting the hiding clock, including for a slow guest.
+	// 部屋に入ったときは、動画を流す長さは着いたときの幕が決めるので、最低上映時間を閉じた幕の裏で待たない。
+	const bool bJoinedLobby = ArrivalCloseAt > 0. && Match && Match->Phase == ETBPhase::Lobby && !Match->bTravelPending;
+	const bool bMinimum = TravelShownAt > 0. && !bJoinedLobby && Now - TravelShownAt < Settings->MinimumTravelSeconds;
+	if (bCover || bMinimum)
+	{
+		ExitBeganAt = 0.;
 		const bool bNew = !Overlay;
 		ShowOverlay();
 		if (!Screen) return;
@@ -263,18 +548,31 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 		const bool bBack = IsReturningLabel(TravelDestMap, bReturning);
 		if (ShouldRewriteLabel(bNew, bHardLoad, LabelReturning, bBack))
 		{
-			Screen->SetStatus(FText::FromString(bBack ? TEXT("ロビーにもどっています…") : TEXT("あそぶ準備をしています…")));
+			Screen->SetStatus(TBText::Get(TEXT("Root.Loading.Prepare")));
 			LabelReturning = bBack ? 1 : 0;
-			if (bNew) Screen->Restart();
+			// A same-world phase switch can first be observed after its camera changed.
+			if (bNew && TravelShownAt <= 0.) Screen->FinishDeparture(Settings->FadeInSeconds);
 		}
 		Screen->SetExit(0.f);
 		return;
 	}
 	if (!Overlay || !Screen) return;
 	ShowOverlay();
-	// 読み込み直後の1フレームは、読み込みにかかった時間がまるごと入るので、一度に進めすぎない。
-	const float Step = FMath::Min(DeltaTime, 1.f / 30.f);
-	const float Exit = Settings->FadeOutSeconds > 0.f ? Screen->GetExit() + Step / Settings->FadeOutSeconds : 1.f;
+	// Start on the first ready frame. The same wall-time duration is used by the server
+	// to reserve the full toy hiding countdown after the last curtain pass.
+	if (ExitBeganAt <= 0.)
+	{
+		// 着いたときに閉じはじめた幕は、閉じている途中の位置から続けて開く（閉じ直さない）。
+		ExitBeganAt = ArrivalCloseAt > 0. ? Now - Screen->GetArrivalClosed() * Settings->FadeOutSeconds : Now;
+		ReleaseArrivalPreload();
+	}
+	const float Exit = Settings->FadeOutSeconds > 0.f ? float(Now - ExitBeganAt) / Settings->FadeOutSeconds : 1.f;
 	Screen->SetExit(Exit);
-	if (Exit >= 1.f) RemoveOverlay();
+	if (Exit >= 1.f)
+	{
+		ExitBeganAt = 0.;
+		TravelShownAt = 0.;
+		bFilmSelected = false;
+		RemoveOverlay();
+	}
 }

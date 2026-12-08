@@ -39,7 +39,9 @@ public:
 	virtual void PlayerTick(float DeltaTime) override;
 	virtual void TickActor(float DeltaTime, ELevelTick TickType, FActorTickFunction& ThisTickFunction) override;
 	virtual void SetupInputComponent() override;
+	virtual void FlushPressedKeys() override;
 	virtual void ReceivedPlayer() override;
+	virtual void ClientEnableNetworkVoice_Implementation(bool bEnable) override;
 	bool IsLeaveMenuOpen() const
 	{
 		return bLeaveMenuOpen;
@@ -55,6 +57,7 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientPreparationTravelCancelled();
 	void ToggleLeaveMenu();
+	bool CanUseLobbyShortcuts() const;
 	/** リザルトで自分が勝っておらず、勝った人を観戦している */
 	bool IsSpectatingResults() const;
 	/** 観戦で切り替えられる勝者。NPCを除き、箱の外 → 番号の小さい順 */
@@ -143,6 +146,8 @@ private:
 	bool UpdateResultPresentation(const class ATBGameState& State);
 	void EndResultPresentation();
 	TWeakObjectPtr<class ACameraActor> ResultCamera;
+	void UpdateIgnitionView(const ATBGameState* Match);
+	bool bWatchingIgnition = false;
 	bool bResultFade = false;
 	bool bResultCut = false;
 	bool bResultRevealed = false;
@@ -183,13 +188,29 @@ private:
 	ETBPhase LastPhase = ETBPhase::Lobby;
 	ETBToyState LastToyState = ETBToyState::Free;
 	void UpdateLobbyCamera(bool InLobby);
-	void UpdateMenuInput(bool ShowMenu);
+	void UpdateMenuInput(bool ShowMenu, bool LobbyPointer = false);
 	// メニューとロビーのカーソル状態に合わせた入力モードを入れる。
 	void ApplyMenuInputMode();
 	bool bLobbyInput = false;
-	bool bLobbyCursor = false;
 	bool bInputModeInitialized = false;
 	double NoticeExpires = 0;
+	friend class FTBPushToTalkInputTest;
+	friend class FTBGuideToggleTest;
+public:
+	// 声を送っている最中か（UpdateVoiceTransmission の結果）。操作ガイドの「話している」表示に使う。
+	bool IsTransmittingVoice() const { return LastVoiceTransmission.Get(false); }
+	// オープンマイクで送っているか（V を押さなくても送る）。このとき V は何も変えない。サーバーが許していないときは V で話すので false。
+	bool IsOpenMic() const;
+private:
+	void ToggleGuide();
+	void TalkPressed();
+	void TalkReleased();
+	void UpdateVoiceTransmission();
+	bool bTalkKeyHeld = false;
+	bool bVoiceInitialized = false;
+	bool bOpenMicAllowed = false;
+	TOptional<bool> LastVoiceTransmission;
+	FDelegateHandle VoiceGateHandle;
 	bool bLeaveMenuOpen = false;
 	bool bLobbyCameraActive = false;
 	bool bLobbyCameraSearched = false;

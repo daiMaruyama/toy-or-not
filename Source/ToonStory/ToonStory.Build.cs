@@ -8,8 +8,9 @@ public class ToonStory : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PrivateDependencyModuleNames.Add("PhysicsCore");
+		PrivateDependencyModuleNames.Add("CinematicCamera");
 		// ロード画面（UI/Loading）。マップの読み込み中も絵を出し続ける。
-		PrivateDependencyModuleNames.AddRange(new string[] { "MoviePlayer", "EngineSettings" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "MoviePlayer", "MediaAssets", "EngineSettings", "RHI" });
 
 		PublicDependencyModuleNames.AddRange(new string[] {
 			"Core",
@@ -27,6 +28,8 @@ public class ToonStory : ModuleRules
 			"SignalProcessing",
 			"AudioMixer",
 			"EnhancedInput",
+			// 操作ガイドの「濃くする条件」の札。
+			"GameplayTags",
 			"LevelSequence",
 			"MovieScene",
 			"UMG",
@@ -47,6 +50,16 @@ public class ToonStory : ModuleRules
 		PrivateDefinitions.Add("WITH_TB_STEAM=" + (bSteam ? "1" : "0"));
 		if (Target.ProjectFile != null)
 		{
+			// The media decoder and its first-frame fallback both open loose files.
+			foreach (string Edition in new[] { "ComicDuck", "ComicDinosaur", "ComicCar" })
+			{
+				RuntimeDependencies.Add("$(ProjectDir)/Content/Movies/" + Edition + ".mp4", StagedFileType.NonUFS);
+				RuntimeDependencies.Add("$(ProjectDir)/Content/Movies/" + Edition + "Poster.jpg", StagedFileType.NonUFS);
+			}
+			string UILocalization = System.IO.Path.Combine(Target.ProjectFile.Directory.FullName, "Content", "Localization", "UI");
+			if (System.IO.Directory.Exists(UILocalization))
+				foreach (string File in System.IO.Directory.GetFiles(UILocalization, "*.csv"))
+					RuntimeDependencies.Add(File, StagedFileType.NonUFS);
 			foreach (string Relative in new[] { "UI/PaperClub/Fonts", "ThirdPartyNotices/PaperClub" })
 			{
 				string Directory = System.IO.Path.Combine(Target.ProjectFile.Directory.FullName, "Content", Relative);

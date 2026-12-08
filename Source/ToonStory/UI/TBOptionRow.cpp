@@ -1,108 +1,116 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "UI/TBOptionRow.h"
-#include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
-#include "Components/CanvasPanel.h"
-#include "Components/CanvasPanelSlot.h"
-#include "Components/SizeBox.h"
+#include "Components/ComboBoxString.h"
+#include "Components/ProgressBar.h"
 #include "Components/Slider.h"
 #include "Components/TextBlock.h"
-#include "TBPaperStyle.h"
+#include "ToonStory.h"
+#include "UI/TBChoiceItem.h"
 
-void UTBOptionRow::Build(const FString& Label, UFont* Font, UTexture2D* Paper, bool bBar)
+void UTBOptionRow::NativeOnInitialized()
 {
-	auto* Size = WidgetTree->ConstructWidget<USizeBox>();
-	Size->SetWidthOverride(800);
-	Size->SetHeightOverride(50);
-	WidgetTree->RootWidget = Size;
-	auto* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
-	Size->SetContent(Canvas);
-	auto Place = [&](UWidget* Widget, float X, float Y, float W, float H)
+	Super::NativeOnInitialized();
+	if (MinusButton) MinusButton->OnClicked.AddDynamic(this, &ThisClass::Decrease);
+	if (PlusButton) PlusButton->OnClicked.AddDynamic(this, &ThisClass::Increase);
+	if (Slider)
 	{
-		auto* Slot = Canvas->AddChildToCanvas(Widget);
-		Slot->SetPosition(FVector2D(X, Y));
-		Slot->SetSize(FVector2D(W, H));
-	};
-	auto Text = [&](const FString& String, int32 FontSize)
-	{
-		auto* Block = WidgetTree->ConstructWidget<UTextBlock>();
-		Block->SetText(FText::FromString(String));
-		Block->SetFont(FSlateFontInfo(Font, FontSize));
-		Block->SetColorAndOpacity(TBPaper::Ink);
-		return Block;
-	};
-	auto Arrow = [&](const TCHAR* Glyph, float X)
-	{
-		auto* Button = WidgetTree->ConstructWidget<UButton>();
-		Button->SetStyle(TBPaper::ButtonStyle(Paper));
-		Button->SetContent(Text(Glyph, 22));
-		Place(Button, X, 3, 84, 44);
-		return Button;
-	};
-	Place(Text(Label, 20), 0, 10, 230, 36);
-	DownButton = Arrow(TEXT("<"), 240);
-	UpButton = Arrow(TEXT(">"), 716);
-	ValueText = Text(TEXT(""), 19);
-	if (bBar)
-	{
-		// つまんで動かすほか、バーのどこかを押すとそこへ飛ぶ。細かく合わせるときは「<」「>」を使う。
-		Slider = WidgetTree->ConstructWidget<USlider>();
-		// マウスでも目盛り（StepSize）にそろえる。表示より前に決める値なので、ここで入れる。
-		Slider->MouseUsesStep = true;
-		Slider->SetSliderBarColor(FLinearColor(.78f, .78f, .75f));
-		Slider->SetSliderHandleColor(TBPaper::Accent);
 		Slider->OnValueChanged.AddDynamic(this, &ThisClass::SliderMoved);
 		Slider->OnMouseCaptureBegin.AddDynamic(this, &ThisClass::SliderGrabbed);
 		Slider->OnMouseCaptureEnd.AddDynamic(this, &ThisClass::SliderReleased);
-		Place(Slider, 340, 13, 250, 24);
-		Place(ValueText, 606, 10, 102, 36);
 	}
-	else
+	if (Picker)
 	{
-		ValueText->SetJustification(ETextJustify::Center);
-		Place(ValueText, 330, 10, 380, 36);
+		Picker->OnGenerateWidgetEvent.BindDynamic(this, &ThisClass::ChoiceText);
+		Picker->OnSelectionChanged.AddDynamic(this, &ThisClass::SelectChoice);
 	}
-	DownButton->OnClicked.AddDynamic(this, &ThisClass::Down);
-	UpButton->OnClicked.AddDynamic(this, &ThisClass::Up);
+}
+
+void UTBOptionRow::SetLabel(const FText& Label)
+{
+	if (!OptionLabel->GetText().EqualTo(Label)) OptionLabel->SetText(Label);
+}
+
+UWidget* UTBOptionRow::ChoiceText(FString Choice)
+{
+	if (!ChoiceItemClass)
+	{
+		// 一覧の行の WBP が未指定。見た目は無いが、文字だけは出す。
+		UE_LOG(LogToonStory, Error, TEXT("%s の ChoiceItemClass が未設定"), *GetClass()->GetName());
+		auto* Plain = NewObject<UTextBlock>(this);
+		Plain->SetText(FText::FromString(Choice));
+		return Plain;
+	}
+	auto* Item = CreateWidget<UTBChoiceItem>(this, ChoiceItemClass);
+	Item->SetLabel(Choice);
+	return Item;
+}
+
+bool UTBOptionRow::IsChoiceOpen() const
+{
+	return Picker && Picker->IsOpen();
+}
+
+void UTBOptionRow::SelectChoice(FString Choice, ESelectInfo::Type)
+{
+	// Slate also reports a controller's Accept as Direct. Suppress only our own refreshes.
+	if (bRefreshing || !Choices || !Select || !Value || Choice == Value()) return;
+	const int32 Index = Choices().IndexOfByKey(Choice);
+	if (Index != INDEX_NONE)
+	{
+		Select(Index);
+		if (Changed) Changed();
+	}
 }
 
 void UTBOptionRow::Refresh()
 {
-	RefreshText();
-	// 動かしている途中は、指の位置を優先する（目盛りへのそろえで手元が跳ねないように）。
+	TGuardValue<bool> Guard(bRefreshing, true);
+	if (Picker && Choices && Value)
+	{
+		const FString Current = Value();
+		TArray<FString> Items = Choices();
+		// Keep a custom or unsupported current value readable without making it a new selectable setting.
+		Items.AddUnique(Current);
+		bool bSame = Picker->GetOptionCount() == Items.Num();
+		for (int32 I = 0; bSame && I < Items.Num(); ++I) bSame = Picker->GetOptionAtIndex(I) == Items[I];
+		if (!bSame)
+		{
+			Picker->ClearOptions();
+			for (const FString& Item : Items) Picker->AddOption(Item);
+		}
+		Picker->SetIsEnabled(Items.Num() > 1);
+		if (Picker->GetSelectedOption() != Current) Picker->SetSelectedOption(Current);
+	}
 	if (Slider && Fill && !bDragging)
 	{
-		TGuardValue<bool> Guard(bRefreshing, true);
 		Slider->SetStepSize(SliderStep > 0.f ? SliderStep : .01f);
 		Slider->SetValue(FMath::Clamp(Fill(), 0.f, 1.f));
 	}
+	RefreshText();
 }
 
 void UTBOptionRow::RefreshText()
 {
-	if (Value)
+	if (ValueText && Value) ValueText->SetText(FText::FromString(Value()));
+	if (TrackFill && Fill)
 	{
-		ValueText->SetText(FText::FromString(Value()));
+		const float Fraction = FMath::Clamp(Fill(), 0.f, 1.f);
+		if (MinusButton) MinusButton->SetIsEnabled(Fraction > KINDA_SMALL_NUMBER);
+		if (PlusButton) PlusButton->SetIsEnabled(Fraction < 1.f - KINDA_SMALL_NUMBER);
+		TrackFill->SetPercent(Fraction);
 	}
-	DownButton->SetIsEnabled(!CanStep || CanStep(-1));
-	UpButton->SetIsEnabled(!CanStep || CanStep(1));
 }
 
-void UTBOptionRow::Down() { Move(-1); }
-void UTBOptionRow::Up() { Move(1); }
-
-void UTBOptionRow::Move(int32 Steps)
+void UTBOptionRow::Decrease()
 {
-	if (Step)
-	{
-		Step(Steps);
-	}
-	if (Changed)
-	{
-		Changed();
-	}
-	Refresh();
+	if (Fill) SliderMoved(FMath::Clamp(Fill() - SliderStep, 0.f, 1.f));
+}
+
+void UTBOptionRow::Increase()
+{
+	if (Fill) SliderMoved(FMath::Clamp(Fill() + SliderStep, 0.f, 1.f));
 }
 
 void UTBOptionRow::SliderMoved(float Fraction)

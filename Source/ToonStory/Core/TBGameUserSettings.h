@@ -7,6 +7,7 @@
 #include "TBGameUserSettings.generated.h"
 
 class UGameInstance;
+class APlayerState;
 class UTBAudioSubsystem;
 
 /** プレイヤーが選んだ設定を、PC・ユーザーごとに保存する。範囲と初期値は UTBConfigData から読む。
@@ -22,9 +23,20 @@ public:
 	virtual void SetToDefaults() override;
 	// 画質の下限・描画解像度の上限・明るさ・モーションブラーも、ここで効かせる。起動時にもエンジンが呼ぶ。
 	virtual void ApplyNonResolutionSettings() override;
+	// 表示言語。未選択・不正な保存値は日本語。変更時だけ保存し、起動時は保存値を適用する。
+	FString GetLanguage() const;
+	void SetLanguage(const FString& Code);
+	void CommitLanguage();
 
 	// 音
 	float GetVolume(ETBVolume Kind) const;
+	static FString VoicePlayerKey(const APlayerState* Speaker);
+	float GetSpeakerVolume(const FString& SpeakerKey) const;
+	void SetSpeakerVolume(const FString& SpeakerKey, float Value);
+	bool ShouldTransmitVoice(bool bOpenMicAllowed, bool bTalkKeyHeld) const { return (bOpenMicAllowed && !bPushToTalk) || bTalkKeyHeld; }
+	bool UsesPushToTalk() const { return bPushToTalk; }
+	void SetPushToTalk(bool bEnabled);
+	FSimpleMulticastDelegate OnVoiceModeChanged;
 	void SetVolume(ETBVolume Kind, float Value);
 	// データの刻みで上げ下げする（Steps が正なら上げる）。
 	void StepVolume(ETBVolume Kind, int32 Steps);
@@ -76,7 +88,13 @@ public:
 	// 視点の入力に掛ける倍率。X は左右、Y は上下（上下反転なら負）。
 	FVector2D GetLookScale() const;
 
+	// 操作ガイドを消しているか。
+	bool IsGuideHidden() const { return bGuideHidden; }
+	void SetGuideHidden(bool bHidden) { bGuideHidden = bHidden; }
+
 private:
+	UPROPERTY(Config)
+	FString Language;
 	float& Saved(ETBVolume Kind);
 	float Saved(ETBVolume Kind) const;
 	// 負の値は「まだ選んでいない」。そのあいだはデータの初期値を使うので、あとから初期値を変えても、
@@ -90,6 +108,10 @@ private:
 	UPROPERTY(Config)
 	float VoiceVolume = -1.f;
 	UPROPERTY(Config)
+	TMap<FString, float> SpeakerVolumes;
+	UPROPERTY(Config)
+	bool bPushToTalk = false;
+	UPROPERTY(Config)
 	int32 QualityPreset = -1;
 	UPROPERTY(Config)
 	float Brightness = -1.f;
@@ -101,4 +123,6 @@ private:
 	float MouseSensitivity = -1.f;
 	UPROPERTY(Config)
 	int32 InvertMouseY = -1;
+	UPROPERTY(Config)
+	bool bGuideHidden = false;
 };

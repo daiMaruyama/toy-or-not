@@ -147,7 +147,7 @@ bool FTBKeyPromptTest::RunTest(const FString& Parameters)
 	const FKeyPrompt Multiple = PromptForRemap(Result(ERemapResult::Conflict, {Keys::HumanInteract, Keys::ToyInteract}), EKeys::E);
 	TestTrue(TEXT("Two conflicts are a notice"), Multiple.Kind == EKeyPromptKind::Notice);
 	TestEqual(TEXT("Two conflicts text names both rows"), Multiple.Text,
-	          FString(TEXT("複数の操作と重なるので使えません\n「にんげん：つかむ・収納」「おもちゃ：救助」")));
+	          FString(TEXT("複数の操作と重なるので使えません\n「にんげん：つかむ・しまう」「おもちゃ：救助」")));
 	const FKeyPrompt Failed = PromptForRemap(Result(ERemapResult::Error), EKeys::C);
 	TestTrue(TEXT("Error is a notice"), Failed.Kind == EKeyPromptKind::Notice);
 	TestEqual(TEXT("Error text"), Failed.Text, FString(TEXT("変更できませんでした")));
@@ -169,7 +169,7 @@ bool FTBOptionsKeyRowsTest::RunTest(const FString& Parameters)
 	auto* User = KeyUiUser(PC);
 	if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("User settings"), User)) return false;
 
-	auto* Menu = CreateWidget<UTBOptionsMenu>(PC);
+	auto* Menu = UTBOptionsMenu::Create(PC);
 	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
 	TestEqual(TEXT("One key row per mappable name"), Menu->GetKeyRows().Num(), TB::Keys::All().Num());
 	for (const FName& Name : TB::Keys::All())
@@ -199,7 +199,7 @@ bool FTBKeyCaptureTest::RunTest(const FString& Parameters)
 	auto* PC = KeyUiController();
 	auto* User = KeyUiUser(PC);
 	if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("User settings"), User)) return false;
-	auto* Menu = CreateWidget<UTBOptionsMenu>(PC);
+	auto* Menu = UTBOptionsMenu::Create(PC);
 	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
 	FTBKeyRemapper Remapper(*this, User);
 	FKeySaveGuard Saves;
@@ -248,7 +248,7 @@ bool FTBKeyCaptureSwapTest::RunTest(const FString& Parameters)
 	auto* PC = KeyUiController();
 	auto* User = KeyUiUser(PC);
 	if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("User settings"), User)) return false;
-	auto* Menu = CreateWidget<UTBOptionsMenu>(PC);
+	auto* Menu = UTBOptionsMenu::Create(PC);
 	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
 	FTBKeyRemapper Remapper(*this, User);
 	FKeySaveGuard Saves;
@@ -279,7 +279,7 @@ bool FTBKeyCaptureSwapTest::RunTest(const FString& Parameters)
 	Menu->ReceiveCapturedKey(EKeys::E);
 	TestTrue(TEXT("Two conflicts show a notice"), Menu->IsCapturing() && !Menu->IsAwaitingSwap());
 	TestEqual(TEXT("The notice names both rows"), Menu->GetKeyPromptText(),
-	          FString(TEXT("複数の操作と重なるので使えません\n「にんげん：つかむ・収納」「おもちゃ：救助」")));
+	          FString(TEXT("複数の操作と重なるので使えません\n「にんげん：つかむ・しまう」「おもちゃ：救助」")));
 	// お知らせを閉じるとキー待ちに戻る。もう一度Escで取り消す。
 	Menu->ReceiveCapturedKey(EKeys::Escape);
 	TestTrue(TEXT("Closing the notice returns to waiting"), Menu->IsCapturing() && !Menu->IsAwaitingSwap());
@@ -350,7 +350,7 @@ bool FTBKeyResetRowTest::RunTest(const FString& Parameters)
 	auto* PC = KeyUiController();
 	auto* User = KeyUiUser(PC);
 	if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("User settings"), User)) return false;
-	auto* Menu = CreateWidget<UTBOptionsMenu>(PC);
+	auto* Menu = UTBOptionsMenu::Create(PC);
 	if (!TestNotNull(TEXT("Options menu"), Menu)) return false;
 	FKeySaveGuard Saves;
 	FTBKeyRemapper Remapper(*this, User);
