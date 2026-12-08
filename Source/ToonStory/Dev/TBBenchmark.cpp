@@ -15,6 +15,7 @@
 #include "Misc/App.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "ProfilingDebugging/MiscTrace.h"
 #include "RenderTimer.h"
 #include "Scalability.h"
 #include "UnrealClient.h"
@@ -37,6 +38,12 @@ namespace
 	constexpr float HitchMilliseconds = 50.f;
 	// 測る解像度。どのPCでも同じ大きさの絵で比べる。
 	const TCHAR* const Resolution = TEXT("r.SetRes 1920x1080w");
+
+	// Insights で視点ごとに切り出す区間の名前（例 TBBench S2D0）。
+	FString RegionName(int32 Spot, int32 Direction)
+	{
+		return FString::Printf(TEXT("TBBench S%dD%d"), Spot, Direction);
+	}
 
 	FString MapNameOf(const UWorld& World)
 	{
@@ -125,6 +132,7 @@ void UTBBenchmark::Tick(float DeltaTime)
 	case EStep::Warmup:
 		HoldView();
 		if (Elapsed < WarmupSeconds) return;
+		TRACE_BEGIN_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction));
 		Step = EStep::Record;
 		StepStarted = Now;
 		return;
@@ -132,6 +140,7 @@ void UTBBenchmark::Tick(float DeltaTime)
 		HoldView();
 		Views[Current].Samples.Add(ReadSample());
 		if (Elapsed < SecondsPerView) return;
+		TRACE_END_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction));
 		if (Current + 1 < Views.Num()) BeginView(Current + 1);
 		else Finish();
 		return;
