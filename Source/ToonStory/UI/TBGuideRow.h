@@ -40,20 +40,38 @@ enum class ETBGuideScene : uint8
 	Results
 };
 
-/** 操作ガイドの表（DataTable）の1行。表に1行足せばガイドに出る。 */
+/** 表の Action と Text を、エディタで一覧から選ぶための候補。 */
+UCLASS()
+class TOONSTORY_API UTBGuideOptions : public UObject
+{
+	GENERATED_BODY()
+public:
+	/** None（固定キーか、キー無し）と TB::Keys の操作 */
+	UFUNCTION()
+	static TArray<FName> GetActions();
+	/** ja.csv にある文言のキー */
+	UFUNCTION()
+	static TArray<FName> GetTexts();
+};
+
+/**
+ * 操作ガイドの表（/Game/UI/Guide/DT_HudGuide）の1行。表はエディタで直接編集し、1行足せばガイドに出る。
+ * Action と Text は一覧から選ぶ。新しい文言は先に ja.csv と en.csv へ足す。
+ * 間違いは、保存したときの検証とテスト（ToonStory.UI.Guide.Table）が行の名前つきで知らせる。
+ */
 USTRUCT(BlueprintType)
 struct TOONSTORY_API FTBGuideRow : public FTableRowBase
 {
 	GENERATED_BODY()
 
-	/** TB::Keys の名前（例 Human_Interact）。キー名は今の割り当てから出す。空なら下の固定キー。移動は Common_Move_Forward と書くと WASD のように4つをまとめて出す。 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	/** 操作（例 Human_Interact）。キー名は今の割り当てから出す。None なら下の固定キー。移動は Common_Move_Forward を選ぶと WASD のように4つをまとめて出す。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (GetOptions = "/Script/ToonStory.TBGuideOptions.GetActions"))
 	FName Action;
 	/** Action が空のときだけ使う、割り当てを変えられないキー（例 Esc）。これも空なら札を出さず文言だけ。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FString FixedKey;
 	/** ja.csv / en.csv のキー（例 Keys.Action.Human_Gaze）。言語を切り替えると、その場で変わる。 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (GetOptions = "/Script/ToonStory.TBGuideOptions.GetTexts"))
 	FName Text;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	ETBGuideGroup Group = ETBGuideGroup::Main;
@@ -143,4 +161,6 @@ namespace TB::Guide
 {
 	/** 表から、今の場面・状態の行を選んで並べる。PC が null でもよい（キーは IMC の既定、文言は今の言語）。 */
 	TOONSTORY_API FTBGuideView Build(const UDataTable* Table, const APlayerController* PC, const FTBGuideContext& Context);
+	/** 表の間違いを「行の名前: 内容」で返す。問題が無ければ空。 */
+	TOONSTORY_API TArray<FString> Validate(const UDataTable& Table);
 }

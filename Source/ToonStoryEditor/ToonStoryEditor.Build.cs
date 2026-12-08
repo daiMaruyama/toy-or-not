@@ -6,7 +6,7 @@ public class ToonStoryEditor : ModuleRules
   PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
   PrivateDependencyModuleNames.AddRange(new[] {
    "Core", "CoreUObject", "Engine", "UnrealEd", "ToolMenus", "ContentBrowser", "Slate", "SlateCore", "ToonStory",
-   "AssetRegistry"
+   "AssetRegistry", "DataValidation"
   });
  }
 }

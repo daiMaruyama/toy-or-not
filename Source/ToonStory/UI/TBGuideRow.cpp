@@ -13,6 +13,53 @@ namespace TB::Guide::Tags
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(PushToTalk, "TB.Guide.State.PushToTalk", "V を押している間だけ話す設定（オープンマイクではない）");
 }
 
+TArray<FName> UTBGuideOptions::GetActions()
+{
+	TArray<FName> Names = {NAME_None};
+	Names.Append(TB::Keys::All());
+	return Names;
+}
+
+TArray<FName> UTBGuideOptions::GetTexts()
+{
+	TArray<FName> Names;
+	for (const FString& Key : TBText::Keys(TEXT("ja"))) Names.Add(*Key);
+	Names.Sort(FNameLexicalLess());
+	return Names;
+}
+
+TArray<FString> TB::Guide::Validate(const UDataTable& Table)
+{
+	TArray<FString> Problems;
+	if (Table.GetRowStruct() != FTBGuideRow::StaticStruct())
+	{
+		Problems.Add(TEXT("行の構造体が FTBGuideRow ではない"));
+		return Problems;
+	}
+	const TSet<FString> Japanese(TBText::Keys(TEXT("ja")));
+	const TSet<FString> English(TBText::Keys(TEXT("en")));
+	Table.ForeachRow<FTBGuideRow>(TEXT("TBGuide"), [&](const FName& Name, const FTBGuideRow& Row)
+	{
+		auto Report = [&](const FString& What) { Problems.Add(FString::Printf(TEXT("%s: %s"), *Name.ToString(), *What)); };
+		if (!Row.Action.IsNone() && !TB::Keys::All().Contains(Row.Action))
+			Report(FString::Printf(TEXT("Action の %s という操作は無い"), *Row.Action.ToString()));
+		if (Row.Text.IsNone())
+		{
+			Report(TEXT("Text が空"));
+		}
+		else
+		{
+			if (!Japanese.Contains(Row.Text.ToString())) Report(FString::Printf(TEXT("Text の %s が ja.csv に無い"), *Row.Text.ToString()));
+			if (!English.Contains(Row.Text.ToString())) Report(FString::Printf(TEXT("Text の %s が en.csv に無い"), *Row.Text.ToString()));
+		}
+		if (!Row.bLobby && !Row.bHuman && !Row.bToy && !Row.bBox && !Row.bResults) Report(TEXT("出す場面が1つも選ばれていない"));
+		if (Row.bHideUnlessCondition && !Row.Condition.IsValid()) Report(TEXT("bHideUnlessCondition には Condition が要る"));
+		if (Row.Condition.IsValid() && !Row.Condition.ToString().StartsWith(TEXT("TB.Guide.State.")))
+			Report(TEXT("Condition は TB.Guide.State の下から選ぶ"));
+	});
+	return Problems;
+}
+
 bool FTBGuideRow::AppliesTo(ETBGuideScene Scene) const
 {
 	switch (Scene)

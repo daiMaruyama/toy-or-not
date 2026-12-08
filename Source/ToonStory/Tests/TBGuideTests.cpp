@@ -9,13 +9,13 @@
 #include "InputKeyEventArgs.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Engine/DataTable.h"
+#include "EditorFramework/AssetImportData.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EnhancedInputSubsystems.h"
 #include "Input/TBKeyLabels.h"
 #include "Internationalization/Culture.h"
 #include "Internationalization/Internationalization.h"
-#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Tests/TBKeyRemapper.h"
@@ -385,51 +385,65 @@ bool FTBGuideHiddenWidgetTest::RunTest(const FString& Parameters)
 }
 
 #if WITH_EDITOR
-// 表の元の CSV（Content/UI/Guide/DT_HudGuide.csv）が読めて、キーと文言が実在し、日英どちらにも文言がある。
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBGuideTableCsvTest, "ToonStory.UI.Guide.TableCsv",
+// DT_HudGuide の全行が正しく、間違いは行の名前つきで見つかる。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBGuideTableTest, "ToonStory.UI.Guide.Table",
                                  EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
-bool FTBGuideTableCsvTest::RunTest(const FString& Parameters)
+bool FTBGuideTableTest::RunTest(const FString& Parameters)
 {
-	FString Csv;
-	if (!TestTrue(TEXT("Table CSV exists"), FFileHelper::LoadFileToString(Csv, *(FPaths::ProjectContentDir() / TEXT("UI/Guide/DT_HudGuide.csv")))))
-		return false;
-	UDataTable* Table = NewObject<UDataTable>(GetTransientPackage());
-	Table->RowStruct = FTBGuideRow::StaticStruct();
-	for (const FString& Problem : Table->CreateTableFromCSVString(Csv)) AddError(Problem);
+	const auto* Table = LoadObject<UDataTable>(nullptr, TEXT("/Game/UI/Guide/DT_HudGuide.DT_HudGuide"));
+	if (!TestNotNull(TEXT("Table asset"), Table)) return false;
 	TestTrue(TEXT("Has rows"), Table->GetRowMap().Num() > 0);
-	// 取り込み忘れを見つける。ゲームが読むのは uasset のほう。
-	const auto* Asset = LoadObject<UDataTable>(nullptr, TEXT("/Game/UI/Guide/DT_HudGuide.DT_HudGuide"));
-	if (TestNotNull(TEXT("Table asset"), Asset)) TestEqual(TEXT("Asset matches the CSV"), Asset->GetTableAsCSV(), Table->GetTableAsCSV());
-	for (const TCHAR* Name : {TEXT("JumpExtra"), TEXT("JumpBox"), TEXT("Menu"), TEXT("PushToTalk"),
-	     TEXT("LobbyReady"), TEXT("LobbyStart"), TEXT("RemoteTV")})
+	for (const FString& Problem : TB::Guide::Validate(*Table)) AddError(Problem);
+	TestTrue(TEXT("Edited in the editor, not imported from a file"),
+	         !Table->AssetImportData || Table->AssetImportData->SourceData.SourceFiles.IsEmpty());
+	for (const TCHAR* Name : {TEXT("PushToTalk"), TEXT("LobbyReady"), TEXT("LobbyStart"), TEXT("RemoteTV")})
 		TestFalse(FString::Printf(TEXT("%s is gone"), Name), Table->GetRowMap().Contains(Name));
 	const auto* Jump = Table->FindRow<FTBGuideRow>(TEXT("Jump"), TEXT("Test"));
 	TestTrue(TEXT("Jump is shown in the lobby, to humans, toys and the box"), Jump && Jump->bLobby && Jump->bHuman && Jump->bToy && Jump->bBox);
 	const auto* Chat = Table->FindRow<FTBGuideRow>(TEXT("Chat"), TEXT("Test"));
 	TestTrue(TEXT("Chat is a lobby row with the fixed Enter key"), Chat && Chat->bLobby && Chat->Action.IsNone() && Chat->FixedKey == TEXT("Enter"));
+	Table->ForeachRow<FTBGuideRow>(TEXT("Test"), [&](const FName& Name, const FTBGuideRow& Item)
+	{
+		if (Item.Group == ETBGuideGroup::Emote) TestFalse(FString::Printf(TEXT("%s is not offered in the box"), *Name.ToString()), Item.bBox);
+	});
 
-	const FString OriginalLanguage = TBText::GetLanguage();
-	const FString OriginalCulture = FInternationalization::Get().GetCurrentCulture()->GetName();
-	ON_SCOPE_EXIT
+	TestTrue(TEXT("Actions can be left empty"), UTBGuideOptions::GetActions().Contains(NAME_None));
+	TestTrue(TEXT("Actions come from TB::Keys"), UTBGuideOptions::GetActions().Contains(TB::Keys::HumanGaze));
+	TestTrue(TEXT("Texts come from ja.csv"), UTBGuideOptions::GetTexts().Contains(FName(TEXT("Guide.Chat"))));
+
+	// それぞれの間違いが、その行の名前で1件ずつ返る。
+	UDataTable* Broken = NewObject<UDataTable>(GetTransientPackage());
+	Broken->RowStruct = FTBGuideRow::StaticStruct();
+	FTBGuideRow Good;
+	Good.Text = TEXT("Guide.Chat");
+	Good.bLobby = true;
+	Broken->AddRow(TEXT("Good"), Good);
+	FTBGuideRow Bad = Good;
+	Bad.Action = TEXT("No_Such_Action");
+	Broken->AddRow(TEXT("BadAction"), Bad);
+	Bad = Good;
+	Bad.Text = TEXT("No.Such.Text");
+	Broken->AddRow(TEXT("BadText"), Bad);
+	Bad = Good;
+	Bad.Text = NAME_None;
+	Broken->AddRow(TEXT("NoText"), Bad);
+	Bad = Good;
+	Bad.bLobby = false;
+	Broken->AddRow(TEXT("NoScene"), Bad);
+	Bad = Good;
+	Bad.bHideUnlessCondition = true;
+	Broken->AddRow(TEXT("NoCondition"), Bad);
+	const TArray<FString> Problems = TB::Guide::Validate(*Broken);
+	auto Count = [&Problems](const TCHAR* Row)
 	{
-		TBText::SetLanguage(OriginalLanguage);
-		FInternationalization::Get().SetCurrentCulture(OriginalCulture);
+		return Problems.FilterByPredicate([Row](const FString& Problem) { return Problem.StartsWith(FString(Row) + TEXT(":")); }).Num();
 	};
-	for (const TCHAR* Language : {TEXT("ja"), TEXT("en")})
-	{
-		if (!TestTrue(Language, TBText::SetLanguage(Language))) continue;
-		Table->ForeachRow<FTBGuideRow>(TEXT("Test"), [&](const FName& Name, const FTBGuideRow& Item)
-		{
-			const FString Where = FString::Printf(TEXT("%s (%s)"), *Name.ToString(), Language);
-			if (!Item.Action.IsNone())
-				TestTrue(*(Where + TEXT(" action is a TB::Keys name")), TB::Keys::All().Contains(Item.Action));
-			const FString Text = TBText::String(*Item.Text.ToString());
-			TestTrue(*(Where + TEXT(" text exists")), !Item.Text.IsNone() && !Text.IsEmpty() && !Text.Contains(TEXT("MISSING")));
-			TestTrue(*(Where + TEXT(" has a scene")), Item.bLobby || Item.bHuman || Item.bToy || Item.bBox || Item.bResults);
-			TestTrue(*(Where + TEXT(" hide flag needs a condition")), !Item.bHideUnlessCondition || Item.Condition.IsValid());
-			TestTrue(*(Where + TEXT(" condition is registered")), !Item.Condition.IsValid() || Item.Condition.ToString().StartsWith(TEXT("TB.Guide.State.")));
-		});
-	}
+	TestEqual(TEXT("A correct row has no problem"), Count(TEXT("Good")), 0);
+	TestEqual(TEXT("Unknown action"), Count(TEXT("BadAction")), 1);
+	TestEqual(TEXT("Text missing from both languages"), Count(TEXT("BadText")), 2);
+	TestEqual(TEXT("Empty text"), Count(TEXT("NoText")), 1);
+	TestEqual(TEXT("No scene"), Count(TEXT("NoScene")), 1);
+	TestEqual(TEXT("Hide flag without a condition"), Count(TEXT("NoCondition")), 1);
 	return true;
 }
 #endif
