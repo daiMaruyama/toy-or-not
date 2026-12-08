@@ -1,0 +1,389 @@
+// Copyright (c) 2026 Mamodou. All Rights Reserved.
+
+#include "Dev/TBBenchmark.h"
+#include "ToonStory.h"
+#include "UI/Loading/TBLoadingScreenSubsystem.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "Camera/PlayerCameraManager.h"
+#include "DynamicRHI.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "EngineUtils.h"
+#include "GameFramework/HUD.h"
+#include "GameFramework/PlayerStart.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "RenderTimer.h"
+#include "Scalability.h"
+#include "UnrealClient.h"
+
+namespace
+{
+	// 幕が開いてプレイヤーがそろってから、この秒数そのままなら準備ができたとみなす。
+	constexpr double ReadySeconds = 2.;
+	// 準備のあと、テクスチャの読み込みなどが落ち着くまで待つ秒数。
+	constexpr double SettleSeconds = 3.;
+	// 視点を移したあと、記録を始めるまでの秒数。移った直後の読み込みを数に入れない。
+	constexpr double WarmupSeconds = 1.5;
+	// この秒数を過ぎてもそろわなければ、あきらめて測り始める。
+	constexpr double ReadyLimitSeconds = 60.;
+	constexpr int32 MaxSpots = 6;
+	constexpr int32 Directions = 4;
+	// PlayerStart（カプセルの中心）から人間の目の高さまで。
+	constexpr double EyeHeight = 70.;
+	constexpr double ViewPitch = -5.;
+	constexpr float HitchMilliseconds = 50.f;
+	// 測る解像度。どのPCでも同じ大きさの絵で比べる。
+	const TCHAR* const Resolution = TEXT("r.SetRes 1920x1080w");
+
+	FString MapNameOf(const UWorld& World)
+	{
+		return UWorld::RemovePIEPrefix(World.GetMapName());
+	}
+}
+
+bool UTBBenchCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo& InOutPOV)
+{
+	InOutPOV.Location = Location;
+	InOutPOV.Rotation = Rotation;
+	return false;
+}
+
+bool UTBBenchmark::ShouldCreateSubsystem(UObject* Outer) const
+{
+	return !UE_BUILD_SHIPPING && !IsRunningDedicatedServer();
+}
+
+void UTBBenchmark::Deinitialize()
+{
+	Step = EStep::Idle;
+	Super::Deinitialize();
+}
+
+TStatId UTBBenchmark::GetStatId() const
+{
+	RETURN_QUICK_DECLARE_CYCLE_STAT(UTBBenchmark, STATGROUP_Tickables);
+}
+
+ETickableTickType UTBBenchmark::GetTickableTickType() const
+{
+	return HasAnyFlags(RF_ClassDefaultObject) ? ETickableTickType::Never : ETickableTickType::Conditional;
+}
+
+void UTBBenchmark::Start(UWorld* World, float InSecondsPerView, bool bInQuit)
+{
+	if (Step != EStep::Idle)
+	{
+		UE_LOG(LogToonStory, Warning, TEXT("TBBench: もう測っている最中"));
+		return;
+	}
+	if (!World)
+	{
+		UE_LOG(LogToonStory, Warning, TEXT("TBBench: ゲームの中で実行してください"));
+		return;
+	}
+	TargetWorld = World;
+	SecondsPerView = FMath::Max(.5f, InSecondsPerView);
+	bQuit = bInQuit;
+	Views.Reset();
+	Current = 0;
+	ReadySince = 0;
+	Step = EStep::WaitCurtain;
+	StepStarted = FPlatformTime::Seconds();
+	UE_LOG(LogToonStory, Display, TEXT("TBBench: 幕が開いてプレイヤーがそろうのを待つ"));
+}
+
+void UTBBenchmark::Tick(float DeltaTime)
+{
+	UWorld* World = TargetWorld.Get();
+	if (!World)
+	{
+		Abort(TEXT("マップが変わった"));
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	const double Elapsed = Now - StepStarted;
+	switch (Step)
+	{
+	case EStep::WaitCurtain:
+		if (!IsReady(*World, Now) && Elapsed < ReadyLimitSeconds) return;
+		Prepare(*World);
+		if (Views.IsEmpty())
+		{
+			Abort(TEXT("視点にできる場所がない"));
+			return;
+		}
+		Step = EStep::Settle;
+		StepStarted = Now;
+		return;
+	case EStep::Settle:
+		HoldView();
+		if (Elapsed >= SettleSeconds) BeginView(0);
+		return;
+	case EStep::Warmup:
+		HoldView();
+		if (Elapsed < WarmupSeconds) return;
+		Step = EStep::Record;
+		StepStarted = Now;
+		return;
+	case EStep::Record:
+		HoldView();
+		Views[Current].Samples.Add(ReadSample());
+		if (Elapsed < SecondsPerView) return;
+		if (Current + 1 < Views.Num()) BeginView(Current + 1);
+		else Finish();
+		return;
+	default:
+		return;
+	}
+}
+
+bool UTBBenchmark::IsReady(const UWorld& World, double Now)
+{
+	// 起動直後は幕もプレイヤーもまだ無い。幕が開き、体を持ったプレイヤーがいる状態が続いたら始める。
+	const APlayerController* PC = World.GetFirstPlayerController();
+	const bool bReady = World.HasBegunPlay() && PC && PC->GetPawn() && PC->PlayerCameraManager &&
+	                    !UTBLoadingScreenSubsystem::IsCovering(GetGameInstance());
+	if (!bReady)
+	{
+		ReadySince = 0;
+		return false;
+	}
+	if (ReadySince <= 0) ReadySince = Now;
+	return Now - ReadySince >= ReadySeconds;
+}
+
+void UTBBenchmark::Prepare(UWorld& World)
+{
+	// 上限や VSync で待たされると、本当の重さが見えない。
+	IConsoleManager& Console = IConsoleManager::Get();
+	if (IConsoleVariable* MaxFPS = Console.FindConsoleVariable(TEXT("t.MaxFPS"))) MaxFPS->Set(0.f, ECVF_SetByConsole);
+	if (IConsoleVariable* VSync = Console.FindConsoleVariable(TEXT("r.VSync"))) VSync->Set(0, ECVF_SetByConsole);
+	GEngine->bSmoothFrameRate = false;
+	GEngine->Exec(&World, Resolution);
+	if (APlayerController* PC = World.GetFirstPlayerController())
+	{
+		PC->SetIgnoreMoveInput(true);
+		PC->SetIgnoreLookInput(true);
+	}
+	BuildViews(World);
+	HoldView();
+	OutputStem = FPaths::ProjectSavedDir() / TEXT("Benchmark") /
+	             FString::Printf(TEXT("%s_%s"), *MapNameOf(World), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
+	UE_LOG(LogToonStory, Display, TEXT("TBBench: %dか所×%d方向を、各%.1f秒測る"), Views.Num() / Directions, Directions, SecondsPerView);
+}
+
+void UTBBenchmark::BuildViews(UWorld& World)
+{
+	TArray<APlayerStart*> Starts;
+	for (TActorIterator<APlayerStart> It(&World); It; ++It) Starts.Add(*It);
+	// 毎回同じ場所を選ぶよう、名前の順に並べてから選ぶ。
+	Starts.Sort([](const APlayerStart& A, const APlayerStart& B) { return A.GetName() < B.GetName(); });
+
+	TArray<FTransform> Spots;
+	if (Starts.IsEmpty())
+	{
+		const APlayerController* PC = World.GetFirstPlayerController();
+		if (const APawn* Pawn = PC ? PC->GetPawn() : nullptr) Spots.Add(Pawn->GetActorTransform());
+	}
+	else
+	{
+		// 散らばるよう、選んだ場所から一番遠いものを順に足す。
+		TArray<APlayerStart*> Chosen{Starts[0]};
+		while (Chosen.Num() < FMath::Min(MaxSpots, Starts.Num()))
+		{
+			APlayerStart* Farthest = nullptr;
+			double FarthestDistance = -1.;
+			for (APlayerStart* Start : Starts)
+			{
+				if (Chosen.Contains(Start)) continue;
+				double Nearest = TNumericLimits<double>::Max();
+				for (const APlayerStart* Picked : Chosen)
+					Nearest = FMath::Min(Nearest, FVector::DistSquared(Start->GetActorLocation(), Picked->GetActorLocation()));
+				if (Nearest > FarthestDistance)
+				{
+					FarthestDistance = Nearest;
+					Farthest = Start;
+				}
+			}
+			Chosen.Add(Farthest);
+		}
+		for (const APlayerStart* Start : Chosen) Spots.Add(Start->GetActorTransform());
+	}
+
+	for (int32 Spot = 0; Spot < Spots.Num(); ++Spot)
+	{
+		for (int32 Direction = 0; Direction < Directions; ++Direction)
+		{
+			FView& View = Views.AddDefaulted_GetRef();
+			View.Location = Spots[Spot].GetLocation() + FVector(0., 0., EyeHeight);
+			View.Rotation = FRotator(ViewPitch, Spots[Spot].Rotator().Yaw + 360. / Directions * Direction, 0.);
+			View.Spot = Spot + 1;
+			View.Direction = Direction;
+		}
+	}
+}
+
+void UTBBenchmark::BeginView(int32 Index)
+{
+	Current = Index;
+	// UI はあとから足されることがあるので、視点を移すたびに消す（暖機の間なので記録には入らない）。
+	UWidgetLayoutLibrary::RemoveAllWidgets(TargetWorld.Get());
+	HoldView();
+	// どこを測ったか後で見られるよう、記録の前（暖機の間）に1枚撮る。
+	const FView& View = Views[Index];
+	FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("%s_spot%d_dir%d.png"), *OutputStem, View.Spot, View.Direction), false, false);
+	Step = EStep::Warmup;
+	StepStarted = FPlatformTime::Seconds();
+}
+
+void UTBBenchmark::HoldView()
+{
+	UWorld* World = TargetWorld.Get();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	if (!PC || !PC->PlayerCameraManager || Views.IsEmpty()) return;
+	if (PC->MyHUD) PC->MyHUD->bShowHUD = false;
+	// 体の中から映さないよう隠す。出し直された体にも毎フレームかける。
+	if (APawn* Pawn = PC->GetPawn(); Pawn && !Pawn->IsHidden()) Pawn->SetActorHiddenInGame(true);
+	UTBBenchCameraModifier* Override = Modifier.Get();
+	if (!Override || Override->GetOwner() != PC->PlayerCameraManager)
+	{
+		Override = Cast<UTBBenchCameraModifier>(PC->PlayerCameraManager->AddNewCameraModifier(UTBBenchCameraModifier::StaticClass()));
+		Modifier = Override;
+	}
+	if (!Override) return;
+	Override->Location = Views[Current].Location;
+	Override->Rotation = Views[Current].Rotation;
+}
+
+UTBBenchmark::FSample UTBBenchmark::ReadSample()
+{
+	// stat unit と同じ出どころ。どれも直前のフレームの値。
+	FSample Sample;
+	Sample.Frame = float((FApp::GetCurrentTime() - FApp::GetLastTime()) * 1000.);
+	Sample.Game = FPlatformTime::ToMilliseconds(GGameThreadTime);
+	Sample.Render = FPlatformTime::ToMilliseconds(GRenderThreadTime);
+	Sample.RHI = FPlatformTime::ToMilliseconds(GRHIThreadTime);
+	Sample.GPU = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
+	return Sample;
+}
+
+void UTBBenchmark::Finish()
+{
+	const FString Map = MapNameOf(*TargetWorld.Get());
+	FString Summary = Describe(*TargetWorld.Get());
+	Summary += TEXT("Map,Spot,Direction,Samples,FrameMedian,FrameP95,Game,Render,RHI,GPU,Bound,Hitches\n");
+	FString Frames = TEXT("Spot,Direction,Frame,Game,Render,RHI,GPU\n");
+	TArray<FSample> All;
+	for (const FView& View : Views)
+	{
+		Summary += Summarize(View.Samples, FString::Printf(TEXT("%s,%d,%d"), *Map, View.Spot, View.Direction));
+		for (const FSample& Sample : View.Samples)
+			Frames += FString::Printf(TEXT("%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f\n"), View.Spot, View.Direction, Sample.Frame, Sample.Game, Sample.Render,
+			                          Sample.RHI, Sample.GPU);
+		All.Append(View.Samples);
+	}
+	// Spot 0 はマップ全体。
+	const FString Whole = Summarize(All, FString::Printf(TEXT("%s,0,-1"), *Map));
+	Summary += Whole;
+
+	const bool bSaved = FFileHelper::SaveStringToFile(Summary, *(OutputStem + TEXT(".csv")), FFileHelper::EEncodingOptions::ForceUTF8) &&
+	                    FFileHelper::SaveStringToFile(Frames, *(OutputStem + TEXT("_frames.csv")));
+	const FString Path = FPaths::ConvertRelativePathToFull(OutputStem + TEXT(".csv"));
+	UE_LOG(LogToonStory, Display, TEXT("TBBench: 全体 %s"), *Whole.TrimEnd());
+	UE_LOG(LogToonStory, Display, TEXT("TBBench: %s %s"), bSaved ? TEXT("書き出した") : TEXT("書き出せなかった"), *Path);
+
+	Restore();
+	if (bQuit) FPlatformMisc::RequestExit(false, TEXT("TBBench"));
+}
+
+void UTBBenchmark::Abort(const TCHAR* Reason)
+{
+	UE_LOG(LogToonStory, Warning, TEXT("TBBench: 中止（%s）"), Reason);
+	Restore();
+	if (bQuit) FPlatformMisc::RequestExit(false, TEXT("TBBench"));
+}
+
+void UTBBenchmark::Restore()
+{
+	if (UTBBenchCameraModifier* Override = Modifier.Get(); Override && Override->GetOwner())
+		Override->GetOwner()->RemoveCameraModifier(Override);
+	Modifier.Reset();
+	UWorld* World = TargetWorld.Get();
+	if (APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr)
+	{
+		if (APawn* Pawn = PC->GetPawn()) Pawn->SetActorHiddenInGame(false);
+		if (PC->MyHUD) PC->MyHUD->bShowHUD = true;
+		PC->SetIgnoreMoveInput(false);
+		PC->SetIgnoreLookInput(false);
+	}
+	Views.Reset();
+	Step = EStep::Idle;
+}
+
+FString UTBBenchmark::Describe(const UWorld& World) const
+{
+	const FIntPoint Size = GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport ? GEngine->GameViewport->Viewport->GetSizeXY()
+	                                                                                           : FIntPoint::ZeroValue;
+	const Scalability::FQualityLevels Quality = Scalability::GetQualityLevels();
+	auto CVar = [](const TCHAR* Name)
+	{
+		const IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name);
+		return Var ? Var->GetString() : FString(TEXT("?"));
+	};
+	return FString::Printf(
+	    TEXT("# Map=%s Date=%s Build=%s RHI=%s GPU=%s\n")
+	    TEXT("# Viewport=%dx%d ScreenPercentage=%s ViewDistance=%d Shadows=%d GI=%d Reflections=%d PostProcess=%d Textures=%d Effects=%d Foliage=%d\n")
+	    TEXT("# 1方向%.1f秒（%.1f秒の暖機のあと）。値はミリ秒の中央値。FrameP95は遅いほうから5%%の値。Hitchesは%.0fmsを超えたフレームの数。\n"),
+	    *MapNameOf(World), *FDateTime::Now().ToString(), LexToString(FApp::GetBuildConfiguration()), GDynamicRHI ? GDynamicRHI->GetName() : TEXT("?"),
+	    *GRHIAdapterName, Size.X, Size.Y, *CVar(TEXT("r.ScreenPercentage.Default")), Quality.ViewDistanceQuality, Quality.ShadowQuality,
+	    Quality.GlobalIlluminationQuality, Quality.ReflectionQuality, Quality.PostProcessQuality, Quality.TextureQuality, Quality.EffectsQuality,
+	    Quality.FoliageQuality, SecondsPerView, WarmupSeconds, HitchMilliseconds);
+}
+
+FString UTBBenchmark::Summarize(const TArray<FSample>& Samples, const FString& Prefix)
+{
+	auto Quantile = [&Samples](float FSample::*Field, float Q)
+	{
+		TArray<float> Values;
+		for (const FSample& Sample : Samples) Values.Add(Sample.*Field);
+		if (Values.IsEmpty()) return 0.f;
+		Values.Sort();
+		return Values[FMath::Clamp(FMath::RoundToInt(Q * (Values.Num() - 1)), 0, Values.Num() - 1)];
+	};
+	const float Frame = Quantile(&FSample::Frame, .5f);
+	const float Game = Quantile(&FSample::Game, .5f);
+	const float Render = Quantile(&FSample::Render, .5f);
+	const float RHI = Quantile(&FSample::RHI, .5f);
+	const float GPU = Quantile(&FSample::GPU, .5f);
+	// 4つは同時に動くので、一番遅いものがフレームの長さを決める。描画スレッドは GPU を待つ時間も数えるので、
+	// GPU がフレームの大半を使っていれば GPU とする。
+	const TCHAR* Bound = GPU >= FMath::Max(Game, RHI) && GPU >= Frame * .8f ? TEXT("GPU")
+	                   : Game >= FMath::Max(Render, RHI)                    ? TEXT("Game")
+	                   : Render >= RHI                                      ? TEXT("Render")
+	                                                                        : TEXT("RHI");
+	const int32 Hitches = Samples.FilterByPredicate([](const FSample& Sample) { return Sample.Frame > HitchMilliseconds; }).Num();
+	return FString::Printf(TEXT("%s,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%s,%d\n"), *Prefix, Samples.Num(), Frame, Quantile(&FSample::Frame, .95f), Game,
+	                       Render, RHI, GPU, Bound, Hitches);
+}
+
+#if !UE_BUILD_SHIPPING
+static FAutoConsoleCommandWithWorldAndArgs GTBBenchCommand(
+    TEXT("TBBench"),
+    TEXT("今のマップの重さを測って Saved/Benchmark に書き出す。TBBench [1方向の秒数=3] [quit]"),
+    FConsoleCommandWithWorldAndArgsDelegate::CreateStatic([](const TArray<FString>& Args, UWorld* World)
+    {
+	    float Seconds = 3.f;
+	    bool bQuitWhenDone = false;
+	    for (const FString& Arg : Args)
+	    {
+		    if (Arg.Equals(TEXT("quit"), ESearchCase::IgnoreCase)) bQuitWhenDone = true;
+		    else if (Arg.IsNumeric()) Seconds = FCString::Atof(*Arg);
+	    }
+	    UGameInstance* Instance = World ? World->GetGameInstance() : nullptr;
+	    if (UTBBenchmark* Bench = Instance ? Instance->GetSubsystem<UTBBenchmark>() : nullptr) Bench->Start(World, Seconds, bQuitWhenDone);
+	    else UE_LOG(LogToonStory, Warning, TEXT("TBBench: ゲームの中で実行してください"));
+    }));
+#endif
