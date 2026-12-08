@@ -3,6 +3,7 @@
 #include "Dev/TBBenchmark.h"
 #include "ToonStory.h"
 #include "Character/TBCharacterGeometry.h"
+#include "Data/TBRuleData.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Camera/PlayerCameraManager.h"
@@ -68,10 +69,17 @@ namespace
 	}
 }
 
+UTBBenchCameraModifier::UTBBenchCameraModifier()
+{
+	// 数が大きいほど後に効く。ほかのモディファイアより後に上書きする。
+	Priority = 255;
+}
+
 bool UTBBenchCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo& InOutPOV)
 {
 	InOutPOV.Location = Location;
 	InOutPOV.Rotation = Rotation;
+	InOutPOV.FOV = FOV;
 	return false;
 }
 
@@ -187,15 +195,18 @@ bool UTBBenchmark::IsReady(const UWorld& World, double Now)
 void UTBBenchmark::Prepare(UWorld& World)
 {
 	// 上限や VSync で待たされると、本当の重さが見えない。
-	SaveSettings();
-	if (IConsoleVariable* MaxFPS = FindCVar(TEXT("t.MaxFPS"))) MaxFPS->Set(0.f, ECVF_SetByConsole);
-	if (IConsoleVariable* VSync = FindCVar(TEXT("r.VSync"))) VSync->Set(0, ECVF_SetByConsole);
+	// 今の優先度のまま書き換える（強い優先度で書くと、後からオプション画面が書けなくなる）。
+	APlayerController* PC = World.GetFirstPlayerController();
+	SaveSettings(PC);
+	if (IConsoleVariable* MaxFPS = FindCVar(TEXT("t.MaxFPS"))) MaxFPS->Set(TEXT("0"), EConsoleVariableFlags(Saved.MaxFPS.SetBy));
+	if (IConsoleVariable* VSync = FindCVar(TEXT("r.VSync"))) VSync->Set(TEXT("0"), EConsoleVariableFlags(Saved.VSync.SetBy));
 	GEngine->bSmoothFrameRate = false;
 	FSystemResolution::RequestResolutionChange(Resolution.X, Resolution.Y, EWindowMode::Windowed);
-	if (APlayerController* PC = World.GetFirstPlayerController())
+	if (PC)
 	{
 		PC->SetIgnoreMoveInput(true);
 		PC->SetIgnoreLookInput(true);
+		LockedPlayer = PC;
 	}
 	BuildViews(World);
 	HoldView();
@@ -228,14 +239,17 @@ void UTBBenchmark::BuildViews(UWorld& World)
 
 TArray<FTransform> UTBBenchmark::PickSpots(UWorld& World)
 {
-	// 真下の床を探す。見つからなければ、カプセルの半分の高さだけ下を床とする。
-	const auto Feet = [&World](const AActor& Actor)
+	// 真下の床を探す。見えない当たり判定の箱に乗らないよう、目に見える物だけに当てる。
+	// 見つからなければ、カプセルの半分の高さだけ下を床とする。
+	TArray<AActor*> Pawns;
+	for (TActorIterator<APawn> It(&World); It; ++It) Pawns.Add(*It);
+	const auto Feet = [&World, &Pawns](const AActor& Actor)
 	{
 		const FVector Center = Actor.GetActorLocation();
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(TBBenchFloor), false, &Actor);
+		Query.AddIgnoredActors(Pawns);
 		FHitResult Hit;
-		const bool bFloor = World.LineTraceSingleByObjectType(Hit, Center, Center - FVector(0., 0., FloorSearch),
-		                                                      FCollisionObjectQueryParams(ECC_WorldStatic), Query);
+		const bool bFloor = World.LineTraceSingleByChannel(Hit, Center, Center - FVector(0., 0., FloorSearch), ECC_Visibility, Query);
 		const double FloorZ = bFloor ? Hit.ImpactPoint.Z : Center.Z - Actor.GetSimpleCollisionHalfHeight();
 		return FTransform(FRotator(0., Actor.GetActorRotation().Yaw, 0.), FVector(Center.X, Center.Y, FloorZ));
 	};
@@ -306,8 +320,12 @@ void UTBBenchmark::HoldView()
 	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 	if (!PC || !PC->PlayerCameraManager || Views.IsEmpty()) return;
 	if (PC->MyHUD) PC->MyHUD->bShowHUD = false;
-	// 体の中から映さないよう隠す。出し直された体にも毎フレームかける。
-	if (APawn* Pawn = PC->GetPawn(); Pawn && !Pawn->IsHidden()) Pawn->SetActorHiddenInGame(true);
+	// 体の中から映さないよう、自分の画面にだけ映さない（相手の画面には出る）。出し直された体にも毎フレームかける。
+	if (APawn* Pawn = PC->GetPawn(); Pawn && !PC->HiddenActors.Contains(Pawn))
+	{
+		PC->HiddenActors.Add(Pawn);
+		HiddenPawns.Add(Pawn);
+	}
 	UTBBenchCameraModifier* Override = Modifier.Get();
 	if (!Override || Override->GetOwner() != PC->PlayerCameraManager)
 	{
@@ -315,7 +333,7 @@ void UTBBenchmark::HoldView()
 		Modifier = Override;
 	}
 	if (!Override) return;
-	Override->SetView(Views[Current].Location, Views[Current].Rotation);
+	Override->SetView(Views[Current].Location, Views[Current].Rotation, TB::Rules().Vision.FieldOfView);
 }
 
 UTBBenchmark::FSample UTBBenchmark::ReadSample()
@@ -377,31 +395,43 @@ void UTBBenchmark::Restore()
 	if (bRegionOpen && Views.IsValidIndex(Current))
 		TRACE_END_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction, Views[Current].bToy));
 	bRegionOpen = false;
+	// 準備の前に止めたときは、何も変えていないので何も戻さない。
+	RestorePlayer();
 	RestoreSettings();
 	if (UTBBenchCameraModifier* Override = Modifier.Get(); Override && Override->GetOwner())
 		Override->GetOwner()->RemoveCameraModifier(Override);
 	Modifier.Reset();
-	UWorld* World = TargetWorld.Get();
-	if (APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr)
-	{
-		if (APawn* Pawn = PC->GetPawn()) Pawn->SetActorHiddenInGame(false);
-		if (PC->MyHUD) PC->MyHUD->bShowHUD = true;
-		PC->SetIgnoreMoveInput(false);
-		PC->SetIgnoreLookInput(false);
-	}
 	Views.Reset();
 	Step = EStep::Idle;
 }
 
-void UTBBenchmark::SaveSettings()
+void UTBBenchmark::RestorePlayer()
 {
-	const IConsoleVariable* MaxFPS = FindCVar(TEXT("t.MaxFPS"));
-	const IConsoleVariable* VSync = FindCVar(TEXT("r.VSync"));
-	Saved.MaxFPS = MaxFPS ? MaxFPS->GetString() : FString();
-	Saved.VSync = VSync ? VSync->GetString() : FString();
+	if (APlayerController* PC = LockedPlayer.Get())
+	{
+		PC->SetIgnoreMoveInput(false);
+		PC->SetIgnoreLookInput(false);
+		if (PC->MyHUD && Saved.bSaved) PC->MyHUD->bShowHUD = Saved.bShowHUD;
+		for (const TWeakObjectPtr<AActor>& Pawn : HiddenPawns) PC->HiddenActors.Remove(Pawn.Get());
+	}
+	LockedPlayer.Reset();
+	HiddenPawns.Reset();
+}
+
+void UTBBenchmark::SaveSettings(const APlayerController* PC)
+{
+	const auto Save = [](const TCHAR* Name, FSavedCVar& Out)
+	{
+		const IConsoleVariable* Var = FindCVar(Name);
+		Out.Value = Var ? Var->GetString() : FString();
+		Out.SetBy = Var ? uint32(Var->GetFlags() & ECVF_SetByMask) : uint32(ECVF_SetByConsole);
+	};
+	Save(TEXT("t.MaxFPS"), Saved.MaxFPS);
+	Save(TEXT("r.VSync"), Saved.VSync);
 	Saved.bSmoothFrameRate = GEngine->bSmoothFrameRate;
 	Saved.Resolution = FIntPoint(GSystemResolution.ResX, GSystemResolution.ResY);
 	Saved.WindowMode = GSystemResolution.WindowMode;
+	Saved.bShowHUD = !PC || !PC->MyHUD || PC->MyHUD->bShowHUD;
 	Saved.bSaved = true;
 }
 
@@ -409,8 +439,12 @@ void UTBBenchmark::RestoreSettings()
 {
 	if (!Saved.bSaved) return;
 	Saved.bSaved = false;
-	if (IConsoleVariable* MaxFPS = FindCVar(TEXT("t.MaxFPS")); MaxFPS && !Saved.MaxFPS.IsEmpty()) MaxFPS->Set(*Saved.MaxFPS, ECVF_SetByConsole);
-	if (IConsoleVariable* VSync = FindCVar(TEXT("r.VSync")); VSync && !Saved.VSync.IsEmpty()) VSync->Set(*Saved.VSync, ECVF_SetByConsole);
+	const auto Load = [](const TCHAR* Name, const FSavedCVar& In)
+	{
+		if (IConsoleVariable* Var = FindCVar(Name); Var && !In.Value.IsEmpty()) Var->Set(*In.Value, EConsoleVariableFlags(In.SetBy));
+	};
+	Load(TEXT("t.MaxFPS"), Saved.MaxFPS);
+	Load(TEXT("r.VSync"), Saved.VSync);
 	if (GEngine) GEngine->bSmoothFrameRate = Saved.bSmoothFrameRate;
 	if (Saved.Resolution.X > 0 && Saved.Resolution.Y > 0)
 		FSystemResolution::RequestResolutionChange(Saved.Resolution.X, Saved.Resolution.Y, EWindowMode::ConvertIntToWindowMode(Saved.WindowMode));

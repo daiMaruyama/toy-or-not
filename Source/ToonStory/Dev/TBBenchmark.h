@@ -9,23 +9,26 @@
 
 class APlayerController;
 
-/** 計測の視点。ロビーのカメラなど、ほかが視点を決めても、最後にこの位置と向きで上書きする。 */
+/** 計測の視点。ロビーのカメラなど、ほかが視点を決めても、最後にこの位置・向き・視野角で上書きする。 */
 UCLASS(Transient)
 class TOONSTORY_API UTBBenchCameraModifier : public UCameraModifier
 {
 	GENERATED_BODY()
 public:
+	UTBBenchCameraModifier();
 	virtual bool ModifyCamera(float DeltaTime, FMinimalViewInfo& InOutPOV) override;
 	APlayerCameraManager* GetOwner() const { return CameraOwner; }
-	void SetView(const FVector& InLocation, const FRotator& InRotation)
+	void SetView(const FVector& InLocation, const FRotator& InRotation, float InFOV)
 	{
 		Location = InLocation;
 		Rotation = InRotation;
+		FOV = InFOV;
 	}
 
 private:
 	FVector Location = FVector::ZeroVector;
 	FRotator Rotation = FRotator::ZeroRotator;
+	float FOV = 90.f;
 };
 
 /**
@@ -66,14 +69,21 @@ private:
 		bool bToy = false;
 		TArray<FSample> Samples;
 	};
-	// 測る前の設定。終わったら戻す。
+	// 測る前の設定と、計測のために変えたもの。終わったら、変えたものだけ戻す。
+	struct FSavedCVar
+	{
+		FString Value;
+		// 書き換えた人の優先度（ECVF_SetBy...）。同じ優先度で戻し、オプション画面などが後から書けるようにする。
+		uint32 SetBy = 0;
+	};
 	struct FSavedSettings
 	{
-		FString MaxFPS;
-		FString VSync;
+		FSavedCVar MaxFPS;
+		FSavedCVar VSync;
 		bool bSmoothFrameRate = false;
 		FIntPoint Resolution = FIntPoint::ZeroValue;
 		int32 WindowMode = 0;
+		bool bShowHUD = true;
 		bool bSaved = false;
 	};
 
@@ -88,9 +98,10 @@ private:
 	void Abort(const TCHAR* Reason);
 	// 設定・隠した体・操作を戻し、視点の上書きをやめて待機に戻る。消した UI は戻らない（マップを開き直す）。
 	void Restore();
-	void SaveSettings();
+	void SaveSettings(const APlayerController* PC);
 	void RestoreSettings();
-	// 体と UI を隠し、視点を今の FView に合わせる。プレイヤーの出し直しやカメラの作り直しにも追いつく。
+	void RestorePlayer();
+	// 体（自分の画面だけ）と UI を隠し、視点を今の FView に合わせる。プレイヤーの出し直しやカメラの作り直しにも追いつく。
 	void HoldView();
 	static FSample ReadSample();
 	FString Describe(const UWorld& World) const;
@@ -110,6 +121,10 @@ private:
 	TWeakObjectPtr<UTBBenchCameraModifier> Modifier;
 	FString OutputStem;
 	FSavedSettings Saved;
+	// 操作を止めた相手。マップが切り替わっても同じ PlayerController が残るので、それを戻す。
+	TWeakObjectPtr<APlayerController> LockedPlayer;
+	// 自分の画面にだけ映さないようにした体（PlayerController の HiddenActors に足したもの）。
+	TArray<TWeakObjectPtr<AActor>> HiddenPawns;
 	bool bRegionOpen = false;
 	bool bShotTaken = false;
 };
