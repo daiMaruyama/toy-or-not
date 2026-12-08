@@ -29,7 +29,7 @@ private:
 };
 
 /**
- * 重さの計測（コンソールの TBBench）。今のマップの PlayerStart を視点にして4方向を同じ秒数ずつ映し、
+ * 重さの計測（コンソールの TBBench）。今のマップの PlayerStart を視点にして、人間とおもちゃの目の高さで4方向ずつ同じ秒数映し、
  * フレーム・ゲーム・描画・RHI・GPU の時間を Saved/Benchmark に書き出す。Shipping 以外の配布版でも使える。
  * 毎回同じ場所・向き・秒数で測るので、直す前と後を比べられる。
  */
@@ -62,6 +62,8 @@ private:
 		FRotator Rotation = FRotator::ZeroRotator;
 		int32 Spot = 0;
 		int32 Direction = 0;
+		// おもちゃの目の高さ。false は人間。
+		bool bToy = false;
 		TArray<FSample> Samples;
 	};
 	// 測る前の設定。終わったら戻す。
@@ -78,7 +80,10 @@ private:
 	bool IsReady(const UWorld& World, double Now);
 	void Prepare(UWorld& World);
 	void BuildViews(UWorld& World);
+	// 視点にする場所の足もと（床の高さ、向き）。PlayerStart が無ければプレイヤーの足もと。
+	static TArray<FTransform> PickSpots(UWorld& World);
 	void BeginView(int32 Index);
+	void TakeShot();
 	void Finish();
 	void Abort(const TCHAR* Reason);
 	// 設定・隠した体・操作を戻し、視点の上書きをやめて待機に戻る。消した UI は戻らない（マップを開き直す）。
@@ -89,6 +94,7 @@ private:
 	void HoldView();
 	static FSample ReadSample();
 	FString Describe(const UWorld& World) const;
+	static FString DescribeMemory();
 	// 「Prefix,件数,フレームの中央値,p95,ゲーム,描画,RHI,GPU,一番遅い担当,ヒッチ数」の1行。
 	static FString Summarize(const TArray<FSample>& Samples, const FString& Prefix);
 
@@ -105,4 +111,5 @@ private:
 	FString OutputStem;
 	FSavedSettings Saved;
 	bool bRegionOpen = false;
+	bool bShotTaken = false;
 };

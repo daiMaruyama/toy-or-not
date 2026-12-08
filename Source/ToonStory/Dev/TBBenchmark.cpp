@@ -2,6 +2,7 @@
 
 #include "Dev/TBBenchmark.h"
 #include "ToonStory.h"
+#include "Character/TBCharacterGeometry.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Camera/PlayerCameraManager.h"
@@ -29,12 +30,17 @@ namespace
 	constexpr double SettleSeconds = 3.;
 	// 視点を移したあと、記録を始めるまでの秒数。移った直後の読み込みを数に入れない。
 	constexpr double WarmupSeconds = 1.5;
+	// 視点を移してからスクショを撮るまでの秒数。暖機より短くして、記録には入れない。
+	constexpr double ShotDelaySeconds = .5;
 	// この秒数を過ぎてもそろわなければ、あきらめて測り始める。
 	constexpr double ReadyLimitSeconds = 60.;
 	constexpr int32 MaxSpots = 6;
 	constexpr int32 Directions = 4;
-	// PlayerStart（カプセルの中心）から人間の目の高さまで。
-	constexpr double EyeHeight = 70.;
+	// 床から目までの高さ。ゲームのカプセルとカメラの位置に合わせる。
+	constexpr double HumanEye = TBCharacterGeometry::HumanHalfHeight + TBCharacterGeometry::HumanEyeHeight;
+	constexpr double ToyEye = TBCharacterGeometry::ToyHalfHeight + TBCharacterGeometry::ToyEyeHeight;
+	// PlayerStart の下にこの距離まで床を探す。
+	constexpr double FloorSearch = 300.;
 	constexpr double ViewPitch = -5.;
 	constexpr float HitchMilliseconds = 50.f;
 	// 測る解像度。どのPCでも同じ大きさの絵で比べる。
@@ -45,10 +51,15 @@ namespace
 		return IConsoleManager::Get().FindConsoleVariable(Name);
 	}
 
-	// Insights で視点ごとに切り出す区間の名前（例 TBBench S2D0）。
-	FString RegionName(int32 Spot, int32 Direction)
+	const TCHAR* EyeName(bool bToy)
 	{
-		return FString::Printf(TEXT("TBBench S%dD%d"), Spot, Direction);
+		return bToy ? TEXT("Toy") : TEXT("Human");
+	}
+
+	// Insights で視点ごとに切り出す区間の名前（例 TBBench S2D0Human）。
+	FString RegionName(int32 Spot, int32 Direction, bool bToy)
+	{
+		return FString::Printf(TEXT("TBBench S%dD%d%s"), Spot, Direction, EyeName(bToy));
 	}
 
 	FString MapNameOf(const UWorld& World)
@@ -137,8 +148,9 @@ void UTBBenchmark::Tick(float DeltaTime)
 		return;
 	case EStep::Warmup:
 		HoldView();
+		if (Elapsed >= ShotDelaySeconds) TakeShot();
 		if (Elapsed < WarmupSeconds) return;
-		TRACE_BEGIN_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction));
+		TRACE_BEGIN_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction, Views[Current].bToy));
 		bRegionOpen = true;
 		Step = EStep::Record;
 		StepStarted = Now;
@@ -147,7 +159,7 @@ void UTBBenchmark::Tick(float DeltaTime)
 		HoldView();
 		Views[Current].Samples.Add(ReadSample());
 		if (Elapsed < SecondsPerView) return;
-		TRACE_END_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction));
+		TRACE_END_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction, Views[Current].bToy));
 		bRegionOpen = false;
 		if (Current + 1 < Views.Num()) BeginView(Current + 1);
 		else Finish();
@@ -189,11 +201,45 @@ void UTBBenchmark::Prepare(UWorld& World)
 	HoldView();
 	OutputStem = FPaths::ProjectSavedDir() / TEXT("Benchmark") /
 	             FString::Printf(TEXT("%s_%s"), *MapNameOf(World), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
-	UE_LOG(LogToonStory, Display, TEXT("TBBench: %dか所×%d方向を、各%.1f秒測る"), Views.Num() / Directions, Directions, SecondsPerView);
+	UE_LOG(LogToonStory, Display, TEXT("TBBench: %dか所×%d方向×2つの目の高さを、各%.1f秒測る"), Views.Num() / (Directions * 2), Directions,
+	       SecondsPerView);
 }
 
 void UTBBenchmark::BuildViews(UWorld& World)
 {
+	const TArray<FTransform> Spots = PickSpots(World);
+	// 1か所ごとに、人間の目の高さで4方向、おもちゃの目の高さで4方向。
+	for (int32 Spot = 0; Spot < Spots.Num(); ++Spot)
+	{
+		for (const bool bToy : {false, true})
+		{
+			for (int32 Direction = 0; Direction < Directions; ++Direction)
+			{
+				FView& View = Views.AddDefaulted_GetRef();
+				View.Location = Spots[Spot].GetLocation() + FVector(0., 0., bToy ? ToyEye : HumanEye);
+				View.Rotation = FRotator(ViewPitch, Spots[Spot].Rotator().Yaw + 360. / Directions * Direction, 0.);
+				View.Spot = Spot + 1;
+				View.Direction = Direction;
+				View.bToy = bToy;
+			}
+		}
+	}
+}
+
+TArray<FTransform> UTBBenchmark::PickSpots(UWorld& World)
+{
+	// 真下の床を探す。見つからなければ、カプセルの半分の高さだけ下を床とする。
+	const auto Feet = [&World](const AActor& Actor)
+	{
+		const FVector Center = Actor.GetActorLocation();
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(TBBenchFloor), false, &Actor);
+		FHitResult Hit;
+		const bool bFloor = World.LineTraceSingleByObjectType(Hit, Center, Center - FVector(0., 0., FloorSearch),
+		                                                      FCollisionObjectQueryParams(ECC_WorldStatic), Query);
+		const double FloorZ = bFloor ? Hit.ImpactPoint.Z : Center.Z - Actor.GetSimpleCollisionHalfHeight();
+		return FTransform(FRotator(0., Actor.GetActorRotation().Yaw, 0.), FVector(Center.X, Center.Y, FloorZ));
+	};
+
 	TArray<APlayerStart*> Starts;
 	for (TActorIterator<APlayerStart> It(&World); It; ++It) Starts.Add(*It);
 	// 毎回同じ場所を選ぶよう、名前の順に並べてから選ぶ。
@@ -203,7 +249,7 @@ void UTBBenchmark::BuildViews(UWorld& World)
 	if (Starts.IsEmpty())
 	{
 		const APlayerController* PC = World.GetFirstPlayerController();
-		if (const APawn* Pawn = PC ? PC->GetPawn() : nullptr) Spots.Add(Pawn->GetActorTransform());
+		if (const APawn* Pawn = PC ? PC->GetPawn() : nullptr) Spots.Add(Feet(*Pawn));
 	}
 	else
 	{
@@ -227,20 +273,9 @@ void UTBBenchmark::BuildViews(UWorld& World)
 			}
 			Chosen.Add(Farthest);
 		}
-		for (const APlayerStart* Start : Chosen) Spots.Add(Start->GetActorTransform());
+		for (const APlayerStart* Start : Chosen) Spots.Add(Feet(*Start));
 	}
-
-	for (int32 Spot = 0; Spot < Spots.Num(); ++Spot)
-	{
-		for (int32 Direction = 0; Direction < Directions; ++Direction)
-		{
-			FView& View = Views.AddDefaulted_GetRef();
-			View.Location = Spots[Spot].GetLocation() + FVector(0., 0., EyeHeight);
-			View.Rotation = FRotator(ViewPitch, Spots[Spot].Rotator().Yaw + 360. / Directions * Direction, 0.);
-			View.Spot = Spot + 1;
-			View.Direction = Direction;
-		}
-	}
+	return Spots;
 }
 
 void UTBBenchmark::BeginView(int32 Index)
@@ -249,11 +284,20 @@ void UTBBenchmark::BeginView(int32 Index)
 	// UI はあとから足されることがあるので、視点を移すたびに消す（暖機の間なので記録には入らない）。
 	UWidgetLayoutLibrary::RemoveAllWidgets(TargetWorld.Get());
 	HoldView();
-	// どこを測ったか後で見られるよう、記録の前（暖機の間）に1枚撮る。
-	const FView& View = Views[Index];
-	FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("%s_spot%d_dir%d.png"), *OutputStem, View.Spot, View.Direction), false, false);
+	bShotTaken = false;
 	Step = EStep::Warmup;
 	StepStarted = FPlatformTime::Seconds();
+}
+
+void UTBBenchmark::TakeShot()
+{
+	// どこを測ったか後で見られるよう、記録の前（暖機の間）に1枚撮る。
+	// 視点を移したフレームは、カメラがもう前の視点で決まっているので、少し待ってから撮る。
+	if (bShotTaken) return;
+	bShotTaken = true;
+	const FView& View = Views[Current];
+	FScreenshotRequest::RequestScreenshot(
+	    FString::Printf(TEXT("%s_spot%d_dir%d_%s.png"), *OutputStem, View.Spot, View.Direction, EyeName(View.bToy)), false, false);
 }
 
 void UTBBenchmark::HoldView()
@@ -290,20 +334,25 @@ void UTBBenchmark::Finish()
 {
 	const FString Map = MapNameOf(*TargetWorld.Get());
 	FString Summary = Describe(*TargetWorld.Get());
-	Summary += TEXT("Map,Spot,Direction,Samples,FrameMedian,FrameP95,Game,Render,RHI,GPU,Bound,Hitches\n");
-	FString Frames = TEXT("Spot,Direction,Frame,Game,Render,RHI,GPU\n");
-	TArray<FSample> All;
+	Summary += TEXT("Map,Spot,Direction,Eye,Samples,FrameMedian,FrameP95,Game,Render,RHI,GPU,Bound,Hitches\n");
+	FString Frames = TEXT("Spot,Direction,Eye,Frame,Game,Render,RHI,GPU\n");
+	TArray<FSample> All, Humans, Toys;
 	for (const FView& View : Views)
 	{
-		Summary += Summarize(View.Samples, FString::Printf(TEXT("%s,%d,%d"), *Map, View.Spot, View.Direction));
+		const TCHAR* Eye = EyeName(View.bToy);
+		Summary += Summarize(View.Samples, FString::Printf(TEXT("%s,%d,%d,%s"), *Map, View.Spot, View.Direction, Eye));
 		for (const FSample& Sample : View.Samples)
-			Frames += FString::Printf(TEXT("%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f\n"), View.Spot, View.Direction, Sample.Frame, Sample.Game, Sample.Render,
-			                          Sample.RHI, Sample.GPU);
+			Frames += FString::Printf(TEXT("%d,%d,%s,%.2f,%.2f,%.2f,%.2f,%.2f\n"), View.Spot, View.Direction, Eye, Sample.Frame, Sample.Game,
+			                          Sample.Render, Sample.RHI, Sample.GPU);
 		All.Append(View.Samples);
+		(View.bToy ? Toys : Humans).Append(View.Samples);
 	}
-	// Spot 0 はマップ全体。
-	const FString Whole = Summarize(All, FString::Printf(TEXT("%s,0,-1"), *Map));
+	// Spot 0 はマップ全体。目の高さごとと、両方まとめた行。
+	Summary += Summarize(Humans, FString::Printf(TEXT("%s,0,-1,%s"), *Map, EyeName(false)));
+	Summary += Summarize(Toys, FString::Printf(TEXT("%s,0,-1,%s"), *Map, EyeName(true)));
+	const FString Whole = Summarize(All, FString::Printf(TEXT("%s,0,-1,All"), *Map));
 	Summary += Whole;
+	Summary += DescribeMemory();
 
 	const bool bSaved = FFileHelper::SaveStringToFile(Summary, *(OutputStem + TEXT(".csv")), FFileHelper::EEncodingOptions::ForceUTF8) &&
 	                    FFileHelper::SaveStringToFile(Frames, *(OutputStem + TEXT("_frames.csv")));
@@ -326,7 +375,7 @@ void UTBBenchmark::Restore()
 {
 	// 記録の途中で止めたときも、Insights の区間を閉じる。
 	if (bRegionOpen && Views.IsValidIndex(Current))
-		TRACE_END_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction));
+		TRACE_END_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction, Views[Current].bToy));
 	bRegionOpen = false;
 	RestoreSettings();
 	if (UTBBenchCameraModifier* Override = Modifier.Get(); Override && Override->GetOwner())
@@ -385,6 +434,18 @@ FString UTBBenchmark::Describe(const UWorld& World) const
 	    *GRHIAdapterName, Size.X, Size.Y, *CVar(TEXT("r.ScreenPercentage.Default")), Quality.ViewDistanceQuality, Quality.ShadowQuality,
 	    Quality.GlobalIlluminationQuality, Quality.ReflectionQuality, Quality.PostProcessQuality, Quality.TextureQuality, Quality.EffectsQuality,
 	    Quality.FoliageQuality, SecondsPerView, WarmupSeconds, HitchMilliseconds);
+}
+
+FString UTBBenchmark::DescribeMemory()
+{
+	// 全視点を回り終えた時点の値。テクスチャは Windows の VRAM（8GB）に効く。Mac はメモリが共有なので参考。
+	constexpr double MB = 1024. * 1024.;
+	FTextureMemoryStats Texture;
+	RHIGetTextureMemoryStats(Texture);
+	const FPlatformMemoryStats Process = FPlatformMemory::GetStats();
+	return FString::Printf(TEXT("# Memory TextureStreamingMB=%.0f TextureOtherMB=%.0f TexturePoolMB=%.0f DedicatedVideoMB=%.0f ProcessMB=%.0f\n"),
+	                       Texture.StreamingMemorySize / MB, Texture.NonStreamingMemorySize / MB, Texture.TexturePoolSize / MB,
+	                       Texture.DedicatedVideoMemory / MB, Process.UsedPhysical / MB);
 }
 
 FString UTBBenchmark::Summarize(const TArray<FSample>& Samples, const FString& Prefix)

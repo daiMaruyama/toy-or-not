@@ -93,7 +93,8 @@ void ATBCharacter::ApplyComfortBody(bool Toy)
 		GetCapsuleComponent()->SetCapsuleSize(Toy ? TBCharacterGeometry::ToyRadius : TBCharacterGeometry::HumanRadius,
 		                                      Toy ? TBCharacterGeometry::ToyHalfHeight : (bIsCrouched ? TBCharacterGeometry::HumanCrouchedHalfHeight : TBCharacterGeometry::HumanHalfHeight));
 	}
-	BaseEyeHeight = Toy ? 7.f * TBToyPresentation::SizeScale : (bIsCrouched ? 26.f : 42.f);
+	BaseEyeHeight = Toy ? TBCharacterGeometry::ToyEyeHeight
+	                    : (bIsCrouched ? TBCharacterGeometry::HumanCrouchedEyeHeight : TBCharacterGeometry::HumanEyeHeight);
 	Camera->SetRelativeLocation(FVector(0, 0, BaseEyeHeight));
 }
 
