@@ -113,7 +113,7 @@ public:
 	ETBResultStyle ResultStyle = ETBResultStyle::None;
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	double ResultStartTime = 0;
-	// 車とふたの演出で映すカメラの位置。サーバーが決めて送る。
+	// サーバーが決める撮影基準。車とふたではカメラの姿勢、絵本と全員収納では床の基準位置・向き。
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	FTransform ResultShot;
 	UPROPERTY(Replicated)

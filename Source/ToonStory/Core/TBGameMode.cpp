@@ -1294,7 +1294,7 @@ void ATBGameMode::Tick(float DeltaSeconds)
 		if (!bResultPlaced && Result->ResultElapsed() >= PlaceAt)
 			PlaceResults();
 		if (bGarden && bResultPlaced) DismountGardenPassengers();
-		if (Result->EndTime <= 0) // A failed placement can also enter Aborted.
+		if (Result->EndTime <= 0) // 配置に失敗して試合が中断された場合も、ロビーへ戻る時間を設定する。
 		{
 			Result->EndTime = Result->GetServerWorldTimeSeconds() + ResultDurationSeconds;
 			Result->ForceNetUpdate();
@@ -1392,7 +1392,7 @@ bool ATBGameMode::StartEscapePhase()
 	const float Configured = TB::Rules().Match.EscapeMinimumRemainingSeconds;
 	const float Minimum = FMath::IsFinite(Configured) ? FMath::Max(0.f, Configured) : 30.f;
 	Match->EndTime = FMath::Max(Match->EndTime, Match->GetServerWorldTimeSeconds() + Minimum);
-	// 点火中に歩道を先読みし、脱出が始まるまで屋外は読み込まない。
+	// 車の点火に合わせて前庭を先読みし、出口に着くまでの時間を読み込みに使う。
 	TActorIterator<ATBEscapeExit> Gate(GetWorld());
 	if (Gate) PrepareGarden(*Gate);
 	Match->Ignition.Vehicle = *Vehicle;
@@ -1564,7 +1564,7 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 	State->ForceNetUpdate();
 }
 
-// 覆いきった瞬間に呼ぶ。脱出した子を車から降ろして出口の前に並べ、車をその後ろに止める。
+// 演出ごとに決まったタイミングで、勝者と車を自由時間の開始位置に配置する。
 void ATBGameMode::PlaceResults()
 {
 	auto* State = TB::GS(GetWorld());

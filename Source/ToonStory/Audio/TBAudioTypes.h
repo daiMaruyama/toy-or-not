@@ -8,12 +8,12 @@ enum class ETBMusicState : uint8
 	None, Title, Lobby, Match, Results, Story
 };
 
+// 保存済みアセットの番号を保つため、効果音の種類は末尾に追加する。
 UENUM(BlueprintType)
 enum class ETBSoundEvent : uint8
 {
 	UIClick, Ready, MatchStart, Victory, Defeat, Pickup, Capture, Store,
 	RescueComplete, Frozen, Thawed, Footstep, Jump, Land, RescueLoop, StoreLoop,
-	// Append new events to preserve existing serialized enum values.
 	HumanFootstep, UIHover, UIBack, UIError, UIChange, Unready, LobbyJoin, LobbyLeave,
 	TeamNotice, CaptureHard, CarryLift, CarryDrop, HumanLand, StoreCancel, RescueCancel,
 	TVButton, TVChannel, TVPowerOn, TVPowerOff, TVGlitch, TimeTick, JingleAlternate,

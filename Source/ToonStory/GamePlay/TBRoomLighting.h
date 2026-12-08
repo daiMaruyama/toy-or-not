@@ -31,7 +31,7 @@ public:
 	void SetLightsOn(bool bOn);
 	void ResetLighting();
 	static void TurnOnAll(UWorld* World);
-	/** Limit the reach of the reviewed fixtures when their authored stage is loaded. */
+	/** 家具のおうちとDemo+の読み込み時に、対象の照明の照射範囲を調整する。 */
 	static void ApplyStageLightRanges(ULevel& Level);
 	bool Contains(const FVector& Position) const;
 	// Overlapping volumes use the most restrictive rule: a lit room always wins.

@@ -153,7 +153,7 @@ private:
 	bool bResultCut = false;
 	bool bResultRevealed = false;
 	FTBGardenView GardenView;
-	// 車の演出で次のカット（歩道、または通常の降車位置）をこの端末で映せるようになった時刻。
+	// 室内の車演出で降車後の配置が届いたか、待機上限に達した時点の決着からの経過秒。
 	float ResultPlacedAt = -1.f;
 	bool IsCarResultPlacedHere(const class ATBGameState& State) const;
 	friend class FTBResultViewTest;

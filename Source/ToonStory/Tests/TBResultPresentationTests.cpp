@@ -155,7 +155,7 @@ static void WaitForRecordedResult(FAutomationTestBase& Test, ATBGameState* State
 	}));
 }
 
-// 決着からリザルトの画面まで。車で脱出したら車の演出と並べ直し、人間の勝ちはふた。演出がないときは直接リザルトへ。
+// 決着から自由時間まで、演出の選択と勝者・観戦者の操作権を確認する。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBResultPresentationTest, "ToonStory.Results.Presentation",
                                  EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBResultPresentationTest::RunTest(const FString&)
@@ -392,6 +392,50 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	Mode->ResetStageInteractions();
 	return true;
 }
+// 生成したローカルプレイヤーだけを片付ける。準備失敗や途中終了でも元の画面分割に戻す。
+struct FReviewPlayers
+{
+	explicit FReviewPlayers(UGameViewportClient& InViewport)
+	    : Viewport(&InViewport), Instance(InViewport.GetWorld()->GetGameInstance()),
+	      Layout(InViewport.SplitscreenInfo), bDisabled(InViewport.IsSplitscreenForceDisabled()) {}
+
+	ATBController* Add()
+	{
+		FString Error;
+		ULocalPlayer* Local = Instance->CreateLocalPlayer(INDEX_NONE, Error, true);
+		if (!Local) return nullptr;
+		Created.Add(Local);
+		return Cast<ATBController>(Local->PlayerController);
+	}
+
+	~FReviewPlayers() { Restore(); }
+	void Restore()
+	{
+		if (Instance.IsValid())
+			for (const auto& Local : Created)
+				if (Local.IsValid() && Instance->GetLocalPlayers().Contains(Local.Get()))
+				{
+					if (auto* Controller = Local->PlayerController.Get())
+						UGameplayStatics::RemovePlayer(Controller, true);
+					else
+						Instance->RemoveLocalPlayer(Local.Get());
+				}
+		Created.Reset();
+		if (Viewport.IsValid())
+		{
+			Viewport->SplitscreenInfo = Layout;
+			Viewport->SetForceDisableSplitscreen(bDisabled);
+			Viewport->LayoutPlayers();
+			Viewport.Reset();
+		}
+	}
+	TWeakObjectPtr<UGameViewportClient> Viewport;
+	TWeakObjectPtr<UGameInstance> Instance;
+	TArray<FSplitscreenData> Layout;
+	TArray<TWeakObjectPtr<ULocalPlayer>> Created;
+	bool bDisabled;
+};
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPictureBookReview, "ToonStory.PictureBook.OnStage",
 	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBPictureBookReview::RunTest(const FString&)
@@ -406,12 +450,15 @@ bool FTBPictureBookReview::RunTest(const FString&)
 	auto* PC = Cast<ATBController>(World->GetFirstPlayerController());
 	auto* Pawn = PC ? PC->GetPawn<ATBCharacter>() : nullptr;
 	if (!State || !Mode || !Pawn || !Pawn->TBPS()) return false;
-	auto* Other = FParse::Param(FCommandLine::Get(), TEXT("PictureBookSplit")) ?
-	    Cast<ATBController>(UGameplayStatics::CreatePlayer(World, -1, true)) : nullptr;
+	const auto* Room = TB::BookShot::FindRoom(World);
+	if (!TestNotNull(TEXT("The playable stage has a table and a celebration floor"), Room)) return false;
 	auto* GameViewport = CastChecked<UTBGameViewportClient>(World->GetGameViewport());
+	const bool Split = FParse::Param(FCommandLine::Get(), TEXT("PictureBookSplit"));
+	TSharedPtr<FReviewPlayers> Players;
+	if (Split) Players = MakeShared<FReviewPlayers>(*GameViewport);
+	auto* Other = Players ? Players->Add() : nullptr;
+	if (Split && (!Other || !Other->GetPawn<ATBCharacter>() || !Other->GetPawn<ATBCharacter>()->TBPS())) return false;
 	const bool HideHUD = FParse::Param(FCommandLine::Get(), TEXT("PictureBookHideHUD")) && !GameViewport->IsUIHidden();
-	if (FParse::Param(FCommandLine::Get(), TEXT("PictureBookSplit")) &&
-	    (!Other || !Other->GetPawn<ATBCharacter>() || !Other->GetPawn<ATBCharacter>()->TBPS())) return false;
 	TBTest::BeginPlaying(*State);
 	Pawn->TBPS()->Team = ETBTeam::Human;
 	++State->HidePreparation.Round;
@@ -466,6 +513,14 @@ bool FTBPictureBookReview::RunTest(const FString&)
 			auto* First = Cast<ATBHUD>(PC->GetHUD());
 			auto* Second = Cast<ATBHUD>(Other->GetHUD());
 			if (!TestTrue(TEXT("Each local HUD has a printed page"), First && Second && First->BookPicture && Second->BookPicture && First->BookCamera.IsValid() && Second->BookCamera.IsValid() && First->BookCamera->PrintedPage() && Second->BookCamera->PrintedPage())) return true;
+			for (auto* Viewer : {PC, Other})
+			{
+				const auto* Book = Cast<ATBHUD>(Viewer->GetHUD())->BookCamera.Get();
+				TestTrue(TEXT("Each split view looks through its own book camera"), Viewer->GetViewTarget() == Book);
+				for (const auto* Part : TInlineComponentArray<UStaticMeshComponent*>(Book))
+					if (Part->GetStaticMesh() && Part->IsVisible())
+						TestTrue(FString::Printf(TEXT("Book mesh %s is private to that view"), *Part->GetName()), Part->bOnlyOwnerSee);
+			}
 			if (FParse::Param(FCommandLine::Get(), TEXT("PictureBookFallback")))
 			{
 				TestTrue(TEXT("Both printed pages keep the same default photo after subsequent valid frames"),
@@ -493,8 +548,6 @@ bool FTBPictureBookReview::RunTest(const FString&)
 			return true;
 		}));
 	}
-	const auto* Room = TB::BookShot::FindRoom(World);
-	if (!TestNotNull(TEXT("The playable stage has a table and a celebration floor"), Room)) return false;
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
 	{
 		if (State->ResultElapsed() < 1.f) return false;
@@ -591,10 +644,11 @@ bool FTBPictureBookReview::RunTest(const FString&)
 	}
 	if (Other)
 	{
-		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, Other]()
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Source = TWeakObjectPtr<ATBGameState>(State), Players]()
 		{
-			if (State->ResultElapsed() < ATBGameState::BookSeconds() + 9.9f && State->Phase == ETBPhase::Results) return false;
-			UGameplayStatics::RemovePlayer(Other, true);
+			if (Source.IsValid() && !Source->bTravelPending && !Source->IsLobbyReturnStopped() &&
+			    Source->Phase == ETBPhase::Results && Source->ResultElapsed() < ATBGameState::BookSeconds() + 9.9f) return false;
+			Players->Restore();
 			return true;
 		}));
 	}
@@ -1104,45 +1158,6 @@ static int32 CountDoorSounds(UWorld& World, const USoundBase& Sound)
 	Fence.Wait();
 	return Count;
 }
-
-// 生成したローカルプレイヤーだけを片付ける。準備失敗や途中終了でも元の画面分割に戻す。
-struct FReviewPlayers
-{
-	explicit FReviewPlayers(UGameViewportClient& InViewport)
-	    : Viewport(&InViewport), Instance(InViewport.GetWorld()->GetGameInstance()),
-	      Layout(InViewport.SplitscreenInfo), bDisabled(InViewport.IsSplitscreenForceDisabled()) {}
-
-	ATBController* Add()
-	{
-		FString Error;
-		ULocalPlayer* Local = Instance->CreateLocalPlayer(INDEX_NONE, Error, true);
-		if (!Local) return nullptr;
-		Created.Add(Local);
-		return Cast<ATBController>(Local->PlayerController);
-	}
-
-	~FReviewPlayers() { Restore(); }
-	void Restore()
-	{
-		if (Instance.IsValid())
-			for (const auto& Local : Created)
-				if (Local.IsValid() && Instance->GetLocalPlayers().Contains(Local.Get()))
-					Instance->RemoveLocalPlayer(Local.Get());
-		Created.Reset();
-		if (Viewport.IsValid())
-		{
-			Viewport->SplitscreenInfo = Layout;
-			Viewport->SetForceDisableSplitscreen(bDisabled);
-			Viewport->LayoutPlayers();
-			Viewport.Reset();
-		}
-	}
-	TWeakObjectPtr<UGameViewportClient> Viewport;
-	TWeakObjectPtr<UGameInstance> Instance;
-	TArray<FSplitscreenData> Layout;
-	TArray<TWeakObjectPtr<ULocalPlayer>> Created;
-	bool bDisabled;
-};
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPeekHandoffReview, "ToonStory.Entrance.PeekHandoff",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)

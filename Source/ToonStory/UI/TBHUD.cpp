@@ -281,7 +281,7 @@ void ATBHUD::UpdateMenusForPhase(const ATBGameState& State, const ATBController&
 	}
 }
 
-// HUDは状態の表示だけを行う。勝敗や取得の判定はサーバー側で行う。
+// サーバーから届いた試合状態に合わせて、各プレイヤーのHUDを描く。
 void ATBHUD::DrawHUD()
 {
 	Super::DrawHUD();

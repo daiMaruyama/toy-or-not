@@ -465,7 +465,7 @@ void ATBController::UpdateScreenTransition()
 				FVector Location; FRotator Rotation;
 				using namespace TB::EntranceShot;
 				const float Seconds = Time(State->HideProgress());
-				// 扉が閉じてから、残りの準備時間で各プレイヤーの視点へ戻す。
+				// 扉のカットの終盤から、準備時間の終わりにかけて本人の視点へ戻す。
 				const float Blend = FMath::SmoothStep(HandoffStart, AuthoredSeconds, Seconds);
 				if (GetPawn() && Entrance->CameraPose(FMath::SmoothStep(ApproachStart, ApproachEnd, Seconds), Location, Rotation))
 				{

@@ -43,7 +43,7 @@ namespace TB::BookShot
 	}
 }
 
-// カメラときらめきは、同じ床の目印を基準にする。
+// 小物が消える瞬間に同じ位置できらめくよう、片付けの時刻を共有する。
 namespace TB::TidyShot
 {
 	inline constexpr float PanStart = .2f, PanEnd = 6.15f, FreeTimeStart = 8.f;

@@ -55,7 +55,6 @@ public:
 private:
 	void ReturnFinishedMatchToLobby();
 	int32 LobbyReturnFailures = 0;
-	// リザルトへの切り替え演出。決着で流れを決め、覆いきる時刻に配置を変える。
 	void PrepareGarden(class ATBEscapeExit* Gate);
 	TWeakObjectPtr<class ATBGardenDrive> GardenStage;
 	void BeginResultPresentation(ETBResultStyle Style);

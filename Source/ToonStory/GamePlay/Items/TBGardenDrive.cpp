@@ -90,7 +90,7 @@ ATBGardenDrive::ATBGardenDrive()
 
 FTransform ATBGardenDrive::RoadPose(float Elapsed) const
 {
-	// 走行中の車を画面に入れ、芝生の横でゆっくり止める。
+	// 芝生に沿って進み、停車位置に近づくほど減速する。
 	const double A = FMath::Clamp(Elapsed / ParkTime, 0.f, 1.f);
 	const double Remaining = (1. - A) * (1. - A * A);
 	const FVector Point = Parking + FVector(Travel * Remaining, 12. * Remaining * Remaining, 0.);
@@ -128,7 +128,7 @@ void ATBGardenDrive::BeginPlay()
 {
 	Super::BeginPlay();
 	bool bSuccess = false;
-	// サーバーとクライアントが同じレベルの表示状態を共有できるよう名前を固定する。
+	// サーバーとクライアントで同じレベルを識別できるよう、インスタンス名をそろえる。
 	const FString InstanceName(TEXT("TB_GardenExit_Instance"));
 	ULevelStreamingDynamic::FLoadLevelInstanceParams Params(GetWorld(), TEXT("/Game/Maps/GardenExit/TB_MapleFrontWalk"), GetActorTransform());
 	Params.OptionalLevelNameOverride = &InstanceName;

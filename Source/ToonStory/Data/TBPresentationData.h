@@ -208,7 +208,7 @@ class TOONSTORY_API UTBPresentationData : public UDataAsset
 {
 	GENERATED_BODY()
 public:
-	/** ロビーのステージIDごとの撮影位置。パンときらめきは同じ基準を使う。 */
+	/** ステージごとの撮影位置の初期値。マップ上に目印がある項目は、その位置を優先する。 */
 	UPROPERTY(EditAnywhere, Category = "リザルト", meta = (DisplayName = "ステージ別の撮影位置"))
 	TMap<int32, FTBStageFraming> StageFraming;
 	UPROPERTY(EditAnywhere, Category = "リザルト", meta = (DisplayName = "時間切れの本"))

@@ -29,7 +29,7 @@ public:
 	void SetDrivingInput(ATBCharacter* Toy, FVector2D Input);
 	/** リザルトの演出で、決着の時刻からCover秒かけてToへ走らせる。操作は受け付けない */
 	void StartResultDrive(const FVector& To, double StartTime, float CoverSeconds);
-	/** 演出を終えて、乗っている子を降ろしてWhereに止める */
+	/** 指定位置に停車する。前庭では乗員を車に残し、停車後に順に降ろす。 */
 	void ParkForResults(const FTransform& Where, bool bReleasePassengers = true);
 	void ReleasePassengers();
 	/** リザルトの演出で走っている途中（まだ止めていない） */
@@ -62,7 +62,7 @@ private:
 	void OnRep_OutdoorScale();
 	void EnterOutdoorScale();
 	void ApplyGardenPose(const FTransform& Pose);
-	// The shot and the decorative lamps share an origin at the parked mesh's center.
+	// 点火カメラと飾りのライトは、停車中の車体メッシュの中心を基準にする。
 	FVector ParkedMeshLocation;
 	FVector ShotCenter;
 	UPROPERTY()

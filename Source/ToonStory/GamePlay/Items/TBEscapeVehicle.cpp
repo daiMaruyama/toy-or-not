@@ -191,7 +191,7 @@ bool ATBEscapeVehicle::LeaveAt(ATBCharacter* Toy, const FVector& Destination)
 	Passengers.Remove(Toy);
 	Toy->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 	Toy->GetRootComponent()->SetUsingAbsoluteScale(false);
-	Toy->SetBase(static_cast<UPrimitiveComponent*>(nullptr));
+	Toy->SetBase(static_cast<FMovementBaseInterfaceData*>(nullptr));
 	Toy->GetCharacterMovement()->StopMovementImmediately();
 	Toy->SetActorLocation(Destination, false, nullptr, ETeleportType::TeleportPhysics);
 	Toy->EscapeVehicle = nullptr;
@@ -344,7 +344,7 @@ void ATBEscapeVehicle::ReleasePassengers()
 				Toy->VehicleExitStarted = -1;
 				Toy->SetActorHiddenInGame(false);
 				Toy->SetActorEnableCollision(true);
-				// Restoring collision inside the boarding area can trigger a synchronous overlap.
+				// 乗車範囲で当たり判定を戻すと、その場で重なり通知が発生することがある。
 				Toy->EscapeVehicle = nullptr;
 				Toy->ApplyState();
 				Toy->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
