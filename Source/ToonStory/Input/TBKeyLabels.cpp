@@ -227,18 +227,3 @@ FString TB::ExpandKeyTokens(const APlayerController* PC, const FString& Text)
 	}
 	return Result + Text.Mid(Pos);
 }
-
-FString TB::MatchHintText(const APlayerController* PC, bool bHuman)
-{
-	const FString Move = MoveKeysLabel(PC), Jump = KeyLabel(PC, Keys::Jump);
-	if (bHuman)
-	{
-		return FText::Format(TBText::Get(TEXT("Keys.HumanHint")), FText::FromString(Move),
-		    FText::FromString(KeyLabel(PC, Keys::HumanCrouch)), FText::FromString(Jump),
-		    FText::FromString(KeyLabel(PC, Keys::HumanInteract)), FText::FromString(KeyLabel(PC, Keys::HumanDrop))).ToString();
-	}
-	return FText::Format(TBText::Get(TEXT("Keys.ToyHint")), FText::FromString(Move),
-	    FText::FromString(KeyLabel(PC, Keys::ToySprint)), FText::FromString(Jump),
-	    FText::FromString(KeyLabel(PC, Keys::ToyInteract)), FText::FromString(KeyLabel(PC, Keys::ToyPush)),
-	    FText::FromString(KeyLabel(PC, Keys::ToyTaunt))).ToString();
-}

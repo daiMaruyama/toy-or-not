@@ -93,6 +93,4 @@ namespace TB
 	TOONSTORY_API FString KeyLabel(const APlayerController* PC, FName MappingName);
 	/** 移動の4つをまとめた表示。4つとも1文字ならWASDのようにつなげ、そうでなければ/で区切る。全部引けなければ「?」。 */
 	TOONSTORY_API FString MoveKeysLabel(const APlayerController* PC);
-	/** 試合中の画面の下に出す操作ヒント。人間と人形で出す行が違う。 */
-	TOONSTORY_API FString MatchHintText(const APlayerController* PC, bool bHuman);
 }

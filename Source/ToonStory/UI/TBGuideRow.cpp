@@ -6,12 +6,13 @@
 
 namespace TB::Guide::Tags
 {
-	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Carrying, "TB.Guide.State.Carrying", "おもちゃを運んでいる（人間）");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Carrying, "TB.Guide.State.Carrying", "おもちゃか道具を持っていて、おろせる（人間）");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(CanInteract, "TB.Guide.State.CanInteract", "Eで操作できる相手がいる、または運んでいる（人間）");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(BoxHasToy, "TB.Guide.State.BoxHasToy", "箱に入れられたおもちゃがいる");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Host, "TB.Guide.State.Host", "自分がホスト");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(PushToTalk, "TB.Guide.State.PushToTalk", "V を押している間だけ話す設定（オープンマイクではない）");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(CanSwitchView, "TB.Guide.State.CanSwitchView", "結果の観戦で、切り替え先の勝者がいる");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(CarryingItem, "TB.Guide.State.CarryingItem", "道具を持っている（人間）");
 }
 
 TArray<FName> UTBGuideOptions::GetActions()
