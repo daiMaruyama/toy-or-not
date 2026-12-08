@@ -2,6 +2,7 @@
 
 #include "TBHUD.h"
 #include "Data/TBCinematicShots.h"
+#include "ToonStory.h"
 #include "UI/TBGameViewportClient.h"
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPlayers.h"
@@ -10,6 +11,15 @@
 #include "UI/TBHudBlackout.h"
 #include "UI/TBHudGazeShade.h"
 #include "UI/TBHudGuides.h"
+#include "UI/TBHudControls.h"
+#include "UI/TBGuideRow.h"
+#include "Audio/TBMicLevel.h"
+#include "Core/TBGameUserSettings.h"
+#include "Engine/DataTable.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
+#include "InputCoreTypes.h"
+#include "GameplayTagContainer.h"
 #include "UI/TBHudLobby.h"
 #include "UI/TBHudStagePicker.h"
 #include "UI/TBHudMatchCues.h"
@@ -21,6 +31,7 @@
 #include "TBOptionsMenu.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Character/TBCharacter.h"
+#include "GamePlay/Items/TBInteractionTarget.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
 #include "Core/TBController.h"
@@ -163,6 +174,8 @@ void ATBHUD::PostRender()
 	bLobbyWanted = false;
 	bStagePickerWanted = false;
 	bGuidesWanted = false;
+	bControlsWanted = false;
+	bLobbyControlsWanted = false;
 	bGazeShadeWanted = false;
 	Super::PostRender();
 	if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
@@ -175,6 +188,8 @@ void ATBHUD::PostRender()
 	if (LobbyWidget && !bLobbyWanted) LobbyWidget->Hide();
 	if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
 	if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
+	if (ControlsWidget && !bControlsWanted) ControlsWidget->Hide();
+	if (LobbyControlsWidget && !bLobbyControlsWanted) LobbyControlsWidget->Hide();
 	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
 }
 
@@ -299,6 +314,8 @@ void ATBHUD::DrawHUD()
 	if (State->Phase == ETBPhase::Lobby)
 	{
 		DrawLobby();
+		// ステージ設定の画面を開いている間は、ガイドを出さない。
+		if (!bLobbySettingsOpen && !bStagePickerOpen) DrawControls(*State, *PC);
 		return;
 	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted)
@@ -307,10 +324,13 @@ void ATBHUD::DrawHUD()
 			DrawTidySparkles(*State);
 		else
 			DrawResults(*State);
+		// 結果の札が出ているときだけ。
+		if (bResultsWanted) DrawControls(*State, *PC);
 	}
 	else
 	{
 		DrawMatch(*State, *PC);
+		DrawControls(*State, *PC);
 		if (PC->IsLeaveMenuOpen()) DrawPause();
 	}
 }
@@ -385,4 +405,95 @@ void ATBHUD::NotifyHitBoxBeginCursorOver(FName BoxName)
     Super::NotifyHitBoxBeginCursorOver(BoxName);
     if (auto* PC = GetOwningPlayerController())
         if (auto* Audio = PC->GetGameInstance()->GetSubsystem<UTBAudioSubsystem>()) Audio->PlaySoundEvent(ETBSoundEvent::UIHover);
+}
+
+// 今の場面と状態の札を集めて、WBP_HudControls に渡す。どの行を出すかは表（DT_HudGuide）が決める。
+void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Controller)
+{
+	FTBGuideContext Context;
+	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
+	auto* Character = Cast<ATBCharacter>(Controller.GetPawn());
+	if (MatchState.Phase == ETBPhase::Lobby)
+	{
+		Context.Scene = ETBGuideScene::Lobby;
+	}
+	else if (MatchState.Phase == ETBPhase::Results || MatchState.Phase == ETBPhase::Aborted)
+	{
+		Context.Scene = ETBGuideScene::Results;
+	}
+	else if (Player && Player->Team == ETBTeam::Human)
+	{
+		Context.Scene = ETBGuideScene::Human;
+	}
+	else if (Player && Player->Team == ETBTeam::Toy)
+	{
+		Context.Scene = Player->ToyState == ETBToyState::Boxed ? ETBGuideScene::Box : ETBGuideScene::Toy;
+	}
+	if (Context.Scene == ETBGuideScene::None) return;
+
+	if (Controller.HasAuthority()) Context.States.AddTag(TB::Guide::Tags::Host);
+	if (MatchState.BoxedCount > 0) Context.States.AddTag(TB::Guide::Tags::BoxHasToy);
+	if (Character && Context.Scene == ETBGuideScene::Human)
+	{
+		const bool bCarrying = Character->HasCarriedToy();
+		if (bCarrying) Context.States.AddTag(TB::Guide::Tags::Carrying);
+		if (bCarrying || HasInteractionTarget(*Character)) Context.States.AddTag(TB::Guide::Tags::CanInteract);
+	}
+	if (Context.Scene == ETBGuideScene::Results && Controller.IsResultShown() && Controller.ResultViewCandidates().Num() > 1)
+		Context.States.AddTag(TB::Guide::Tags::CanSwitchView);
+	Context.bTalking = Controller.IsTransmittingVoice();
+	Context.bOpenMic = Controller.IsOpenMic();
+	if (Context.bTalking) Context.VoiceLevel = TB::LocalMicLevel(Controller);
+	if (!Context.bOpenMic) Context.States.AddTag(TB::Guide::Tags::PushToTalk);
+	const auto* Settings = UTBGameUserSettings::Get();
+	Context.bHidden = Settings && Settings->IsGuideHidden();
+
+	// 表の読み込みが終わるまで（または表が無いとき）は出さない。
+	if (!GuideTable) return;
+	const bool bLobby = Context.Scene == ETBGuideScene::Lobby;
+	if (UTBHudControls* Controls = EnsureControlsWidget(bLobby))
+	{
+		Controls->Show(TB::Guide::Build(GuideTable, &Controller, Context));
+		(bLobby ? bLobbyControlsWanted : bControlsWanted) = true;
+	}
+}
+
+bool ATBHUD::HasInteractionTarget(ATBCharacter& Character)
+{
+	constexpr double CheckInterval = 0.1;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now >= NextTargetCheck)
+	{
+		NextTargetCheck = Now + CheckInterval;
+		bHasTarget = TB::FindInteractionTarget(&Character).Actor != nullptr;
+	}
+	return bHasTarget;
+}
+
+UTBHudControls* ATBHUD::EnsureControlsWidget(bool bLobby)
+{
+	TObjectPtr<UTBHudControls>& Widget = bLobby ? LobbyControlsWidget : ControlsWidget;
+	bool& bFailed = bLobby ? bLobbyControlsWidgetFailed : bControlsWidgetFailed;
+	if (Widget) return Widget;
+	if (bFailed) return nullptr;
+	Widget = UTBHudControls::Create(GetOwningPlayerController(), bLobby);
+	if (!Widget)
+	{
+		bFailed = true;
+		return nullptr;
+	}
+	Widget->AddToPlayerScreen();
+	return Widget;
+}
+
+// 操作ガイドの表（DT_HudGuide）。DrawControls で同期に読むとカクつくので、HUD ができたときに非同期で読み始める。
+void ATBHUD::LoadGuideTable()
+{
+	const FSoftObjectPath Path(TEXT("/Game/UI/Guide/DT_HudGuide.DT_HudGuide"));
+	GuideTableHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Path,
+	    FStreamableDelegate::CreateWeakLambda(this, [this, Path]()
+	    {
+		    GuideTable = Cast<UDataTable>(Path.ResolveObject());
+		    if (!GuideTable) UE_LOG(LogToonStory, Log, TEXT("%s が読めないので、操作ガイドを出さない"), *Path.ToString());
+	    }));
 }

@@ -33,6 +33,9 @@ struct FTBHudLobbyView
 	int32 Players = 0;
 	bool bHost = false;
 	bool bCanStart = false;
+	// ボタンの札に出すキー。今の割り当てから出す。
+	FString ReadyKey;
+	FString StartKey;
 	FString Notice;
 };
 
@@ -132,6 +135,13 @@ private:
 	TObjectPtr<UTextBlock> ReadyLabel;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UWidget> ReadyDotOn;
+	// 準備と開始のキーの札。開始の札は開始ボタンと一緒に出し入れする。
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UTextBlock> ReadyKeyText;
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UWidget> StartKeyCap;
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UTextBlock> StartKeyText;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UWidget> ReadyDotOff;
 	UPROPERTY(Transient, meta = (BindWidget))

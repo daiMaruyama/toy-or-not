@@ -35,7 +35,7 @@ namespace
 
 const TArray<FName>& TB::Keys::All()
 {
-	static const TArray<FName> Names = {MoveForward, MoveBack, MoveLeft, MoveRight, Jump, PushToTalk, EmoteWave, EmoteCheer, EmoteDance, EmoteSurprise, EmoteHairDisappear, HumanCrouch, HumanInteract,
+	static const TArray<FName> Names = {MoveForward, MoveBack, MoveLeft, MoveRight, Jump, PushToTalk, EmoteWave, EmoteCheer, EmoteDance, EmoteSurprise, EmoteHairDisappear, GuideToggle, HumanCrouch, HumanInteract,
 	                                    HumanDrop, HumanGaze, ToyFall, ToySprint, ToyInteract, ToyPush, ToyTaunt, LobbyReady, LobbyStart, ResultsNext};
 	return Names;
 }
@@ -56,7 +56,8 @@ const TArray<TB::FKeySection>& TB::KeySections()
 	      {Keys::EmoteWave, TBText::String(TEXT("Keys.Action.Common_EmoteWave"))},
 	      {Keys::EmoteCheer, TBText::String(TEXT("Keys.Action.Common_EmoteCheer"))},
 	      {Keys::EmoteDance, TBText::String(TEXT("Keys.Action.Common_EmoteDance"))},
-	      {Keys::EmoteSurprise, TBText::String(TEXT("Keys.Action.Common_EmoteSurprise"))}, {Keys::EmoteHairDisappear, TBText::String(TEXT("Keys.Action.Common_EmoteHairDisappear"))}}},
+	      {Keys::EmoteSurprise, TBText::String(TEXT("Keys.Action.Common_EmoteSurprise"))}, {Keys::EmoteHairDisappear, TBText::String(TEXT("Keys.Action.Common_EmoteHairDisappear"))},
+	      {Keys::GuideToggle, TBText::String(TEXT("Keys.Action.Common_GuideToggle"))}}},
 	    {TBText::String(TEXT("Keys.Human")),
 	     {{Keys::HumanCrouch, TBText::String(TEXT("Keys.Action.Human_Crouch"))},
 	      {Keys::HumanInteract, TBText::String(TEXT("Keys.Action.Human_Interact"))},

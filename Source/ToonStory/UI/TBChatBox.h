@@ -102,11 +102,9 @@ private:
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UEditableText> Input;
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UButton> SendChatButton;
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> SendCaption;
-	// 入り口。閉じているとき（結果画面では小さい方）に出る。
+	// 入り口。閉じているときに出る（結果画面では出さない）。
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UButton> OpenChatButton;
 	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> OpenCaption;
-	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UButton> OpenChatCompactButton;
-	UPROPERTY(Transient, meta = (BindWidget)) TObjectPtr<UTextBlock> OpenCompactCaption;
 	// 履歴と同じ並び。
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTBChatLine>> LineWidgets;
