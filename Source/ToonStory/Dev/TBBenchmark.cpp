@@ -5,7 +5,8 @@
 #include "Character/TBCharacterGeometry.h"
 #include "Data/TBRuleData.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
-#include "Blueprint/WidgetLayoutLibrary.h"
+#include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Camera/PlayerCameraManager.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
@@ -295,8 +296,8 @@ TArray<FTransform> UTBBenchmark::PickSpots(UWorld& World)
 void UTBBenchmark::BeginView(int32 Index)
 {
 	Current = Index;
-	// UI はあとから足されることがあるので、視点を移すたびに消す（暖機の間なので記録には入らない）。
-	UWidgetLayoutLibrary::RemoveAllWidgets(TargetWorld.Get());
+	// UI はあとから足されることがあるので、視点を移すたびに隠す（暖機の間なので記録には入らない）。
+	HideWidgets();
 	HoldView();
 	bShotTaken = false;
 	Step = EStep::Warmup;
@@ -321,10 +322,17 @@ void UTBBenchmark::HoldView()
 	if (!PC || !PC->PlayerCameraManager || Views.IsEmpty()) return;
 	if (PC->MyHUD) PC->MyHUD->bShowHUD = false;
 	// 体の中から映さないよう、自分の画面にだけ映さない（相手の画面には出る）。出し直された体にも毎フレームかける。
-	if (APawn* Pawn = PC->GetPawn(); Pawn && !PC->HiddenActors.Contains(Pawn))
+	// 人間とおもちゃの見た目は子アクターで、HiddenActors は子アクターまでは隠さないので、一緒に足す。
+	if (APawn* Pawn = PC->GetPawn())
 	{
-		PC->HiddenActors.Add(Pawn);
-		HiddenPawns.Add(Pawn);
+		TArray<AActor*> Body{Pawn};
+		Pawn->GetAllChildActors(Body, true);
+		for (AActor* Part : Body)
+		{
+			if (PC->HiddenActors.Contains(Part)) continue;
+			PC->HiddenActors.Add(Part);
+			HiddenBodies.Add(Part);
+		}
 	}
 	UTBBenchCameraModifier* Override = Modifier.Get();
 	if (!Override || Override->GetOwner() != PC->PlayerCameraManager)
@@ -412,10 +420,32 @@ void UTBBenchmark::RestorePlayer()
 		PC->SetIgnoreMoveInput(false);
 		PC->SetIgnoreLookInput(false);
 		if (PC->MyHUD && Saved.bSaved) PC->MyHUD->bShowHUD = Saved.bShowHUD;
-		for (const TWeakObjectPtr<AActor>& Pawn : HiddenPawns) PC->HiddenActors.Remove(Pawn.Get());
+		for (const TWeakObjectPtr<AActor>& Part : HiddenBodies) PC->HiddenActors.Remove(Part.Get());
 	}
 	LockedPlayer.Reset();
-	HiddenPawns.Reset();
+	HiddenBodies.Reset();
+	RestoreWidgets();
+}
+
+void UTBBenchmark::HideWidgets()
+{
+	TArray<UUserWidget*> Found;
+	UWidgetBlueprintLibrary::GetAllWidgetsOfClass(TargetWorld.Get(), Found, UUserWidget::StaticClass(), true);
+	for (UUserWidget* Widget : Found)
+	{
+		if (!Widget->IsInViewport() || Widget->GetVisibility() == ESlateVisibility::Collapsed) continue;
+		HiddenWidgets.Add({Widget, uint8(Widget->GetVisibility())});
+		Widget->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
+void UTBBenchmark::RestoreWidgets()
+{
+	// 計測中にほかが見え方を変えたものは、そちらを優先してさわらない。
+	for (const FHiddenWidget& Hidden : HiddenWidgets)
+		if (UUserWidget* Widget = Hidden.Widget.Get(); Widget && Widget->GetVisibility() == ESlateVisibility::Collapsed)
+			Widget->SetVisibility(ESlateVisibility(Hidden.Visibility));
+	HiddenWidgets.Reset();
 }
 
 void UTBBenchmark::SaveSettings(const APlayerController* PC)

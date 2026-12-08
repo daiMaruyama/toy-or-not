@@ -96,11 +96,13 @@ private:
 	void TakeShot();
 	void Finish();
 	void Abort(const TCHAR* Reason);
-	// 設定・隠した体・操作を戻し、視点の上書きをやめて待機に戻る。消した UI は戻らない（マップを開き直す）。
+	// 設定・隠した体と UI・操作を戻し、視点の上書きをやめて待機に戻る。
 	void Restore();
 	void SaveSettings(const APlayerController* PC);
 	void RestoreSettings();
 	void RestorePlayer();
+	void HideWidgets();
+	void RestoreWidgets();
 	// 体（自分の画面だけ）と UI を隠し、視点を今の FView に合わせる。プレイヤーの出し直しやカメラの作り直しにも追いつく。
 	void HoldView();
 	static FSample ReadSample();
@@ -123,8 +125,15 @@ private:
 	FSavedSettings Saved;
 	// 操作を止めた相手。マップが切り替わっても同じ PlayerController が残るので、それを戻す。
 	TWeakObjectPtr<APlayerController> LockedPlayer;
-	// 自分の画面にだけ映さないようにした体（PlayerController の HiddenActors に足したもの）。
-	TArray<TWeakObjectPtr<AActor>> HiddenPawns;
+	// 自分の画面にだけ映さないようにした体と、その見た目の子アクター（PlayerController の HiddenActors に足したもの）。
+	TArray<TWeakObjectPtr<AActor>> HiddenBodies;
+	// 見えなくした UI と、その前の見え方（ESlateVisibility）。外さずに隠すので、終わったら元に戻せる。
+	struct FHiddenWidget
+	{
+		TWeakObjectPtr<class UUserWidget> Widget;
+		uint8 Visibility = 0;
+	};
+	TArray<FHiddenWidget> HiddenWidgets;
 	bool bRegionOpen = false;
 	bool bShotTaken = false;
 };
