@@ -155,7 +155,7 @@ bool FTBKeyLabelTest::RunTest(const FString& Parameters)
 	Remapper.Remap(TB::Keys::ToySprint, EKeys::G);
 	const FString HumanHint = TB::MatchHintText(PC, true);
 	const FString ToyHint = TB::MatchHintText(PC, false);
-	TestTrue(TEXT("Human hint follows Human_Interact"), HumanHint.Contains(TEXT("Y つかむ・収納")));
+	TestTrue(TEXT("Human hint follows Human_Interact"), HumanHint.Contains(TEXT("Y つかむ・しまう")));
 	TestTrue(TEXT("Toy hint keeps Toy_Interact"), ToyHint.Contains(TEXT("E 救助")));
 	TestTrue(TEXT("Human hint follows Human_Crouch"), HumanHint.Contains(TEXT("C しゃがむ")));
 	TestTrue(TEXT("Toy hint follows Toy_Sprint"), ToyHint.Contains(TEXT("G ダッシュ")));
