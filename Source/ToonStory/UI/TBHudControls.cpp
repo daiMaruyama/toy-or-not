@@ -2,6 +2,7 @@
 
 #include "UI/TBHudControls.h"
 #include "ToonStory.h"
+#include "Components/Image.h"
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
 #include "GameFramework/PlayerController.h"
@@ -49,8 +50,8 @@ UTBHudControls* UTBHudControls::Create(APlayerController* Owner, bool bLobby)
 void UTBHudControls::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-	bLayoutReady = RowClass && GuideTitleText && RowBox && HintKeyText && HintText && TalkingPanel && TalkingText &&
-	    WaveBox && EmotePanel && EmoteTitleText && EmoteBox;
+	bLayoutReady = RowClass && GuideTitleText && RowBox && HintKeyText && HintText && TalkKeyCap && TalkKeyText && TalkingText &&
+	    WaveBox && EmotePanel && EmoteTitleText && EmoteBox && GuidePanel && HiddenPanel && HiddenKeyText && HiddenText;
 	if (!bLayoutReady)
 	{
 		UE_LOG(LogToonStory, Error, TEXT("%s に、BindWidget の部品か RowClass が足りないので、操作ガイドを出さない"), *GetClass()->GetName());
@@ -81,8 +82,9 @@ void UTBHudControls::Show(const FTBGuideView& View)
 	if (!bLayoutReady) return;
 	SetGuideShown(this, true);
 	VoiceLevel = View.VoiceLevel;
+	const bool bRefresh = !bHasShown || !(Shown == View);
 	// 毎フレーム呼ばれるので、変わったときだけ入れ直す。言語やキーの割り当てが変われば、行の文字が変わって入れ直しになる。
-	if (!bHasShown || !(Shown == View))
+	if (bRefresh)
 	{
 		Shown = View;
 		bHasShown = true;
@@ -91,12 +93,28 @@ void UTBHudControls::Show(const FTBGuideView& View)
 		Fill(EmoteBox, View.Emotes, EmoteClass ? EmoteClass : RowClass);
 		SetGuideShown(EmotePanel, !View.Emotes.IsEmpty());
 		EmoteTitleText->SetText(TBText::Get(TEXT("Guide.Emote")));
-		HintKeyText->SetText(FText::FromString(TEXT("H")));
-		HintText->SetText(TBText::Get(View.bExpanded ? TEXT("Guide.HintBack") : TEXT("Guide.HintAll")));
-		// プッシュトゥトークは押している間だけ「話している」と波。オープンマイクは声の大きさが取れないので、波は出さず「マイク ON」をいつも出す。
-		TalkingText->SetText(TBText::Get(View.bOpenMic ? TEXT("Guide.MicOn") : TEXT("Guide.Talking")));
-		SetGuideShown(WaveBox, !View.bOpenMic);
-		SetGuideShown(TalkingPanel, View.bOpenMic || View.bTalking);
+		SetGuideShown(GuidePanel, !View.bHidden);
+		SetGuideShown(HiddenPanel, View.bHidden);
+		HintKeyText->SetText(FText::FromString(View.ToggleKey));
+		HintText->SetText(TBText::Get(TEXT("Guide.Hide")));
+		HiddenKeyText->SetText(FText::FromString(View.ToggleKey));
+		HiddenText->SetText(TBText::Get(TEXT("Guide.Show")));
+	}
+	UpdateMic(bRefresh);
+}
+
+// 声を送っていて、PTTなら押している間、オープンマイクなら音量が静かでないときに、波を話している色にする。
+void UTBHudControls::UpdateMic(bool bForce)
+{
+	const bool bNow = Shown.bTalking && (!Shown.bOpenMic || VoiceLevel.Get(0.f) > QuietLevel);
+	if (!bForce && bNow == bSpeaking) return;
+	bSpeaking = bNow;
+	SetGuideShown(TalkKeyCap, !Shown.bOpenMic);
+	TalkKeyText->SetText(FText::FromString(Shown.TalkKey));
+	TalkingText->SetText(TBText::Get(Shown.bOpenMic ? TEXT("Guide.OpenMic") : bSpeaking ? TEXT("Guide.Talking") : TEXT("Guide.PushToTalk")));
+	for (int32 Index = 0; Index < WaveBox->GetChildrenCount(); ++Index)
+	{
+		if (auto* Bar = Cast<UImage>(WaveBox->GetChildAt(Index))) Bar->SetColorAndOpacity(bSpeaking ? SpeakingColor : QuietColor);
 	}
 }
 
@@ -105,26 +123,27 @@ void UTBHudControls::Hide()
 	SetGuideShown(this, false);
 }
 
+// 約70msごとに今の音量を右端へ足して流す。音量が取れないときや声を送っていないときは、すぐ平らにする。
 void UTBHudControls::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
-	if (!bLayoutReady || !bHasShown || !Shown.bTalking || Shown.bOpenMic) return;
-	WaveTime += InDeltaTime;
-	AnimateWave();
-}
-
-// 棒の高さの倍率を入れる。本物の声の大きさが渡されていればそれ、無ければ一定の揺れ。
-void UTBHudControls::AnimateWave()
-{
+	if (!bLayoutReady || !bHasShown) return;
 	const int32 Count = WaveBox->GetChildrenCount();
+	WaveLevels.SetNumZeroed(Count);
+	const float Level = Shown.bTalking ? VoiceLevel.Get(0.f) : 0.f;
+	if (!Shown.bTalking || !VoiceLevel.IsSet())
+	{
+		for (float& Past : WaveLevels) Past = 0.f;
+	}
+	else if (Count > 0 && (WaveTime += InDeltaTime) >= .07f)
+	{
+		WaveTime = 0.f;
+		WaveLevels.RemoveAt(0);
+		WaveLevels.Add(Level > QuietLevel ? Level : 0.f);
+	}
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
-		float Level = VoiceLevel;
-		if (Level < 0.f)
-		{
-			const float Phase = WaveTime * 9.f + Index * 1.3f;
-			Level = .5f + .5f * FMath::Sin(Phase) * FMath::Sin(WaveTime * 3.1f + Index * .7f);
-		}
-		WaveBox->GetChildAt(Index)->SetRenderScale(FVector2D(1.f, FMath::Clamp(.15f + .85f * Level, .1f, 1.f)));
+		const float Scale = FMath::Lerp(QuietScale, 1.f, FMath::Pow(WaveLevels[Index], .8f));
+		WaveBox->GetChildAt(Index)->SetRenderScale(FVector2D(1.f, Scale));
 	}
 }

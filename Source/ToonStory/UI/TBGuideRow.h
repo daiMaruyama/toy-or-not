@@ -74,12 +74,9 @@ struct TOONSTORY_API FTBGuideRow : public FTableRowBase
 	/** 濃くする条件。この札があるときだけ濃く、無いときは薄く出す。空ならいつも濃い。条件は1つだけ（かつ・またはは無い）。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (Categories = "TB.Guide.State"))
 	FGameplayTag Condition;
-	/** 条件の札が無いとき、薄くせずに出さない（V の行：オープンマイクでは押しても何も変わらない）。条件が空なら無視。 */
+	/** 条件の札が無いとき、薄くせずに出さない。条件が空なら無視。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	bool bHideUnlessCondition = false;
-	/** H を押している間だけ出す */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-	bool bExpandedOnly = false;
 	/** 長押しの操作。「長押し」の小さな文字を添える。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	bool bHold = false;
@@ -111,29 +108,34 @@ struct TOONSTORY_API FTBGuideContext
 	ETBGuideScene Scene = ETBGuideScene::None;
 	// 今の状態の札。行の「濃くする条件」はここにあるかどうかで決まる。
 	FGameplayTagContainer States;
-	// H を押している間。
-	bool bExpanded = false;
+	// ガイドを消している（切り替えのキーの札だけ出す）。
+	bool bHidden = false;
 	// 声を送っている最中（ATBController の送信の結果）。
 	bool bTalking = false;
-	// オープンマイク（V を押さなくても常に送る）。声の大きさが取れないので、波は出さず「マイク ON」だけ出す。
+	// オープンマイク（V を押さなくても常に送る）。
 	bool bOpenMic = false;
-	// 0〜1 の本物の声の大きさ。まだ取れないので、負なら「揺れる動き」で代用する。
-	float VoiceLevel = -1.f;
+	// 自分のマイクの音量（0〜1）。取れないときは未設定。
+	TOptional<float> VoiceLevel;
 };
 
 struct TOONSTORY_API FTBGuideView
 {
 	TArray<FTBGuideLine> Lines;
 	TArray<FTBGuideLine> Emotes;
-	bool bExpanded = false;
+	bool bHidden = false;
+	// 消す・出すを切り替えるキー。今の割り当てから出す。
+	FString ToggleKey;
+	// 声の行に出す、話すキー。今の割り当てから出す。
+	FString TalkKey;
 	bool bTalking = false;
 	bool bOpenMic = false;
-	float VoiceLevel = -1.f;
+	TOptional<float> VoiceLevel;
 
+	// 音量は毎フレーム変わるので比べない（行の入れ直しは要らない）。
 	bool operator==(const FTBGuideView& Other) const
 	{
-		return Lines == Other.Lines && Emotes == Other.Emotes && bExpanded == Other.bExpanded &&
-		       bTalking == Other.bTalking && bOpenMic == Other.bOpenMic && VoiceLevel == Other.VoiceLevel;
+		return Lines == Other.Lines && Emotes == Other.Emotes && bHidden == Other.bHidden && ToggleKey == Other.ToggleKey && TalkKey == Other.TalkKey &&
+		       bTalking == Other.bTalking && bOpenMic == Other.bOpenMic;
 	}
 };
 

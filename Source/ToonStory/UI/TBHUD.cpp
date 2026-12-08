@@ -12,6 +12,8 @@
 #include "UI/TBHudGuides.h"
 #include "UI/TBHudControls.h"
 #include "UI/TBGuideRow.h"
+#include "Audio/TBMicLevel.h"
+#include "Core/TBGameUserSettings.h"
 #include "Engine/DataTable.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
@@ -377,9 +379,10 @@ void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Control
 	}
 	Context.bTalking = Controller.IsTransmittingVoice();
 	Context.bOpenMic = Controller.IsOpenMic();
+	if (Context.bTalking) Context.VoiceLevel = TB::LocalMicLevel(Controller);
 	if (!Context.bOpenMic) Context.States.AddTag(TB::Guide::Tags::PushToTalk);
-	// H はまだ入力のアセットが無いので、キーを直接見る。チャットとメニューの最中は反応させない。
-	Context.bExpanded = !Controller.IsChatOpen() && !Controller.IsLeaveMenuOpen() && Controller.IsInputKeyDown(EKeys::H);
+	const auto* Settings = UTBGameUserSettings::Get();
+	Context.bHidden = Settings && Settings->IsGuideHidden();
 
 	// 表の読み込みが終わるまで（または表が無いとき）は出さない。
 	if (!GuideTable) return;

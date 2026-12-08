@@ -39,7 +39,7 @@ private:
 };
 
 /** 操作ガイド。見た目と配置は WBP が持つ。試合と結果は WBP_HudControls（右端の中ほど）、ロビーは WBP_HudLobbyControls（左の中ほど）。
-    行は表（DataTable）から C++ が選ぶ。ここは行の部品を並べ、層（話している・エモート・H の案内）を出し分けるだけ。 */
+    行は表（DataTable）から C++ が選ぶ。ここは行の部品を並べ、層（エモート・消したときの札）を出し分け、声の行に値を入れるだけ。 */
 UCLASS()
 class TOONSTORY_API UTBHudControls : public UUserWidget
 {
@@ -58,10 +58,26 @@ private:
 	bool bLayoutReady = false;
 	FTBGuideView Shown;
 	bool bHasShown = false;
-	float VoiceLevel = -1.f;
+	// 声が出ている（PTTは押している間、オープンマイクは音量が静かでないとき）。
+	bool bSpeaking = false;
+	TOptional<float> VoiceLevel;
+	// 棒1本ごとの、少し前までの音量。
+	TArray<float> WaveLevels;
 	float WaveTime = 0.f;
+	void UpdateMic(bool bForce);
 	void Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, TSubclassOf<UTBHudControlsRow> Class);
-	void AnimateWave();
+
+	// 波の棒の色。静かなときと、声が出ているとき。
+	UPROPERTY(EditDefaultsOnly, Category = "Guide|Mic")
+	FLinearColor QuietColor = FLinearColor(FColor(255, 249, 222)).CopyWithNewOpacity(.35f);
+	UPROPERTY(EditDefaultsOnly, Category = "Guide|Mic")
+	FLinearColor SpeakingColor = FLinearColor(FColor(174, 227, 215));
+	// この音量以下は静かとみなして、波を動かさない。
+	UPROPERTY(EditDefaultsOnly, Category = "Guide|Mic")
+	float QuietLevel = .05f;
+	// 静かなときの棒の高さ（WBPの棒の高さに対する倍率）。
+	UPROPERTY(EditDefaultsOnly, Category = "Guide|Mic")
+	float QuietScale = .12f;
 
 	// 操作の一覧の行（WBP_HudControlsRow）と、エモートの札の中身。エモート側が未設定なら行と同じ部品を使う。
 	UPROPERTY(EditDefaultsOnly, Category = "Guide")
@@ -73,14 +89,26 @@ private:
 	TObjectPtr<UTextBlock> GuideTitleText;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UPanelWidget> RowBox;
-	// 「H 押している間 すべての操作」（押している間は「離すと戻る」）。
+	// 出している間の中身。消している間は、代わりに HiddenPanel（「H 操作」の札）を出す。声の行はどちらの外にも置き、いつも出す。
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UWidget> GuidePanel;
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UWidget> HiddenPanel;
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UTextBlock> HiddenKeyText;
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UTextBlock> HiddenText;
+	// 「H 操作をかくす」
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UTextBlock> HintKeyText;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UTextBlock> HintText;
-	// 話している間だけ出す層。波は子の部品（棒）を並べておき、高さの倍率だけ C++ が入れる。
+	// 話すキーの札。オープンマイクでは出さない。
 	UPROPERTY(Transient, meta = (BindWidget))
-	TObjectPtr<UWidget> TalkingPanel;
+	TObjectPtr<UWidget> TalkKeyCap;
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UTextBlock> TalkKeyText;
+	// 声の行の状態の文言と波。波は子の部品（画像の棒）を並べておき、色と高さの倍率だけ C++ が入れる。
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UTextBlock> TalkingText;
 	UPROPERTY(Transient, meta = (BindWidget))

@@ -29,7 +29,9 @@ bool FTBGuideRow::AppliesTo(ETBGuideScene Scene) const
 FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* PC, const FTBGuideContext& Context)
 {
 	FTBGuideView View;
-	View.bExpanded = Context.bExpanded;
+	View.bHidden = Context.bHidden;
+	View.ToggleKey = TB::KeyLabel(PC, TB::Keys::GuideToggle);
+	View.TalkKey = TB::KeyLabel(PC, TB::Keys::PushToTalk);
 	View.bTalking = Context.bTalking;
 	View.bOpenMic = Context.bOpenMic;
 	View.VoiceLevel = Context.VoiceLevel;
@@ -38,7 +40,7 @@ FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* 
 	TArray<const FTBGuideRow*> Rows;
 	Table->ForeachRow<FTBGuideRow>(TEXT("TBGuide"), [&](const FName&, const FTBGuideRow& Row)
 	{
-		if (Row.AppliesTo(Context.Scene) && (Context.bExpanded || !Row.bExpandedOnly)) Rows.Add(&Row);
+		if (Row.AppliesTo(Context.Scene)) Rows.Add(&Row);
 	});
 	// 同じ並びの行は、表の並びのまま。
 	Rows.StableSort([](const FTBGuideRow& A, const FTBGuideRow& B) { return A.Order < B.Order; });

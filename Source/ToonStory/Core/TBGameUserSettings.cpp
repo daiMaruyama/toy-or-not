@@ -22,6 +22,7 @@ void UTBGameUserSettings::SetToDefaults()
 	QualityPreset = MotionBlur = RayTracing = InvertMouseY = -1;
 	Brightness = MouseSensitivity = -1.f;
 	Language.Reset();
+	bGuideHidden = false;
 }
 
 void UTBGameUserSettings::ApplyNonResolutionSettings()

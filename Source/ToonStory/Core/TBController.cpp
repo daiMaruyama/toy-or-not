@@ -601,6 +601,16 @@ void ATBController::TalkReleased()
 	UpdateVoiceTransmission();
 }
 
+// チャットやメニューの最中は反応しない。選んだ状態は保存して、次の試合や起動でもそのまま。
+void ATBController::ToggleGuide()
+{
+	const auto* HUD = GetHUD<ATBHUD>();
+	auto* Settings = UTBGameUserSettings::Get();
+	if (!Settings || bLobbyInput || IsChatOpen() || IsLeaveMenuOpen() || (HUD && HUD->IsChatBlocked())) return;
+	Settings->SetGuideHidden(!Settings->IsGuideHidden());
+	Settings->SaveSettings();
+}
+
 void ATBController::FlushPressedKeys()
 {
 	Super::FlushPressedKeys();
@@ -742,6 +752,10 @@ void ATBController::SetupInputComponent()
 		Enhanced->BindAction(Talk, ETriggerEvent::Started, this, &ATBController::TalkPressed);
 		Enhanced->BindAction(Talk, ETriggerEvent::Completed, this, &ATBController::TalkReleased);
 		Enhanced->BindAction(Talk, ETriggerEvent::Canceled, this, &ATBController::TalkReleased);
+	}
+	if (const UInputAction* Guide = Settings->GuideToggleAction.LoadSynchronous())
+	{
+		Enhanced->BindAction(Guide, ETriggerEvent::Started, this, &ATBController::ToggleGuide);
 	}
 	if (const UInputAction* Menu = Settings->MenuAction.LoadSynchronous())
 	{

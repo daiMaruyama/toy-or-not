@@ -1,6 +1,13 @@
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Core/TBController.h"
+#include "Components/Image.h"
+#include "Components/PanelWidget.h"
+#include "Components/TextBlock.h"
+#include "Core/TBGameUserSettings.h"
+#include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Engine/DataTable.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -12,20 +19,22 @@
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Tests/TBKeyRemapper.h"
+#include "Tests/TBTestMatch.h"
+#include "UI/TBHUD.h"
+#include "UI/TBHudControls.h"
 #include "UI/TBGuideRow.h"
 #include "UI/TBUIText.h"
 
 namespace
 {
 	FTBGuideRow Row(FName Action, const TCHAR* Text, int32 Order, ETBGuideScene Scene, FGameplayTag Condition = FGameplayTag(),
-	    bool bExpandedOnly = false, bool bHold = false, ETBGuideGroup Group = ETBGuideGroup::Main)
+	    bool bHold = false, ETBGuideGroup Group = ETBGuideGroup::Main)
 	{
 		FTBGuideRow Out;
 		Out.Action = Action;
 		Out.Text = Text;
 		Out.Order = Order;
 		Out.Condition = Condition;
-		Out.bExpandedOnly = bExpandedOnly;
 		Out.bHold = bHold;
 		Out.Group = Group;
 		Out.bLobby = Scene == ETBGuideScene::Lobby;
@@ -45,12 +54,11 @@ namespace
 		return Table;
 	}
 
-	FTBGuideContext Context(ETBGuideScene Scene, std::initializer_list<FGameplayTag> States = {}, bool bExpanded = false)
+	FTBGuideContext Context(ETBGuideScene Scene, std::initializer_list<FGameplayTag> States = {})
 	{
 		FTBGuideContext Out;
 		Out.Scene = Scene;
 		for (const FGameplayTag& State : States) Out.States.AddTag(State);
-		Out.bExpanded = bExpanded;
 		return Out;
 	}
 
@@ -74,15 +82,14 @@ bool FTBGuideSelectTest::RunTest(const FString& Parameters)
 	    Row(TB::Keys::HumanDrop, TEXT("Keys.Action.Human_Drop"), 20, ETBGuideScene::Human, Tags::Carrying),
 	    Row(TB::Keys::HumanGaze, TEXT("Keys.Action.Human_Gaze"), 10, ETBGuideScene::Human),
 	    Row(TB::Keys::ToyPush, TEXT("Keys.Action.Toy_Push"), 10, ETBGuideScene::Toy),
-	    Row(TB::Keys::Jump, TEXT("Keys.Action.Common_Jump"), 30, ETBGuideScene::Human, FGameplayTag(), true),
-	    Row(TB::Keys::HumanCrouch, TEXT("Keys.Action.Human_Crouch"), 15, ETBGuideScene::Human, FGameplayTag(), false, true),
-	    Row(TB::Keys::EmoteWave, TEXT("Keys.Action.Common_EmoteWave"), 10, ETBGuideScene::Lobby, FGameplayTag(), false, false, ETBGuideGroup::Emote),
+	    Row(TB::Keys::HumanCrouch, TEXT("Keys.Action.Human_Crouch"), 15, ETBGuideScene::Human, FGameplayTag(), true),
+	    Row(TB::Keys::EmoteWave, TEXT("Keys.Action.Common_EmoteWave"), 10, ETBGuideScene::Lobby, FGameplayTag(), false, ETBGuideGroup::Emote),
 	    Row(TB::Keys::LobbyStart, TEXT("Keys.Action.Lobby_Start"), 20, ETBGuideScene::Lobby, Tags::Host),
 	});
 
 	// 場面で選ばれ、並び順で並ぶ（表の並びではない）。
 	FTBGuideView Human = Build(Table, nullptr, Context(ETBGuideScene::Human));
-	if (!TestEqual(TEXT("Human rows, H-only hidden"), Human.Lines.Num(), 3)) return false;
+	if (!TestEqual(TEXT("Human rows"), Human.Lines.Num(), 3)) return false;
 	TestEqual(TEXT("Order 10 first"), Human.Lines[0].Key, FString(TEXT("右クリック")));
 	TestEqual(TEXT("Order 15 second"), Human.Lines[1].Key, FString(TEXT("Ctrl")));
 	TestEqual(TEXT("Order 20 third"), Human.Lines[2].Key, FString(TEXT("Q")));
@@ -100,11 +107,13 @@ bool FTBGuideSelectTest::RunTest(const FString& Parameters)
 	const FTBGuideView OtherState = Build(Table, nullptr, Context(ETBGuideScene::Human, {Tags::Host, Tags::BoxHasToy}));
 	TestTrue(TEXT("A different state does not brighten it"), OtherState.Lines[2].bDim);
 
-	// H を押している間だけ出る行。
-	const FTBGuideView Expanded = Build(Table, nullptr, Context(ETBGuideScene::Human, {}, true));
-	TestEqual(TEXT("H-only row appears while held"), Expanded.Lines.Num(), 4);
-	TestEqual(TEXT("H-only row is last by order"), Expanded.Lines.Last().Key, FString(TEXT("Space")));
-	TestTrue(TEXT("The view remembers H"), Expanded.bExpanded);
+	// 消している印は、そのまま渡る。切り替えのキーは割り当てから出る。
+	FTBGuideContext HiddenContext = Context(ETBGuideScene::Human);
+	HiddenContext.bHidden = true;
+	const FTBGuideView Hidden = Build(Table, nullptr, HiddenContext);
+	TestTrue(TEXT("Hidden passes through"), Hidden.bHidden);
+	TestFalse(TEXT("Hiding changes the view"), Hidden == Human);
+	TestEqual(TEXT("Toggle key defaults to H"), Hidden.ToggleKey, FString(TEXT("H")));
 
 	// エモートは別の一覧に入る。出る場面は表で決まる。
 	const FTBGuideView Lobby = Build(Table, nullptr, Context(ETBGuideScene::Lobby));
@@ -120,10 +129,11 @@ bool FTBGuideSelectTest::RunTest(const FString& Parameters)
 	Talking.VoiceLevel = .5f;
 	const FTBGuideView TalkingView = Build(Table, nullptr, Talking);
 	TestTrue(TEXT("Talking passes through"), TalkingView.bTalking);
-	TestEqual(TEXT("Voice level passes through"), TalkingView.VoiceLevel, .5f);
+	TestTrue(TEXT("Voice level passes through"), TalkingView.VoiceLevel.IsSet() && TalkingView.VoiceLevel.GetValue() == .5f);
+	TestFalse(TEXT("No level unless one is given"), Human.VoiceLevel.IsSet());
 
-	// オープンマイク: 「マイク ON」の印が渡り、V（PushToTalk）の行は、濃さではなく有無で消える。プッシュトゥトークでは出る。
-	FTBGuideRow Voice = Row(TB::Keys::PushToTalk, TEXT("Guide.Talk"), 80, ETBGuideScene::Human, Tags::PushToTalk);
+	// オープンマイク: 印が渡り、V（PushToTalk）の行は、濃さではなく有無で消える。プッシュトゥトークでは出る。
+	FTBGuideRow Voice = Row(TB::Keys::PushToTalk, TEXT("Guide.Move"), 80, ETBGuideScene::Human, Tags::PushToTalk);
 	Voice.bHideUnlessCondition = true;
 	UDataTable* VoiceTable = MakeTable({Row(TB::Keys::HumanGaze, TEXT("Keys.Action.Human_Gaze"), 10, ETBGuideScene::Human), Voice});
 	const FTBGuideView PushToTalk = Build(VoiceTable, nullptr, Context(ETBGuideScene::Human, {Tags::PushToTalk}));
@@ -136,7 +146,7 @@ bool FTBGuideSelectTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Open mic is passed to the view"), OpenMic.bOpenMic);
 	TestFalse(TEXT("Open mic changes the view"), OpenMic == PushToTalk);
 	// 札の無い行が「薄くなる」だけの行（bHideUnlessCondition なし）は、従来どおり残る。
-	TestEqual(TEXT("Without the flag, the row stays (dim)"), Build(MakeTable({Row(TB::Keys::PushToTalk, TEXT("Guide.Talk"), 80, ETBGuideScene::Human, Tags::PushToTalk)}), nullptr, Context(ETBGuideScene::Human)).Lines.Num(), 1);
+	TestEqual(TEXT("Without the flag, the row stays (dim)"), Build(MakeTable({Row(TB::Keys::PushToTalk, TEXT("Guide.Move"), 80, ETBGuideScene::Human, Tags::PushToTalk)}), nullptr, Context(ETBGuideScene::Human)).Lines.Num(), 1);
 	return true;
 }
 
@@ -151,7 +161,7 @@ bool FTBGuideKeysTest::RunTest(const FString& Parameters)
 	auto* User = Input ? Input->GetUserSettings() : nullptr;
 	if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("User settings"), User)) return false;
 
-	FTBGuideRow Menu = Row(NAME_None, TEXT("Guide.Menu"), 20, ETBGuideScene::Human);
+	FTBGuideRow Menu = Row(NAME_None, TEXT("Guide.RemoteTV"), 20, ETBGuideScene::Human);
 	Menu.FixedKey = TEXT("Esc");
 	UDataTable* Table = MakeTable({
 	    Row(TB::Keys::HumanInteract, TEXT("Keys.Action.Human_Interact"), 10, ETBGuideScene::Human),
@@ -172,6 +182,10 @@ bool FTBGuideKeysTest::RunTest(const FString& Parameters)
 	const FTBGuideView After = TB::Guide::Build(Table, PC, Human);
 	TestEqual(TEXT("The cap follows the new assignment"), After.Lines[1].Key, FString(TEXT("Y")));
 	TestFalse(TEXT("The view changes, so the widget refreshes"), Before == After);
+	Remapper.Remap(TB::Keys::GuideToggle, EKeys::J);
+	TestEqual(TEXT("The toggle cap follows the new assignment"), TB::Guide::Build(Table, PC, Human).ToggleKey, FString(TEXT("J")));
+	Remapper.Remap(TB::Keys::PushToTalk, EKeys::ThumbMouseButton);
+	TestEqual(TEXT("The talk cap follows the new assignment"), TB::Guide::Build(Table, PC, Human).TalkKey, TB::FormatKey(EKeys::ThumbMouseButton));
 	Remapper.Remap(TB::Keys::HumanInteract, EKeys::Invalid);
 	TestEqual(TEXT("Unassigned"), TB::Guide::Build(Table, PC, Human).Lines[1].Key, FString(TEXT("未割り当て")));
 	return true;
@@ -198,14 +212,176 @@ bool FTBGuideLanguageTest::RunTest(const FString& Parameters)
 	const FTBGuideView Japanese = TB::Guide::Build(Table, nullptr, Human);
 	TestEqual(TEXT("Japanese text"), Japanese.Lines[0].Text, FString(TEXT("移動")));
 	TestEqual(TEXT("Japanese text from the key table"), Japanese.Lines[1].Text, FString(TEXT("凝視")));
-	TestEqual(TEXT("Japanese mic on"), TBText::String(TEXT("Guide.MicOn")), FString(TEXT("マイク ON")));
+	TestEqual(TEXT("Japanese open mic"), TBText::String(TEXT("Guide.OpenMic")), FString(TEXT("マイクON")));
+	TestEqual(TEXT("Japanese push to talk"), TBText::String(TEXT("Guide.PushToTalk")), FString(TEXT("押して話す")));
 	if (!TestTrue(TEXT("English"), TBText::SetLanguage(TEXT("en")))) return false;
 	const FTBGuideView English = TB::Guide::Build(Table, nullptr, Human);
 	TestEqual(TEXT("English text"), English.Lines[0].Text, FString(TEXT("Move")));
 	TestNotEqual(TEXT("English text from the key table"), English.Lines[1].Text, Japanese.Lines[1].Text);
-	TestEqual(TEXT("English mic on"), TBText::String(TEXT("Guide.MicOn")), FString(TEXT("Mic on")));
+	TestEqual(TEXT("English open mic"), TBText::String(TEXT("Guide.OpenMic")), FString(TEXT("Mic on")));
+	TestEqual(TEXT("English push to talk"), TBText::String(TEXT("Guide.PushToTalk")), FString(TEXT("Hold to talk")));
 	TestFalse(TEXT("The view changes, so the widget refreshes"), Japanese == English);
 	return true;
+}
+
+// ロビーと試合中に H を入力へ流すと、消す・出すが切り替わって保存される。チャット・メニュー・ステージ設定の最中は反応しない。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBGuideToggleTest, "ToonStory.UI.Guide.Toggle",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBGuideToggleTest::RunTest(const FString& Parameters)
+{
+	// 画面の無い実行でチャット欄を開くと、Mac の文字入力が窓を見つけられずに出すエラー。
+	AddExpectedError(TEXT("context failed when its window couldn't be found"), EAutomationExpectedErrorFlags::Contains, -1);
+	// 直前のテストの幕が残っていると、画面のボタンとチャットが受け付けないので、開くのを待つ。
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, WaitStart = -1.0]() mutable
+	{
+		UWorld* World = nullptr;
+		auto* PC = FindController(World);
+		if (PC && TBTest::WaitForCurtain(*PC, WaitStart)) return false;
+		auto* Settings = UTBGameUserSettings::Get();
+		auto* Input = PC ? ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()) : nullptr;
+		auto* HUD = PC ? PC->GetHUD<ATBHUD>() : nullptr;
+		auto* State = World ? World->GetGameState<ATBGameState>() : nullptr;
+		auto* Info = PC ? PC->GetPlayerState<ATBPlayerState>() : nullptr;
+		if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("Player input"), PC->PlayerInput.Get()) ||
+		    !TestNotNull(TEXT("Settings"), Settings) || !TestNotNull(TEXT("Input subsystem"), Input) ||
+		    !TestNotNull(TEXT("HUD"), HUD) || !TestNotNull(TEXT("Game state"), State) || !TestNotNull(TEXT("Player state"), Info) ||
+		    !TestTrue(TEXT("Starts in the lobby"), State->Phase == ETBPhase::Lobby)) return true;
+
+		const bool bWasHidden = Settings->IsGuideHidden();
+		const ETBTeam OldTeam = Info->Team;
+		ON_SCOPE_EXIT
+		{
+			PC->FlushPressedKeys();
+			PC->CloseChat();
+			HUD->NotifyHitBoxClick(TEXT("CancelStage"));
+			PC->bLeaveMenuOpen = false;
+			Info->Team = OldTeam;
+			PC->PlayerTick(0.f);
+			Settings->SetGuideHidden(bWasHidden);
+			Settings->SaveSettings();
+		};
+		// 入力の状態は、ゲームと同じく PlayerTick に決めさせる。
+		auto Press = [&]
+		{
+			PC->PlayerTick(0.f);
+			FModifyContextOptions Options;
+			Options.bForceImmediately = true;
+			Input->RequestRebuildControlMappings(Options);
+			const TArray<UInputComponent*> Stack = {PC->InputComponent};
+			for (const EInputEvent Event : {IE_Pressed, IE_Released})
+			{
+				FInputKeyEventArgs Args(nullptr, FInputDeviceId::CreateFromInternalId(0), EKeys::H, Event == IE_Released ? 0.0 : 1.0, .016f, 1, 0);
+				Args.Event = Event;
+				PC->PlayerInput->InputKey(Args);
+				PC->PlayerInput->ProcessInputStack(Stack, .016f, false);
+			}
+		};
+		// 保存先の ini の値。
+		auto Saved = []
+		{
+			bool bValue = false;
+			GConfig->GetBool(TEXT("/Script/ToonStory.TBGameUserSettings"), TEXT("bGuideHidden"), bValue, GGameUserSettingsIni);
+			return bValue;
+		};
+		auto Toggles = [&](const TCHAR* Where)
+		{
+			Settings->SetGuideHidden(false);
+			Press();
+			TestTrue(FString::Printf(TEXT("%s: first press hides"), Where), Settings->IsGuideHidden());
+			TestTrue(FString::Printf(TEXT("%s: hidden is saved"), Where), Saved());
+			Press();
+			TestFalse(FString::Printf(TEXT("%s: second press shows"), Where), Settings->IsGuideHidden());
+			TestFalse(FString::Printf(TEXT("%s: shown is saved"), Where), Saved());
+		};
+		auto Ignored = [&](const TCHAR* Where)
+		{
+			Settings->SetGuideHidden(false);
+			Press();
+			TestFalse(FString::Printf(TEXT("%s: ignored"), Where), Settings->IsGuideHidden());
+		};
+
+		Toggles(TEXT("Lobby"));
+		HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
+		if (TestTrue(TEXT("Stage settings open"), HUD->IsStagePickerOpen())) Ignored(TEXT("Stage settings"));
+		HUD->NotifyHitBoxClick(TEXT("CancelStage"));
+		PC->PlayerTick(0.f);
+		PC->OpenChat();
+		if (TestTrue(TEXT("Chat opens"), PC->IsChatOpen())) Ignored(TEXT("Chat"));
+		PC->CloseChat();
+		Toggles(TEXT("Lobby after closing"));
+
+		{
+			TBTest::FPlayingScope Playing(*State);
+			TBTest::SetViewerTeam(*PC, *State, ETBTeam::Human);
+			Toggles(TEXT("Match"));
+			PC->bLeaveMenuOpen = true;
+			Ignored(TEXT("Pause menu"));
+			PC->bLeaveMenuOpen = false;
+		}
+		return true;
+	}));
+	return true;
+}
+
+// 消している間は一覧を隠して札だけにする。声の行はいつも出し、キーの札と状態の文言と波の色を切り替える。試合用とロビー用の両方。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBGuideHiddenWidgetTest, "ToonStory.UI.Guide.HiddenWidget",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBGuideHiddenWidgetTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = nullptr;
+	auto* PC = FindController(World);
+	if (!TestNotNull(TEXT("Player controller"), PC)) return false;
+	for (const bool bLobby : {false, true})
+	{
+		UTBHudControls* Widget = UTBHudControls::Create(PC, bLobby);
+		if (!TestNotNull(TEXT("Widget"), Widget)) continue;
+		auto Shows = [Widget](const TCHAR* Name)
+		{
+			const UWidget* Part = Widget->GetWidgetFromName(Name);
+			return Part && Part->GetVisibility() != ESlateVisibility::Collapsed && Part->GetVisibility() != ESlateVisibility::Hidden;
+		};
+		auto* Caption = Cast<UTextBlock>(Widget->GetWidgetFromName(TEXT("TalkingText")));
+		auto* Wave = Cast<UPanelWidget>(Widget->GetWidgetFromName(TEXT("WaveBox")));
+		if (!TestNotNull(TEXT("Caption"), Caption) || !TestNotNull(TEXT("Wave"), Wave) || !TestTrue(TEXT("Wave has bars"), Wave->GetChildrenCount() > 0)) continue;
+		FTBGuideView View;
+		// 声の行は、親のどこも隠れていないときに画面に出る。
+		auto MicShows = [Wave]
+		{
+			for (const UWidget* Part = Wave; Part; Part = Part->GetParent())
+				if (Part->GetVisibility() == ESlateVisibility::Collapsed || Part->GetVisibility() == ESlateVisibility::Hidden) return false;
+			return true;
+		};
+		auto Check = [&](const TCHAR* Where, const TCHAR* Key, bool bSpeaking)
+		{
+			TestTrue(FString::Printf(TEXT("%s: mic row stays"), Where), MicShows());
+			TestEqual(FString::Printf(TEXT("%s: caption"), Where), Caption->GetText().ToString(), TBText::String(Key));
+			TestEqual(FString::Printf(TEXT("%s: talk key cap only for push to talk"), Where), Shows(TEXT("TalkKeyCap")), !View.bOpenMic);
+			const auto* Bar = Cast<UImage>(Wave->GetChildAt(0));
+			// 静かなときは薄い（不透明度が低い）。
+			TestTrue(FString::Printf(TEXT("%s: bar colour"), Where), Bar && (Bar->GetColorAndOpacity().A > .9f) == bSpeaking);
+		};
+		View.bHidden = true;
+		Widget->Show(View);
+		TestFalse(TEXT("The list is hidden"), Shows(TEXT("GuidePanel")));
+		TestTrue(TEXT("The tag stays"), Shows(TEXT("HiddenPanel")));
+		Check(TEXT("Push to talk, released"), TEXT("Guide.PushToTalk"), false);
+		View.bTalking = true;
+		Widget->Show(View);
+		Check(TEXT("Push to talk, held"), TEXT("Guide.Talking"), true);
+		View.bOpenMic = true;
+		Widget->Show(View);
+		Check(TEXT("Open mic, no level"), TEXT("Guide.OpenMic"), false);
+		View.VoiceLevel = 0.f;
+		Widget->Show(View);
+		Check(TEXT("Open mic, silent"), TEXT("Guide.OpenMic"), false);
+		View.VoiceLevel = .6f;
+		Widget->Show(View);
+		Check(TEXT("Open mic, voice"), TEXT("Guide.OpenMic"), true);
+		View.bHidden = false;
+		Widget->Show(View);
+		TestTrue(TEXT("Shown again"), Shows(TEXT("GuidePanel")) && !Shows(TEXT("HiddenPanel")));
+	}
+	return !HasAnyErrors();
 }
 
 #if WITH_EDITOR
@@ -221,6 +397,13 @@ bool FTBGuideTableCsvTest::RunTest(const FString& Parameters)
 	Table->RowStruct = FTBGuideRow::StaticStruct();
 	for (const FString& Problem : Table->CreateTableFromCSVString(Csv)) AddError(Problem);
 	TestTrue(TEXT("Has rows"), Table->GetRowMap().Num() > 0);
+	// 取り込み忘れを見つける。ゲームが読むのは uasset のほう。
+	const auto* Asset = LoadObject<UDataTable>(nullptr, TEXT("/Game/UI/Guide/DT_HudGuide.DT_HudGuide"));
+	if (TestNotNull(TEXT("Table asset"), Asset)) TestEqual(TEXT("Asset matches the CSV"), Asset->GetTableAsCSV(), Table->GetTableAsCSV());
+	for (const TCHAR* Name : {TEXT("JumpExtra"), TEXT("JumpBox"), TEXT("Menu"), TEXT("PushToTalk")})
+		TestFalse(FString::Printf(TEXT("%s is gone"), Name), Table->GetRowMap().Contains(Name));
+	const auto* Jump = Table->FindRow<FTBGuideRow>(TEXT("Jump"), TEXT("Test"));
+	TestTrue(TEXT("Jump is shown to humans, toys and the box"), Jump && Jump->bHuman && Jump->bToy && Jump->bBox);
 
 	const FString OriginalLanguage = TBText::GetLanguage();
 	const FString OriginalCulture = FInternationalization::Get().GetCurrentCulture()->GetName();
