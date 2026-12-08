@@ -48,6 +48,7 @@ bool FTBLobbyCountsTest::RunTest(const FString& Parameters)
 		LobbyView.bHasLocal = true;
 		Lobby->Show(nullptr, LobbyView);
 		CheckShown(Lobby, TEXT("StartButton"), bIsHost);
+		CheckShown(Lobby, TEXT("StartKeyCap"), bIsHost);
 		CheckShown(Lobby, TEXT("SettingsButton"), true);
 		CheckShown(Lobby, TEXT("ReadyButton"), true);
 

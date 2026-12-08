@@ -161,12 +161,12 @@ bool FTBGuideKeysTest::RunTest(const FString& Parameters)
 	auto* User = Input ? Input->GetUserSettings() : nullptr;
 	if (!TestNotNull(TEXT("Player controller"), PC) || !TestNotNull(TEXT("User settings"), User)) return false;
 
-	FTBGuideRow Menu = Row(NAME_None, TEXT("Guide.RemoteTV"), 20, ETBGuideScene::Human);
+	FTBGuideRow Menu = Row(NAME_None, TEXT("Guide.Chat"), 20, ETBGuideScene::Human);
 	Menu.FixedKey = TEXT("Esc");
 	UDataTable* Table = MakeTable({
 	    Row(TB::Keys::HumanInteract, TEXT("Keys.Action.Human_Interact"), 10, ETBGuideScene::Human),
 	    Menu,
-	    Row(NAME_None, TEXT("Guide.RemoteTV"), 30, ETBGuideScene::Human),
+	    Row(NAME_None, TEXT("Guide.Chat"), 30, ETBGuideScene::Human),
 	    Row(TB::Keys::MoveForward, TEXT("Guide.Move"), 5, ETBGuideScene::Human),
 	});
 	const FTBGuideContext Human = Context(ETBGuideScene::Human);
@@ -400,10 +400,13 @@ bool FTBGuideTableCsvTest::RunTest(const FString& Parameters)
 	// 取り込み忘れを見つける。ゲームが読むのは uasset のほう。
 	const auto* Asset = LoadObject<UDataTable>(nullptr, TEXT("/Game/UI/Guide/DT_HudGuide.DT_HudGuide"));
 	if (TestNotNull(TEXT("Table asset"), Asset)) TestEqual(TEXT("Asset matches the CSV"), Asset->GetTableAsCSV(), Table->GetTableAsCSV());
-	for (const TCHAR* Name : {TEXT("JumpExtra"), TEXT("JumpBox"), TEXT("Menu"), TEXT("PushToTalk")})
+	for (const TCHAR* Name : {TEXT("JumpExtra"), TEXT("JumpBox"), TEXT("Menu"), TEXT("PushToTalk"),
+	     TEXT("LobbyReady"), TEXT("LobbyStart"), TEXT("RemoteTV")})
 		TestFalse(FString::Printf(TEXT("%s is gone"), Name), Table->GetRowMap().Contains(Name));
 	const auto* Jump = Table->FindRow<FTBGuideRow>(TEXT("Jump"), TEXT("Test"));
-	TestTrue(TEXT("Jump is shown to humans, toys and the box"), Jump && Jump->bHuman && Jump->bToy && Jump->bBox);
+	TestTrue(TEXT("Jump is shown in the lobby, to humans, toys and the box"), Jump && Jump->bLobby && Jump->bHuman && Jump->bToy && Jump->bBox);
+	const auto* Chat = Table->FindRow<FTBGuideRow>(TEXT("Chat"), TEXT("Test"));
+	TestTrue(TEXT("Chat is a lobby row with the fixed Enter key"), Chat && Chat->bLobby && Chat->Action.IsNone() && Chat->FixedKey == TEXT("Enter"));
 
 	const FString OriginalLanguage = TBText::GetLanguage();
 	const FString OriginalCulture = FInternationalization::Get().GetCurrentCulture()->GetName();

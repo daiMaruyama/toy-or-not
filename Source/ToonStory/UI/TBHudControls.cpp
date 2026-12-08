@@ -10,7 +10,7 @@
 
 namespace
 {
-	void SetGuideShown(UWidget* Widget, bool bShown)
+	void SetControlsShown(UWidget* Widget, bool bShown)
 	{
 		const ESlateVisibility Wanted = bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
 		if (Widget->GetVisibility() != Wanted) Widget->SetVisibility(Wanted);
@@ -27,11 +27,11 @@ void UTBHudControlsRow::NativeOnInitialized()
 void UTBHudControlsRow::Set(const FTBGuideLine& Line)
 {
 	if (!bLayoutReady) return;
-	SetGuideShown(KeyCap, !Line.Key.IsEmpty());
+	SetControlsShown(KeyCap, !Line.Key.IsEmpty());
 	KeyText->SetText(FText::FromString(Line.Key));
 	LabelText->SetText(FText::FromString(Line.Text));
 	HoldText->SetText(TBText::Get(TEXT("Guide.Hold")));
-	SetGuideShown(HoldText, Line.bHold);
+	SetControlsShown(HoldText, Line.bHold);
 	SetRenderOpacity(Line.bDim ? DimOpacity : 1.f);
 }
 
@@ -72,7 +72,7 @@ void UTBHudControls::Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, 
 	{
 		UWidget* Child = Box->GetChildAt(Index);
 		const bool bUsed = Lines.IsValidIndex(Index);
-		SetGuideShown(Child, bUsed);
+		SetControlsShown(Child, bUsed);
 		if (bUsed) Cast<UTBHudControlsRow>(Child)->Set(Lines[Index]);
 	}
 }
@@ -80,7 +80,7 @@ void UTBHudControls::Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, 
 void UTBHudControls::Show(const FTBGuideView& View)
 {
 	if (!bLayoutReady) return;
-	SetGuideShown(this, true);
+	SetControlsShown(this, true);
 	VoiceLevel = View.VoiceLevel;
 	const bool bRefresh = !bHasShown || !(Shown == View);
 	// 毎フレーム呼ばれるので、変わったときだけ入れ直す。言語やキーの割り当てが変われば、行の文字が変わって入れ直しになる。
@@ -91,10 +91,10 @@ void UTBHudControls::Show(const FTBGuideView& View)
 		GuideTitleText->SetText(TBText::Get(TEXT("Guide.Title")));
 		Fill(RowBox, View.Lines, RowClass);
 		Fill(EmoteBox, View.Emotes, EmoteClass ? EmoteClass : RowClass);
-		SetGuideShown(EmotePanel, !View.Emotes.IsEmpty());
+		SetControlsShown(EmotePanel, !View.Emotes.IsEmpty());
 		EmoteTitleText->SetText(TBText::Get(TEXT("Guide.Emote")));
-		SetGuideShown(GuidePanel, !View.bHidden);
-		SetGuideShown(HiddenPanel, View.bHidden);
+		SetControlsShown(GuidePanel, !View.bHidden);
+		SetControlsShown(HiddenPanel, View.bHidden);
 		HintKeyText->SetText(FText::FromString(View.ToggleKey));
 		HintText->SetText(TBText::Get(TEXT("Guide.Hide")));
 		HiddenKeyText->SetText(FText::FromString(View.ToggleKey));
@@ -109,7 +109,7 @@ void UTBHudControls::UpdateMic(bool bForce)
 	const bool bNow = Shown.bTalking && (!Shown.bOpenMic || VoiceLevel.Get(0.f) > QuietLevel);
 	if (!bForce && bNow == bSpeaking) return;
 	bSpeaking = bNow;
-	SetGuideShown(TalkKeyCap, !Shown.bOpenMic);
+	SetControlsShown(TalkKeyCap, !Shown.bOpenMic);
 	TalkKeyText->SetText(FText::FromString(Shown.TalkKey));
 	TalkingText->SetText(TBText::Get(Shown.bOpenMic ? TEXT("Guide.OpenMic") : bSpeaking ? TEXT("Guide.Talking") : TEXT("Guide.PushToTalk")));
 	for (int32 Index = 0; Index < WaveBox->GetChildrenCount(); ++Index)
@@ -120,7 +120,7 @@ void UTBHudControls::UpdateMic(bool bForce)
 
 void UTBHudControls::Hide()
 {
-	SetGuideShown(this, false);
+	SetControlsShown(this, false);
 }
 
 // 約70msごとに今の音量を右端へ足して流す。音量が取れないときや声を送っていないときは、すぐ平らにする。

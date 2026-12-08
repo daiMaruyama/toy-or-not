@@ -48,7 +48,7 @@ void UTBHudLobby::NativeOnInitialized()
 	    LobbyBody && NamePlate && YouText && NameText && StageLabel && PreviewDemo && PreviewHouse && PreviewRandom &&
 	    RandomHint && StageNameText && TimeLabel && TimeValue && BatteriesLabel && BatteriesValue && NPCLabel && NPCValue &&
 	    SettingsButton && ReadyLabel && ReadyDotOn && ReadyDotOff && ReadyCount && ReadyButton && UnreadyButton &&
-	    StartButton && NoticePanel && NoticeText;
+	    StartButton && ReadyKeyText && StartKeyCap && StartKeyText && NoticePanel && NoticeText;
 	if (!bLayoutReady)
 	{
 		UE_LOG(LogToonStory, Error, TEXT("WBP_HudLobby に、BindWidget の部品が足りないので、ロビーを出さない"));
@@ -125,6 +125,10 @@ void UTBHudLobby::Show(ATBHUD* InOwner, const FTBHudLobbyView& View)
 	SetLobbyEnabled(UnreadyButton, View.bAvailable && View.bHasLocal);
 	SetLobbyShown(StartButton, View.bHost, ESlateVisibility::Visible);
 	SetLobbyEnabled(StartButton, View.bCanStart);
+	ReadyKeyText->SetText(FText::FromString(View.ReadyKey));
+	StartKeyText->SetText(FText::FromString(View.StartKey));
+	SetLobbyShown(StartKeyCap, View.bHost);
+	StartKeyCap->SetRenderOpacity(View.bCanStart ? 1.f : .45f);
 	SetLobbyShown(NoticePanel, !View.Notice.IsEmpty());
 	if (!bShownOnce || Shown.Notice != View.Notice) SetLobbyText(NoticeText, View.Notice);
 	Shown = View;
