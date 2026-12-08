@@ -1,9 +1,10 @@
+// Copyright (c) 2026 Mamodou. All Rights Reserved.
 #pragma once
 #include "Camera/CameraActor.h"
 #include "Data/TBPresentationData.h"
 #include "TBBookCamera.generated.h"
 
-/** Private, full-resolution tabletop shot with a working spine and a view-specific printed spread. */
+/** プレイヤーごとの写真を見開きに印刷し、背を軸に表紙を閉じるカメラ。 */
 UCLASS(Blueprintable)
 class ATBBookCamera : public ACameraActor
 {

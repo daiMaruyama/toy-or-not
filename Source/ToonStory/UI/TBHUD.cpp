@@ -42,6 +42,8 @@
 #include "GamePlay/TBBox.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Canvas.h"
+#include "Engine/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/Texture2D.h"
 #include "CanvasTypes.h"
 #include "Math/RotationMatrix.h"
@@ -180,6 +182,8 @@ void ATBHUD::PostRender()
 	bLobbyControlsWanted = false;
 	bGazeShadeWanted = false;
 	const auto* Match = TB::GS(GetWorld());
+	if (const auto* PC = Cast<ATBController>(GetOwningPlayerController()); PC && Match)
+		UpdateMenusForPhase(*Match, *PC);
 	if (Canvas && Match && Match->Phase == ETBPhase::Results && Match->ResultStyle == ETBResultStyle::PictureBook)
 		DrawPictureBook(*Match);
 	else ClearPictureBook();
@@ -199,11 +203,10 @@ void ATBHUD::PostRender()
 	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
 }
 
-// HUDは状態の表示だけを行う。勝敗や取得の判定はサーバー側で行う。
 void ATBHUD::DrawTidySparkles(const ATBGameState& State)
 {
-	// Points on the moulding, furniture and floor in the original 960 x 540 corner view.
-	// Peak is a fraction of the camera pan, so each glint stays on its beat when the pan is retimed.
+	// 元の960×540の構図で、家具や床にきらめきを置く位置。
+	// きらめく時刻はパンの進行率で指定し、カメラ時間の調整に追従させる。
 	struct FGlint { float PanProgress, X, Y, Radius; };
 	static constexpr FGlint Glints[] = {
 		{0.073950f, 27, 102, 17}, {0.126050f, 187, 174, 33}, {0.144538f, 225, 361, 22}, {0.164706f, 80, 313, 14},
@@ -217,19 +220,15 @@ void ATBHUD::DrawTidySparkles(const ATBGameState& State)
 	const float Time = State.ResultElapsed();
 	using namespace TB::TidyShot;
 	if (Time > PanEnd) return;
-	const FTransform Origin = Room(TBLobbySettings::StageIndex(GetWorld())).PanOrigin();
+	const FTransform Origin = Room(State).PanOrigin();
 	const float Focal = 480.f / FMath::Tan(FMath::DegreesToRadians(41.f));
 	TArray<FCanvasUVTri> Triangles;
-	for (const FGlint& Glint : Glints)
+	const auto AddGlint = [&](const FVector& Pixel, float Peak, float Size)
 	{
-		const float Peak = FMath::Lerp(PanStart, PanEnd, Glint.PanProgress);
 		const float Delta = (Time - Peak) / .48f;
-		if (FMath::Abs(Delta) >= 1.f) continue;
-		const FVector Ray = Origin.TransformVectorNoScale(FVector(1, (Glint.X - 480) / Focal, (270 - Glint.Y) / Focal));
-		const FVector Pixel = Project(State.ResultShot.TransformPosition(Origin.GetLocation() + Ray * AimDistance));
-		if (Pixel.Z <= 0) continue;
+		if (Pixel.Z <= 0 || FMath::Abs(Delta) >= 1.f) return;
 		const float Alpha = .5f + .5f * FMath::Cos(PI * Delta);
-		const float Radius = Glint.Radius * (.35f + .65f * Alpha) * Canvas->ClipX / 1280.f;
+		const float Radius = Size * (.35f + .65f * Alpha) * Canvas->ClipX / 1280.f;
 		const FVector2D Center(Pixel.X, Pixel.Y);
 		FVector2D Points[8];
 		for (int32 I = 0; I < 8; ++I)
@@ -245,34 +244,32 @@ void ATBHUD::DrawTidySparkles(const ATBGameState& State)
 			Tri.V0_Color = FLinearColor(1, 1, .96f, Alpha);
 			Tri.V1_Color = Tri.V2_Color = FLinearColor(1, .84f, .56f, Alpha * .8f);
 		}
+	};
+	for (const FGlint& Glint : Glints)
+	{
+		const float Peak = FMath::Lerp(PanStart, PanEnd, Glint.PanProgress);
+		if (FMath::Abs(Time - Peak) >= .48f) continue;
+		const FVector Ray = Origin.TransformVectorNoScale(FVector(1, (Glint.X - 480) / Focal, (270 - Glint.Y) / Focal));
+		AddGlint(Project(State.ResultShot.TransformPosition(Origin.GetLocation() + Ray * AimDistance)), Peak, Glint.Radius);
 	}
+	const auto& Props = State.TidyProps();
+	for (int32 I = 0; I < Props.Num(); ++I)
+		if (const auto* Prop = Props[I].Get(); Prop && FMath::Abs(Time - PropTime(I)) < .48f)
+			AddGlint(Project(Prop->GetStaticMeshComponent()->Bounds.Origin), PropTime(I), 47.f);
 	if (!Triangles.IsEmpty()) Canvas->K2_DrawTriangle(nullptr, Triangles);
 }
 
-void ATBHUD::DrawHUD()
+void ATBHUD::UpdateMenusForPhase(const ATBGameState& State, const ATBController& Player)
 {
-	Super::DrawHUD();
-	if (!Canvas || UTBGameViewportClient::IsUIHidden(GetWorld()))
-	{
-		return;
-	}
-	const auto* State = TB::GS(GetWorld());
-	auto* PC = Cast<ATBController>(GetOwningPlayerController());
-	if (!State || !PC)
-	{
-		return;
-	}
-	if (PC->IsShowingEntranceApproach()) return;
-	if (State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::PictureBook && !State->IsResultRevealed()) return;
-	if (State->Phase != ETBPhase::Lobby || State->bTravelPending)
+	if (State.Phase != ETBPhase::Lobby || State.bTravelPending)
 	{
 		bLobbySettingsOpen = false;
 		bStagePickerOpen = false;
 		DraftStage = INDEX_NONE;
 		StageDraftNotice = NAME_None;
 	}
-	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted ||
-	    (State->Phase == ETBPhase::Playing && !PC->IsLeaveMenuOpen()))
+	if (State.Phase == ETBPhase::Results || State.Phase == ETBPhase::Aborted ||
+	    (State.Phase == ETBPhase::Playing && !Player.IsLeaveMenuOpen()))
 	{
 		bConfirmingLeave = false;
 		bPlayersOpen = false;
@@ -282,6 +279,17 @@ void ATBHUD::DrawHUD()
 			Options->Dismiss();
 		}
 	}
+}
+
+// HUDは状態の表示だけを行う。勝敗や取得の判定はサーバー側で行う。
+void ATBHUD::DrawHUD()
+{
+	Super::DrawHUD();
+	if (!Canvas || UTBGameViewportClient::IsUIHidden(GetWorld())) return;
+	const auto* State = TB::GS(GetWorld());
+	auto* PC = Cast<ATBController>(GetOwningPlayerController());
+	if (!State || !PC || PC->IsShowingEntranceApproach()) return;
+	if (State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::PictureBook && !State->IsResultRevealed()) return;
 	if (State->IsIgniting())
 	{
 		// 上下の黒帯と暗転は WBP_HudBlackout。ここは暗転の濃さを渡すだけ。

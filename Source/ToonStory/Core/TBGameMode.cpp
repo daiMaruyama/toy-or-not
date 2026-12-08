@@ -1392,7 +1392,7 @@ bool ATBGameMode::StartEscapePhase()
 	const float Configured = TB::Rules().Match.EscapeMinimumRemainingSeconds;
 	const float Minimum = FMath::IsFinite(Configured) ? FMath::Max(0.f, Configured) : 30.f;
 	Match->EndTime = FMath::Max(Match->EndTime, Match->GetServerWorldTimeSeconds() + Minimum);
-	// Preload the small front walk while the ignition plays. Earlier rounds need no exterior.
+	// 点火中に歩道を先読みし、脱出が始まるまで屋外は読み込まない。
 	TActorIterator<ATBEscapeExit> Gate(GetWorld());
 	if (Gate) PrepareGarden(*Gate);
 	Match->Ignition.Vehicle = *Vehicle;
@@ -1481,7 +1481,6 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort, ETBRe
 	if (!Abort && MatchInfo->ResultStyle == ETBResultStyle::TidyRoom) PlaceResults();
 }
 
-// 決着の理由とステージに合わせて演出を選ぶ。
 void ATBGameMode::PrepareGarden(ATBEscapeExit* Gate)
 {
 	if (!IsValid(Gate) || GardenStage.IsValid()) return;
@@ -1489,6 +1488,7 @@ void ATBGameMode::PrepareGarden(ATBEscapeExit* Gate)
 	GardenStage = GetWorld()->SpawnActor<ATBGardenDrive>(Origin, FRotator(0, Gate->GetActorRotation().Yaw, 0));
 }
 
+// 決着の理由とステージに合わせて演出を選ぶ。
 void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 {
 	auto* State = TB::GS(GetWorld());
@@ -1523,8 +1523,6 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 			if (State->ResultGarden)
 			{
 				State->ResultStyle = ETBResultStyle::GardenDrive;
-				// A client can receive the result before the streamed garden actor.
-				State->ResultShot = State->ResultGarden->CameraPose(ATBGardenDrive::FreeTime);
 			}
 			ResultVehicle->StartResultDrive(ResultExit->ResultPassPoint(), State->ResultStartTime, Feel.CoverSeconds);
 		}
@@ -1533,7 +1531,7 @@ void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
 	{
 		State->ResultStyle = Style;
 		const int32 Stage = TBLobbySettings::StageIndex(GetWorld());
-		State->ResultShot = TB::TidyShot::Room(Stage).FloorMark;
+		State->ResultShot = TB::TidyShot::Room(*State).FloorMark;
 		if (Stage == INDEX_NONE)
 			for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
 				if (It->IsHuman())

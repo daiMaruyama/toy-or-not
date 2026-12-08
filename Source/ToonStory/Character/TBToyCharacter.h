@@ -40,6 +40,7 @@ private:
 	FTBGripCache GripCache;
 	FTBFallenSupportCache FallenSupport;
 	float FallenAngle = 0;
+	float DismountBlend = 1.f;
 	TWeakObjectPtr<AActor> AppliedVisual;
 	bool bAppliedOwnerNoSee = false;
 	bool bAppliedPause = false;

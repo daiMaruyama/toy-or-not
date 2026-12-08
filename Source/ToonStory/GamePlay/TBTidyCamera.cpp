@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Mamodou. All Rights Reserved.
 #include "Data/TBCinematicShots.h"
 #include "Data/TBPresentationData.h"
 #include "Core/TBGameState.h"
@@ -6,19 +7,30 @@
 #include "Camera/CameraComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
+#include "Engine/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
 
-const FTBTidyRoom& TB::TidyShot::Room(int32 StageId)
+const FTBTidyRoom& TB::TidyShot::Room(const ATBGameState& State)
 {
 	static const FTBTidyRoom Default;
-	const auto* Stage = TB::PresentationData().StageFraming.Find(StageId);
+	const auto* Stage = State.ResultFraming();
 	return Stage ? Stage->Tidy : Default;
+}
+
+void TB::TidyShot::HidePackedProps(const ATBGameState& State, TSet<FPrimitiveComponentId>& Hidden)
+{
+	const float Time = State.ResultElapsed();
+	const auto& Props = State.TidyProps();
+	for (int32 I = 0; I < Props.Num(); ++I)
+		if (const auto* Prop = Props[I].Get(); Prop && Time >= PropTime(I))
+			Hidden.Add(Prop->GetStaticMeshComponent()->GetPrimitiveSceneId());
 }
 
 bool TB::TidyShot::UpdateCamera(APlayerController& Player, const ATBGameState& State, TWeakObjectPtr<ACameraActor>& Camera, bool WasRevealed)
 {
 	const bool Revealed = State.IsResultRevealed();
 	if (Revealed && WasRevealed && Camera.IsValid() && Player.GetViewTarget() == Camera.Get()) return true;
-	const auto& Shot = Room(TBLobbySettings::StageIndex(Player.GetWorld()));
+	const auto& Shot = Room(State);
 	const float Time = State.ResultElapsed();
 	const float Return = FMath::SmoothStep(PanEnd, FreeTimeStart, Time);
 	const FTransform Origin = Shot.PanOrigin();

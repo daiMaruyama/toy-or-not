@@ -198,10 +198,7 @@ void UTBAudioSubsystem::Tick(float DeltaTime)
 		if (Next == ETBMusicState::Results && !bResultCuePlayed && State->ResultStyle == ETBResultStyle::TidyRoom)
 		{
 			const float Elapsed = State->ResultElapsed();
-			if (const FTBAudioClip* Clip = SoundClips.Find(ETBSoundEvent::TidyRoom);
-			    Clip && Clip->Sound.Get() && Elapsed < Clip->Sound.Get()->GetDuration())
-				if (auto* Audio = CreateAudio(*Clip, ETBAudioCategory::Effects, ETBSoundEvent::TidyRoom, FVector::ZeroVector, nullptr, false))
-					Audio->Play(Elapsed);
+			PlayTimedCue(ETBSoundEvent::TidyRoom, Elapsed);
 			ResultMusicAt = World->GetTimeSeconds() + FMath::Max(0.f, ATBGameState::TidyRoomSeconds - Elapsed);
 			bResultCuePlayed = true;
 		}
@@ -328,6 +325,19 @@ void UTBAudioSubsystem::PlaySoundEvent(ETBSoundEvent Event, FVector Location, US
 	{
 		if (auto* Audio = CreateAudio(*Clip, ETBAudioCategory::Effects, Event, Location, AttachTo, false)) Audio->Play();
 	}
+}
+
+UAudioComponent* UTBAudioSubsystem::PlayTimedCue(ETBSoundEvent Event, float StartSeconds, float PlaybackRate)
+{
+	const FTBAudioClip* Clip = SoundClips.Find(Event);
+	if (!Clip || !Clip->Sound.Get() || StartSeconds >= Clip->Sound.Get()->GetDuration()) return nullptr;
+	auto* Audio = CreateAudio(*Clip, ETBAudioCategory::Effects, Event, FVector::ZeroVector, nullptr, false);
+	if (Audio)
+	{
+		Audio->SetPitchMultiplier(Audio->PitchMultiplier * PlaybackRate);
+		Audio->Play(StartSeconds);
+	}
+	return Audio;
 }
 
 UAudioComponent* UTBAudioSubsystem::StartLoop(ETBSoundEvent Event, USceneComponent* AttachTo)

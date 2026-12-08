@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 #pragma once
 #include "CoreMinimal.h"
+#include "PrimitiveComponentId.h"
 
 struct FTBBookRoom;
 struct FTBTidyRoom;
@@ -10,7 +11,7 @@ class APawn;
 class ATBGameState;
 class ACameraActor;
 
-// Entrance playback is authored on a ten-second timeline. Match preparation can run at a different duration.
+// 入場は10秒を基準に作り、試合の準備時間に合わせて再生速度を変える。
 namespace TB::EntranceShot
 {
 	inline constexpr float AuthoredSeconds = 10.f;
@@ -42,7 +43,7 @@ namespace TB::BookShot
 	}
 }
 
-// Camera positions and sparkle rays are relative to the same floor mark.
+// カメラときらめきは、同じ床の目印を基準にする。
 namespace TB::TidyShot
 {
 	inline constexpr float PanStart = .2f, PanEnd = 6.15f, FreeTimeStart = 8.f;
@@ -50,6 +51,8 @@ namespace TB::TidyShot
 	inline constexpr float PanFOV = 75.f;
 	inline constexpr float AimDistance = 600.f;
 
-	const FTBTidyRoom& Room(int32 StageId);
+	const FTBTidyRoom& Room(const ATBGameState& State);
+	inline float PropTime(int32 Index) { return FMath::Lerp(PanStart, PanEnd, (Index + 1.f) / 4.f); }
+	void HidePackedProps(const ATBGameState& State, TSet<FPrimitiveComponentId>& Hidden);
 	bool UpdateCamera(APlayerController& Player, const ATBGameState& State, TWeakObjectPtr<ACameraActor>& Camera, bool WasRevealed);
 }

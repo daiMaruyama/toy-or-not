@@ -135,7 +135,7 @@ bool FTBAudioSelectedCatalogTest::RunTest(const FString& Parameters)
 {
 	const auto* Settings = GetDefault<UTBAudioSettings>();
 	TestEqual(TEXT("Five music states registered"), Settings->Music.Num(), 5);
-	TestEqual(TEXT("All selected SE registered"), Settings->Sounds.Num(), int32(ETBSoundEvent::TidyRoom) + 1);
+	TestEqual(TEXT("All selected SE registered"), Settings->Sounds.Num(), int32(ETBSoundEvent::BookShutter) + 1);
 	const FTBAudioClip* Room = Settings->Sounds.Find(ETBSoundEvent::TidyRoom);
 	TestTrue(TEXT("Tidy room has one non-spatial crowd cue"), Room && !Room->bSpatial && Room->MaxInstances == 1 &&
 	    Room->Sound.ToSoftObjectPath().GetAssetName() == TEXT("S_TidyRoom"));

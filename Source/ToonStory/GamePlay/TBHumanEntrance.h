@@ -50,12 +50,9 @@ public:
 private:
 	uint64 HiddenHumansFrame = MAX_uint64;
 	TArray<FPrimitiveComponentId> HiddenHumanParts;
-	UPROPERTY()
-	TObjectPtr<USoundBase> DoorCloseSound;
 	TOptional<uint32> LastDoorSoundRound;
 	TOptional<uint32> LastPeekSoundRound;
 	TWeakObjectPtr<class UAudioComponent> PeekSound;
-	UPROPERTY() TObjectPtr<USoundBase> PeekFoley;
 	bool IsStairwellClear() const;
 	UPROPERTY(Replicated)
 	bool bHatchSecured = false;

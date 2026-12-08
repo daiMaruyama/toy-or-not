@@ -1,10 +1,11 @@
+// Copyright (c) 2026 Mamodou. All Rights Reserved.
 #pragma once
 #include "Camera/CameraActor.h"
 #include "TBEntranceCamera.generated.h"
 
 class ATBHumanEntrance;
 
-/** A non-replicated performance viewed only by the human who owns this shot. */
+/** 人間プレイヤーの画面だけに表示する入場演出。通信による複製は行わない。 */
 UCLASS()
 class ATBEntranceCamera : public ACameraActor
 {
@@ -20,6 +21,7 @@ private:
 	void PoseBear(float T, float Peek, float Shut, const FQuat& Swing);
 	void PlaceBearAtEdge(const FVector& Edge, const FVector& Inward, const FVector& Paw, float Engage, float HideDistance);
 	FVector PoseBearPush(float T, float Shut, float Engage);
+	void StepBearFeet(float Seconds);
 	void PoseHatch(float T, float Open, float Peek, float Shut, float Push, FVector& Eye, FVector& Aim);
 	FTransform RestArm;
 	FName PawBone;
@@ -28,6 +30,9 @@ private:
 	FTransform RestHead;
 	float PawSide = 1.f;
 	FTransform RestThighs[2];
+	FVector LastStepPosition = FVector::ZeroVector;
+	float LastStepTime = -1.f;
+	double WalkDistance = 0.;
 	UPROPERTY() TObjectPtr<class USkinnedMeshComponent> FeaturedToy;
 	UPROPERTY() TObjectPtr<class UStaticMeshComponent> Leaf;
 	UPROPERTY() TObjectPtr<class USkeletalMesh> BearMesh;

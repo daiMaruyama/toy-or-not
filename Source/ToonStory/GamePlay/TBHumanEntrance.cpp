@@ -3,9 +3,6 @@
 #include "Components/AudioComponent.h"
 #include "Data/TBCinematicShots.h"
 #include "Engine/GameInstance.h"
-#include "Kismet/GameplayStatics.h"
-#include "Sound/SoundBase.h"
-#include "UObject/ConstructorHelpers.h"
 #include "Components/SceneComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -21,7 +18,7 @@
 
 void ATBHumanEntrance::HideHumansForEntrance(TSet<FPrimitiveComponentId>& Hidden)
 {
-	// Human split-screen views share the roster and attachments for this rendered frame.
+	// 分割画面の人間同士は、そのフレームで隠す部品の一覧を共有する。
 	if (HiddenHumansFrame != GFrameCounter)
 	{
 		HiddenHumansFrame = GFrameCounter;
@@ -43,10 +40,6 @@ ATBHumanEntrance::ATBHumanEntrance()
 	PrimaryActorTick.bCanEverTick = true;
 	bReplicates = true;
 	bAlwaysRelevant = true;
-	static ConstructorHelpers::FObjectFinder<USoundBase> CloseSound(TEXT("/Game/Audio/SE/Story/CloseDoor.CloseDoor"));
-	DoorCloseSound = CloseSound.Object;
-	static ConstructorHelpers::FObjectFinder<USoundBase> Peek(TEXT("/Game/UI/Endings/Entrance/S_HumanPeek"));
-	PeekFoley = Peek.Object;
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
 	ApproachStart = CreateDefaultSubobject<USceneComponent>(TEXT("ApproachStart"));
@@ -66,27 +59,23 @@ ATBHumanEntrance::ATBHumanEntrance()
 void ATBHumanEntrance::PlayLocalPeekSound(uint32 Round, float Seconds, double PreparationSeconds)
 {
 	using namespace TB::EntranceShot;
-	if (!PeekFoley || LastPeekSoundRound == Round) return;
+	if (LastPeekSoundRound == Round) return;
 	LastPeekSoundRound = Round;
 	if (PeekSound.IsValid()) PeekSound->Stop();
-	const auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(GetGameInstance());
-	const float Volume = Audio ? Audio->GetCategoryVolume(ETBAudioCategory::Effects) : 1.f;
-	if (Volume <= 0.f) return;
 	const float SourceRate = RecordedPeekSeconds / PeekEnd;
 	const float Pitch = SourceRate * AuthoredSeconds / FMath::Max(.1, PreparationSeconds);
-	PeekSound = UGameplayStatics::SpawnSound2D(this, PeekFoley, Volume, Pitch, Seconds * SourceRate);
+	if (auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(GetGameInstance()))
+		PeekSound = Audio->PlayTimedCue(ETBSoundEvent::EntrancePeek, Seconds * SourceRate, Pitch);
 }
 
 void ATBHumanEntrance::PlayLocalDoorCloseSound(uint32 Round)
 {
 	// 分割画面のカメラが同じ扉を閉じても、端末のスピーカーでは一度だけ鳴らす。
-	if (!DoorCloseSound || (LastDoorSoundRound.IsSet() && LastDoorSoundRound.GetValue() == Round)) return;
+	if (LastDoorSoundRound == Round) return;
 	LastDoorSoundRound = Round;
-	const auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(GetGameInstance());
-	const float Volume = Audio ? Audio->GetCategoryVolume(ETBAudioCategory::Effects) : 1.f;
-	if (Volume <= 0.f) return;
 	// CloseDoor の最初の打音は約0.16秒。戸板が枠に当たるフレームから聞かせる。
-	UGameplayStatics::PlaySound2D(this, DoorCloseSound, .65f * Volume, 1.f, .15f);
+	if (auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(GetGameInstance()))
+		Audio->PlayTimedCue(ETBSoundEvent::EntranceDoor, .15f);
 }
 
 void ATBHumanEntrance::SetPreparing(bool Closed)

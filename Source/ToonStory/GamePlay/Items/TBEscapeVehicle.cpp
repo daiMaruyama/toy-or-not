@@ -127,7 +127,7 @@ bool ATBEscapeVehicle::Board(ATBCharacter* Toy)
 	Toy->GetCharacterMovement()->StopMovementImmediately();
 	Toy->GetCharacterMovement()->DisableMovement();
 	Toy->SetActorEnableCollision(false);
-	// The model car changes scale outside. Keep each rider at its own playable scale.
+	// 屋外で車の大きさが変わっても、乗員の大きさを保つ。
 	Toy->GetRootComponent()->SetUsingAbsoluteScale(true);
 	Toy->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
 	Toy->SetActorRelativeLocation(FVector(0, 0, 25));

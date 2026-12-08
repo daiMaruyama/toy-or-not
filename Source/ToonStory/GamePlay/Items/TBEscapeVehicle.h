@@ -55,7 +55,7 @@ private:
 	FVector2D DriveInput = FVector2D::ZeroVector;
 	double LastInputAt = 0;
 	FTransform StartTransform;
-	// Only the exterior uses a common physical size across gameplay maps.
+	// 屋外でのみ全ステージの車を同じ大きさにそろえる。
 	UPROPERTY(ReplicatedUsing=OnRep_OutdoorScale)
 	bool bOutdoorScale = false;
 	UFUNCTION()

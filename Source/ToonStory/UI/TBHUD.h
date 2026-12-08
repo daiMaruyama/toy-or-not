@@ -30,6 +30,7 @@ private:
 	friend class FTBPictureBookReview;
 #endif
 	bool bConfirmingLeave = false;
+	void UpdateMenusForPhase(const class ATBGameState& State, const class ATBController& Player);
 	// ポーズ（WBP_HudPause）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawPause();
 	class UTBHudPause* EnsurePauseWidget();
@@ -83,8 +84,6 @@ private:
 	void SelectBookPhoto(double StartTime, class FRenderTarget* Target, FIntRect View);
 	double BookPhotoStartTime = -1.;
 	float BookShutterAt = -1.f;
-	UPROPERTY()
-	TObjectPtr<class USoundBase> BookShutterSound;
 	UPROPERTY()
 	TObjectPtr<class UTexture2D> DefaultBookPhoto;
 	UPROPERTY(Transient)

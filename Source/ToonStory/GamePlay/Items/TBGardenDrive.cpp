@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Mamodou. All Rights Reserved.
 #include "GamePlay/Items/TBGardenDrive.h"
 #include "Core/TBGameState.h"
 #include "Core/TBPlayerState.h"
@@ -13,10 +14,12 @@
 #include "Components/PostProcessComponent.h"
 #include "ContentStreaming.h"
 #include "Engine/LevelStreamingDynamic.h"
+#include "Engine/Level.h"
+#include "Engine/TriggerBox.h"
 
 namespace
 {
-	// The car starts just clear of the porch steps and parks on the walk beside the lawn.
+	// 車は玄関の階段の先から走り始め、芝生に沿った歩道に停車する。
 	const FVector Parking(55, 0, 0);
 	constexpr double Travel = 210.;
 }
@@ -31,7 +34,7 @@ ATBGardenDrive::ATBGardenDrive()
 	Bounds->SetCollisionResponseToAllChannels(ECR_Ignore);
 	Bounds->SetGenerateOverlapEvents(false);
 	SetRootComponent(Bounds);
-	// Interior maps use different exposure volumes. Keep the exterior cut and playable cameras in the same light.
+	// 室内マップの露出設定に左右されず、走行と自由時間で同じ明るさにする。
 	auto* Exposure = CreateDefaultSubobject<UPostProcessComponent>(TEXT("OutdoorExposure"));
 	Exposure->SetupAttachment(Bounds);
 	Exposure->bUnbound = false;
@@ -44,7 +47,7 @@ ATBGardenDrive::ATBGardenDrive()
 	Exposure->Settings.AutoExposureBias = -.25f;
 	Exposure->Settings.bOverride_MotionBlurAmount = true;
 	Exposure->Settings.MotionBlurAmount = 0.f;
-	// Like the toy box, keep the walkable enclosure authoritative even while scenery is streaming.
+	// おもちゃ箱と同様に、景色の読み込み中もサーバー側に歩ける範囲を確保する。
 	auto AddBoundary = [this](FName Name, FVector Center, FVector Extent)
 	{
 		auto* Wall = CreateDefaultSubobject<UBoxComponent>(Name);
@@ -87,7 +90,7 @@ ATBGardenDrive::ATBGardenDrive()
 
 FTransform ATBGardenDrive::RoadPose(float Elapsed) const
 {
-	// Enter the shot at speed and ease to a stop beside the lawn.
+	// 走行中の車を画面に入れ、芝生の横でゆっくり止める。
 	const double A = FMath::Clamp(Elapsed / ParkTime, 0.f, 1.f);
 	const double Remaining = (1. - A) * (1. - A * A);
 	const FVector Point = Parking + FVector(Travel * Remaining, 12. * Remaining * Remaining, 0.);
@@ -103,7 +106,7 @@ float ATBGardenDrive::CameraFieldOfView(float Seconds)
 FTransform ATBGardenDrive::CameraPose(float Elapsed) const
 {
 	const FTransform Pose = RoadPose(Elapsed);
-	// Look across the car toward the neighbor's driveway and fence, staying on the same side through dismount.
+	// 車越しに私道と柵を映し、降車後もカメラを同じ側に保つ。
 	const FVector TrackingEye = Pose.TransformPosition(FVector(104, 90, 42));
 	const FVector TrackingAim = Pose.TransformPosition(FVector(-6, -3, 6));
 	const FVector LandingEye = GetActorTransform().TransformPosition(Parking + FVector(-128, -118, 48));
@@ -125,7 +128,7 @@ void ATBGardenDrive::BeginPlay()
 {
 	Super::BeginPlay();
 	bool bSuccess = false;
-	// The same package name on server and clients is required for network level visibility.
+	// サーバーとクライアントが同じレベルの表示状態を共有できるよう名前を固定する。
 	const FString InstanceName(TEXT("TB_GardenExit_Instance"));
 	ULevelStreamingDynamic::FLoadLevelInstanceParams Params(GetWorld(), TEXT("/Game/Maps/GardenExit/TB_MapleFrontWalk"), GetActorTransform());
 	Params.OptionalLevelNameOverride = &InstanceName;
@@ -135,10 +138,35 @@ void ATBGardenDrive::BeginPlay()
 	{
 		UE_LOG(LogTemp, Warning, TEXT("Could not load the garden exit stage"));
 	}
-	else if (GetNetMode() != NM_DedicatedServer)
+	else if (Stage)
 	{
-		// Give the opening shot texture-streaming priority while the players are still at the ignition.
+		Stage->OnLevelShown.AddUniqueDynamic(this, &ATBGardenDrive::ApplyBoundaryMarks);
+		if (Stage->IsLevelVisible()) ApplyBoundaryMarks();
+		if (GetNetMode() == NM_DedicatedServer) return;
+		// 点火中に、最初のカメラ位置に必要なテクスチャを優先して読み込む。
 		IStreamingManager::Get().AddViewLocation(CameraPose(0.f).GetLocation(), 1.f, false, FreeTime);
+	}
+}
+
+void ATBGardenDrive::ApplyBoundaryMarks()
+{
+	const ULevel* Level = Stage ? Stage->GetLoadedLevel() : nullptr;
+	if (!Level) return;
+	// 読み込み中も床と壁は有効にしておき、表示できた時点で前庭の編集用ボックスに合わせる。
+	TInlineComponentArray<UBoxComponent*> Walls(this);
+	for (AActor* Actor : Level->Actors)
+	{
+		const auto* Mark = Cast<ATriggerBox>(Actor);
+		if (!Mark || !Mark->ActorHasTag(TEXT("TB.Garden.Boundary"))) continue;
+		const auto* Shape = Cast<UBoxComponent>(Mark->GetCollisionComponent());
+		if (!Shape) continue;
+		for (UBoxComponent* Wall : Walls)
+			if (Mark->ActorHasTag(Wall->GetFName()))
+			{
+				Wall->SetWorldTransform(Shape->GetComponentTransform());
+				Wall->SetBoxExtent(Shape->GetUnscaledBoxExtent());
+				break;
+			}
 	}
 }
 
@@ -168,7 +196,7 @@ bool FTBGardenView::Update(APlayerController& Player, const ATBGameState& State,
 	if (!Camera.IsValid())
 	{
 		Camera = Player.GetWorld()->SpawnActor<ACameraActor>();
-		// Hold the last indoor framing while the car and its attached pawn move to the walk.
+		// 車と乗員が歩道へ移動する間、最後の室内の構図を保つ。
 		if (Camera.IsValid() && Player.PlayerCameraManager)
 		{
 			const auto& LastView = Player.PlayerCameraManager->GetCameraCacheView();
@@ -178,7 +206,9 @@ bool FTBGardenView::Update(APlayerController& Player, const ATBGameState& State,
 		}
 	}
 	const bool bInside = Seconds < ATBGardenDrive::GateCoverSeconds || bWaitingForWalk;
-	if (!bInside && RevealAt < 0.f)
+	// 庭が遅れた端末は室内の出口に戻し、景色が揃ったフレームで歩道へ切り替える。
+	const bool bSceneChanged = StageVisible != bShowingGarden;
+	if (!bInside && (RevealAt < 0.f || bSceneChanged))
 	{
 		RevealAt = Seconds;
 		if (Player.PlayerCameraManager) Player.PlayerCameraManager->SetGameCameraCutThisFrame();
@@ -202,12 +232,13 @@ bool FTBGardenView::Update(APlayerController& Player, const ATBGameState& State,
 	if (Camera.IsValid())
 	{
 		const bool Fixed = Revealed;
-		if (!Fixed || !bFixed || Player.GetViewTarget() != Camera.Get())
+		if (!Fixed || !bFixed || bSceneChanged || Player.GetViewTarget() != Camera.Get())
 		{
-			Camera->SetActorTransform(Garden ? Garden->CameraPose(Seconds) : State.ResultShot);
+			Camera->SetActorTransform(StageVisible ? Garden->CameraPose(Seconds) : State.ResultShot);
 			Camera->GetCameraComponent()->SetFieldOfView(ATBGardenDrive::CameraFieldOfView(Seconds));
 		}
 		bFixed = Fixed;
+		bShowingGarden = StageVisible;
 		if (Revealed) Player.SetControlRotation(FRotator(0, Camera->GetActorRotation().Yaw, 0));
 		if (Player.GetViewTarget() != Camera.Get())
 		{
@@ -221,7 +252,7 @@ bool FTBGardenView::Update(APlayerController& Player, const ATBGameState& State,
 void ATBGardenDrive::DismountPassengers(const ATBGameState& State, ATBEscapeVehicle& Vehicle) const
 {
 	const int32 Total = State.EscapedPlayers.Num();
-	// Spread the exits over the same short interval even with a full car or a late server tick.
+	// 満車やサーバー更新の遅れがあっても、同じ時間内に順番に降ろす。
 	while (!Vehicle.Passengers.IsEmpty())
 	{
 		const int32 Done = Total - Vehicle.Passengers.Num();
@@ -241,7 +272,7 @@ void ATBGardenDrive::DismountPassengers(const ATBGameState& State, ATBEscapeVehi
 		const FVector Roof = FVector(CarBounds.GetCenter().X, CarBounds.GetCenter().Y, CarBounds.Max.Z);
 		const FVector Takeoff = Roof + ExitDirection * 6. + FVector::UpVector * (Toy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
 		if (!Vehicle.LeaveAt(Toy, Takeoff)) break;
-		// Start at the car and cover the distance to this passenger's mark during the hop.
+		// 車の上から飛び出し、着地時刻に各乗員の足元の目印に届く速度を求める。
 		constexpr float Flight = ATBGardenDrive::HopSeconds;
 		const FVector Launch = (Stand - Takeoff) / Flight - FVector::UpVector * (.5f * Toy->GetCharacterMovement()->GetGravityZ() * Flight);
 		Toy->LaunchCharacter(Launch, true, true);

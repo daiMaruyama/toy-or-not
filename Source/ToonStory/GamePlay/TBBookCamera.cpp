@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Mamodou. All Rights Reserved.
 #include "GamePlay/TBBookCamera.h"
 #include "Core/TBGameHelpers.h"
 #include "Core/TBGameState.h"
@@ -13,7 +14,8 @@
 
 const FTBBookRoom* TB::BookShot::FindRoom(const UWorld* World)
 {
-	const auto* Stage = TB::PresentationData().StageFraming.Find(TBLobbySettings::StageIndex(World));
+	const auto* State = TB::GS(World);
+	const auto* Stage = State ? State->ResultFraming() : nullptr;
 	return Stage ? &Stage->Book : nullptr;
 }
 
@@ -30,7 +32,7 @@ ATBBookCamera::ATBBookCamera()
 	PP.bOverride_MotionBlurAmount = true; PP.MotionBlurAmount = 0;
 }
 
-// The Blueprint owns the furniture and its materials. Tags identify the moving and printed parts.
+// 本と机の部品はBlueprintで配置し、動かす部位と印刷面をタグで識別する。
 void ATBBookCamera::PostInitializeComponents()
 {
 	Super::PostInitializeComponents();
@@ -82,7 +84,7 @@ void ATBBookCamera::Pose(float Seconds)
 		return;
 	}
 
-	// Back away along the cover's sightline before tilting up toward the winners.
+	// 表紙を見ながら後退してから勝者の方へカメラを向ける。
 	const FTransform& TablePose = GetActorTransform();
 	const FVector Start = TablePose.TransformPosition(CloseEye);
 	const FVector Bend = TablePose.TransformPosition(Focus + FVector(-65,-5,100));
@@ -117,7 +119,7 @@ bool ATBBookCamera::HoldFinalView(APlayerController& Player, TWeakObjectPtr<ACam
 		}
 		else
 		{
-			// Also frame the winners if a spectator joins after the book has closed.
+			// 本が閉じた後に参加した観戦者にも勝者を映す。
 			if (!Camera.IsValid()) Camera = Player.GetWorld()->SpawnActor<ACameraActor>();
 			if (!Camera.IsValid()) return false;
 			Camera->SetActorTransform(Room->FreeView());
@@ -132,7 +134,7 @@ bool ATBBookCamera::HoldFinalView(APlayerController& Player, TWeakObjectPtr<ACam
 
 float TB::BookShot::MovementYaw(const APawn& Pawn)
 {
-	// The winner can face the audience while moving across the fixed book shot.
+	// 固定カメラの前を横切りながら観客の方を向けるようにする。
 	const auto* Match = TB::GS(Pawn.GetWorld());
 	const auto* PC = Cast<APlayerController>(Pawn.GetController());
 	if (Match && Match->Phase == ETBPhase::Results && Match->ResultStyle == ETBResultStyle::PictureBook &&

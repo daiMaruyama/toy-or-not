@@ -2,6 +2,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Tests/TBTestMatch.h"
 #include "Audio/TBAudioSubsystem.h"
+#include "Audio/TBAudioSettings.h"
 #include "Character/TBCharacter.h"
 #include "Character/TBToyCharacter.h"
 #include "Character/TBToyPresentation.h"
@@ -11,6 +12,7 @@
 #include "Core/TBLobbySettings.h"
 #include "Core/TBPlayerState.h"
 #include "Data/TBPresentationData.h"
+#include "Data/TBCinematicShots.h"
 #include "GamePlay/Items/TBEscapeExit.h"
 #include "GamePlay/Items/TBGardenDrive.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
@@ -27,6 +29,8 @@
 #include "AudioThread.h"
 #include "Sound/SoundBase.h"
 #include "Components/BoxComponent.h"
+#include "Components/ChildActorComponent.h"
+#include "Engine/TriggerBox.h"
 #include "Components/StaticMeshComponent.h"
 #if WITH_EDITOR
 #include "Rendering/SkeletalMeshRenderData.h"
@@ -36,6 +40,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Light.h"
 #include "Engine/LevelStreaming.h"
+#include "Engine/LevelStreamingDynamic.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -51,6 +56,8 @@
 #include "Misc/Crc.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/GameInstance.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/ScopeExit.h"
@@ -83,7 +90,7 @@ static void CheckLightsAtVictory(FAutomationTestBase& Test, UWorld* World, TFunc
 		Test.TestTrue(TEXT("The authored switchable rooms were exercised"), Rooms.Num() > 1 && Fixtures >= Rooms.Num());
 }
 
-// Headless runs have no projection viewport. Check the same camera's frustum there.
+// 画面を持たない実行では、同じカメラの視錐台を使う。
 static bool IsInsideShot(APlayerController& Viewer, const FVector& Subject)
 {
 	int32 Width, Height;
@@ -102,7 +109,7 @@ static bool IsInsideShot(APlayerController& Viewer, const FVector& Subject)
 	return Local.X > 0 && FMath::Abs(Local.Y) < HalfWidth && FMath::Abs(Local.Z) < HalfWidth / Lens->AspectRatio;
 }
 
-// Optional standalone review capture. The normal game and test runs install no capture delegate.
+// 録画を明示した単独実行だけキャプチャを登録する。
 static bool RecordStageReel(UWorld* World, float Seconds)
 {
 	FString Directory;
@@ -135,10 +142,15 @@ static bool RecordResultReel(ATBGameState* State)
 	return RecordStageReel(State->GetWorld(), State->EndTime - State->GetServerWorldTimeSeconds());
 }
 
-static void WaitForRecordedResult(ATBGameState* State)
+static void WaitForRecordedResult(FAutomationTestBase& Test, ATBGameState* State)
 {
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Source = TWeakObjectPtr<ATBGameState>(State)]()
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, Source = TWeakObjectPtr<ATBGameState>(State)]()
 	{
+		if (Source.IsValid() && Source->IsLobbyReturnStopped())
+		{
+			Test.AddError(FString::Printf(TEXT("Result recording stopped while returning to lobby: %s"), *Source->LobbyReturnError));
+			return true;
+		}
 		return !Source.IsValid() || Source->Phase != ETBPhase::Results || Source->bTravelPending;
 	}));
 }
@@ -235,6 +247,7 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	if (!TestTrue(TEXT("Toy boards"), Vehicle->Board(Toy))) return false;
 	State->EscapedPlayers.Add(Info);
 	State->bVehicleEscapeResult = true;
+	const FTransform ExpectedIndoorResultShot = Exit->ResultCamera->GetComponentTransform();
 	Mode->Finish(ETBWinner::Toys, TEXT("test"));
 	TestEqual(TEXT("Car style"), State->ResultStyle, ETBResultStyle::GardenDrive);
 	TestTrue(TEXT("Result time grows by the presentation"),
@@ -244,9 +257,13 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 
 	if (!TestNotNull(TEXT("Garden set"), State->ResultGarden.Get())) return false;
 	auto* Garden = State->ResultGarden.Get();
-	TestTrue(TEXT("The fallback view frames the outdoor winners"), State->ResultShot.Equals(Garden->CameraPose(ATBGardenDrive::FreeTime)));
+	FTransform IndoorResultShot = ExpectedIndoorResultShot;
+	IndoorResultShot.SetScale3D(FVector::OneVector);
+	TestTrue(TEXT("The server keeps the indoor escape view as the replicated fallback"),
+		State->ResultShot.Equals(IndoorResultShot) && !State->ResultShot.Equals(Garden->CameraPose(ATBGardenDrive::FreeTime)));
 	const auto Start = Garden->RoadPose(0.f);
 	const auto Park = Garden->RoadPose(ATBGardenDrive::ParkTime);
+	const float MidDrive = FMath::Lerp(ATBGardenDrive::GateCoverSeconds, ATBGardenDrive::ParkTime, .5f);
 	TestTrue(TEXT("The first result frame puts the car on the sidewalk"), FVector::Dist2D(Vehicle->GetActorLocation(), Start.GetLocation()) < 1.);
 	TestTrue(TEXT("The drive opens in motion"), FVector::Dist2D(Start.GetLocation(), Garden->RoadPose(.1f).GetLocation()) > 5.);
 	TestTrue(TEXT("Road bends through the garden"), !Start.GetRotation().Equals(Park.GetRotation(), .01));
@@ -257,10 +274,14 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	TestTrue(TEXT("The indoor framing holds while the gate darkens"), PC->bResultFade &&
 	    FVector::Dist(IndoorEye, Garden->CameraPose(0.f).GetLocation()) > 1000.);
 	State->ResultGarden = nullptr;
-	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 1.;
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - MidDrive;
 	PC->UpdateResultView();
-	TestTrue(TEXT("Delayed garden replication keeps the covered view indoors"),
-	    PC->GetViewTarget()->GetActorLocation().Equals(IndoorEye) && !PC->IsResultShown());
+	TestTrue(TEXT("Missing garden stream keeps the covered view indoors"),
+	    PC->GetViewTarget()->GetActorLocation().Equals(IndoorEye) && PC->bResultFade);
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGardenDrive::ParkTime;
+	PC->UpdateResultView();
+	TestTrue(TEXT("Missing garden stream keeps the parked view indoors"),
+	    PC->GetViewTarget()->GetActorTransform().Equals(IndoorResultShot) && !PC->IsResultShown());
 	State->ResultGarden = Garden;
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 2.;
 	PC->UpdateResultView();
@@ -276,7 +297,6 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	        (Garden->GuestSpot(0).GetLocation() - Toy->GetActorLocation()).GetSafeNormal2D()) > .95);
 	TestFalse(TEXT("Escaped toy is visible"), Toy->IsHidden());
 	TestTrue(TEXT("Car is empty"), Vehicle->Passengers.IsEmpty());
-	TestTrue(TEXT("Toy lands beside the parked vehicle"), FVector::Dist2D(Toy->GetActorLocation(), Park.GetLocation()) < 280.f);
 	TestTrue(TEXT("Car stops at the sidewalk dismount mark"), FVector::Dist2D(Vehicle->GetActorLocation(), Park.GetLocation()) < 1.f);
 	TestTrue(TEXT("Movement waits until the landing shot is finished"), Toy->IsMovementLocked());
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGardenDrive::FreeTime;
@@ -286,22 +306,32 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	TestTrue(TEXT("Framing stays fixed throughout free time"),
 	    Garden->CameraPose(ATBGardenDrive::FreeTime).Equals(Garden->CameraPose(ATBGardenDrive::FreeTime + 8.f)));
 	TestTrue(TEXT("Escaped toy celebrates"), Toy->IsCelebrating() && !Toy->IsMovementLocked());
-	// The local level and the replicated actor reference can each be unavailable.
+	// 端末のレベルと、複製された庭の参照はそれぞれ独立に遅れることがある。
 	const auto* Stream = FindFProperty<FObjectPropertyBase>(Garden->GetClass(), TEXT("Stage"));
 	if (!TestNotNull(TEXT("Garden stream exists"), Stream)) return false;
 	auto* SavedStream = Stream->GetObjectPropertyValue_InContainer(Garden);
+	auto* LoadingStream = NewObject<ULevelStreamingDynamic>(World);
+	Stream->SetObjectPropertyValue_InContainer(Garden, LoadingStream);
+	PC->EndResultPresentation();
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - MidDrive;
+	PC->UpdateResultView();
+	TestTrue(TEXT("Pending scenery keeps the last view covered during the drive"), PC->bResultFade &&
+	    !PC->GetViewTarget()->GetActorTransform().Equals(IndoorResultShot));
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGardenDrive::FreeTime;
+	PC->UpdateResultView();
+	TestTrue(TEXT("Pending scenery times out at the indoor exit"), PC->GetViewTarget()->GetActorTransform().Equals(IndoorResultShot));
+	Stream->SetObjectPropertyValue_InContainer(Garden, SavedStream);
+	PC->UpdateResultView();
+	TestTrue(TEXT("Scenery arriving during free time switches to the winners without a restart"),
+	    PC->GetViewTarget()->GetActorTransform().Equals(Garden->CameraPose(ATBGardenDrive::FreeTime)));
+
 	Stream->SetObjectPropertyValue_InContainer(Garden, nullptr);
 	PC->EndResultPresentation();
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - MidDrive;
 	PC->UpdateResultView();
-	TestTrue(TEXT("Missing scenery keeps the camera by the escaped toy"),
-	    FVector::Dist(PC->GetViewTarget()->GetActorLocation(), Toy->GetActorLocation()) < 1000.);
+	TestTrue(TEXT("A failed stream immediately reveals the indoor exit during the drive"),
+	    PC->GetViewTarget()->GetActorTransform().Equals(IndoorResultShot));
 	Stream->SetObjectPropertyValue_InContainer(Garden, SavedStream);
-	State->ResultGarden = nullptr;
-	PC->EndResultPresentation();
-	PC->UpdateResultView();
-	TestTrue(TEXT("An unresolved garden actor uses the replicated outdoor view"),
-	    PC->GetViewTarget()->GetActorTransform().Equals(State->ResultShot));
-	State->ResultGarden = Garden;
 	Info->Team = ETBTeam::Human;
 	TestTrue(TEXT("Losing human can only watch the toys"), Toy->IsMovementLocked() && PC->IsSpectatingResults() && !Toy->TryEmote(ETBEmoteKind::Wave));
 	Info->Team = ETBTeam::Toy;
@@ -331,7 +361,7 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	AddInfo(FString::Printf(TEXT("Box lid in this map: %d"), bLid));
 	TestEqual(TEXT("Human win uses the lid when the box room exists"), State->ResultStyle, bLid ? ETBResultStyle::Lid : ETBResultStyle::None);
 
-	// An editor timing change must move both the reveal and the server's end-of-round deadline.
+	// エディタで演出を延ばしたら、自由時間の開始・終了も同じだけ後ろへずれる。
 	auto& Timing = const_cast<UTBPresentationData&>(TB::PresentationData()).BookTiming;
 	TGuardValue<float> LongerPull(Timing.PullSeconds, Timing.PullSeconds + .5f);
 	Playing.Hold(State->GetServerWorldTimeSeconds() - 1.);
@@ -406,17 +436,22 @@ bool FTBPictureBookReview::RunTest(const FString&)
 		if (World->GetTimeSeconds() < Warmup) return false;
 		if (UTBLoadingScreenSubsystem::IsCovering(World->GetGameInstance()) && World->GetTimeSeconds() < ReadyDeadline) return false;
 		TestFalse(TEXT("The stage is visible before the clock expires"), UTBLoadingScreenSubsystem::IsCovering(World->GetGameInstance()));
+		if (auto* Hud = Cast<ATBHUD>(PC->GetHUD()))
+		{
+			Hud->NotifyHitBoxClick(TEXT("OpenOptions"));
+			TestTrue(TEXT("Options are open when the clock runs out"), Hud->IsChatBlocked());
+		}
 		if (HideHUD) GameViewport->ToggleUI();
 		State->EndTime = World->GetTimeSeconds() - 1.;
 		CheckLightsAtVictory(*this, World, [Mode] { Mode->CheckWin(); });
 		TestEqual(TEXT("Clock ends this round"), State->ResultStyle, ETBResultStyle::PictureBook);
 		if (FParse::Param(FCommandLine::Get(), TEXT("PictureBookLate")))
-			State->ResultStartTime -= .5; // Simulate a client receiving the finish after the normal flash.
+			State->ResultStartTime -= .5; // 通常のフラッシュ時刻を過ぎて決着を受け取る端末を再現する。
 		RecordResultReel(State);
 		if (Other)
 		{
 			const bool FailThisRound = FParse::Param(FCommandLine::Get(), TEXT("PictureBookFallback"));
-			// A missing render target this round must not be retried. A failure from an older round must be.
+			// 同じ決着の撮影失敗は再試行せず、次の決着では再び撮影する。
 			for (ATBController* Viewer : {PC, Other})
 				if (auto* Hud = Cast<ATBHUD>(Viewer->GetHUD()))
 					Hud->SelectBookPhoto(State->ResultStartTime - (FailThisRound ? 0. : 1.), nullptr, FIntRect(0, 0, 0, 0));
@@ -464,7 +499,10 @@ bool FTBPictureBookReview::RunTest(const FString&)
 	{
 		if (State->ResultElapsed() < 1.f) return false;
 		const auto* Hud = Cast<ATBHUD>(PC->GetHUD());
-		TestTrue(TEXT("A shutter sound is assigned and the local shutter has fired"), Hud && Hud->BookShutterSound && Hud->BookShutterAt >= 0.f);
+		TestTrue(TEXT("The book closes Options before the result sign"), Hud && !Hud->IsChatBlocked());
+		const auto* Shutter = GetDefault<UTBAudioSettings>()->Sounds.Find(ETBSoundEvent::BookShutter);
+		TestTrue(TEXT("A catalogued shutter sound is assigned and the local shutter has fired"),
+			Shutter && !Shutter->Sound.IsNull() && Hud && Hud->BookShutterAt >= 0.f);
 		if (FParse::Param(FCommandLine::Get(), TEXT("PictureBookLate")))
 			TestTrue(TEXT("Late notification starts the shutter locally before the page turns"), Hud && Hud->BookShutterAt >= .5f);
 		return true;
@@ -549,7 +587,7 @@ bool FTBPictureBookReview::RunTest(const FString&)
 	FString StageReelDirectory;
 	if (FParse::Value(FCommandLine::Get(), TEXT("StageReel="), StageReelDirectory))
 	{
-		WaitForRecordedResult(State);
+		WaitForRecordedResult(*this, State);
 	}
 	if (Other)
 	{
@@ -575,6 +613,19 @@ static bool CheckFrontWalkFraming(FAutomationTestBase& Test, const ATBGardenDriv
 	const auto* Stream = UGameplayStatics::GetStreamingLevel(&Garden, TEXT("TB_GardenExit_Instance"));
 	const ULevel* Level = Stream ? Stream->GetLoadedLevel() : nullptr;
 	if (!Test.TestNotNull(TEXT("Front walk scenery is loaded"), Level)) return false;
+	int32 Boundaries = 0;
+	TInlineComponentArray<UBoxComponent*> Walls(&Garden);
+	for (const AActor* Actor : Level->Actors)
+		if (const auto* Mark = Cast<ATriggerBox>(Actor); Mark && Mark->ActorHasTag(TEXT("TB.Garden.Boundary")))
+			for (const auto* Wall : Walls)
+				if (Mark->ActorHasTag(Wall->GetFName()))
+				{
+					const auto* Shape = CastChecked<UBoxComponent>(Mark->GetCollisionComponent());
+					Test.TestTrue(TEXT("Walk boundary follows its authored box"), Wall->GetComponentTransform().Equals(Shape->GetComponentTransform(), .1) &&
+					    Wall->GetUnscaledBoxExtent().Equals(Shape->GetUnscaledBoxExtent(), .1));
+					++Boundaries;
+				}
+	Test.TestEqual(TEXT("All nine boundary boxes are authored on the walk"), Boundaries, 9);
 	TArray<FBox> Backdrop;
 	TArray<FBox> Fences;
 	for (const AActor* Actor : Level->Actors)
@@ -591,13 +642,13 @@ static bool CheckFrontWalkFraming(FAutomationTestBase& Test, const ATBGardenDriv
 			    !Name.StartsWith(TEXT("SM_Hedge")) && !Name.StartsWith(TEXT("SM_Base")) &&
 			    !Name.StartsWith(TEXT("SM_Terrace")) && !Name.StartsWith(TEXT("SM_Wall")) &&
 			    !Name.StartsWith(TEXT("SM_DriveWay")) && Name != TEXT("SM_House_16")) continue;
-			// The porch, stairs and paving use placed instances inside their mesh components.
+			// 玄関・階段・石畳はメッシュ内に配置されたインスタンスを使う。
 			const FBox Box = Part->CalcBounds(Part->GetComponentTransform().GetRelativeTransform(Garden.GetActorTransform())).GetBox();
 			Backdrop.Add(Box);
 			if (bFence) Fences.Add(Box);
 		}
 	}
-	// Sample the dressed surfaces in the actual streamed set, including those above the ground plane.
+	// 歩道の床面より高いものも含め、実際に読み込んだ背景の表面を調べる。
 	for (int32 Frame = 0; Frame <= FMath::CeilToInt(ATBGardenDrive::FreeTime * 24.f); ++Frame)
 	{
 		const float Seconds = Frame / 24.f;
@@ -640,7 +691,7 @@ static bool CaptureSidewalkDrive(FAutomationTestBase& Test, UWorld* World, ATBGa
 		Model->RefreshToyPresentation();
 	}
 	if (!Test.TestTrue(TEXT("Driver boards"), Car->Board(Toy))) return false;
-	// Enter at wheel height, as a normally driven car would, rather than at the trigger's elevated pivot.
+	// 車輪の高さから進入し、実際の乗車状態で出口を通る。
 	FVector Entry = Gate->ExitArea->GetComponentLocation();
 	const double WheelOffset = Car->GetActorLocation().Z - Car->Collision->Bounds.GetBox().Min.Z;
 	FHitResult Ground;
@@ -651,7 +702,7 @@ static bool CaptureSidewalkDrive(FAutomationTestBase& Test, UWorld* World, ATBGa
 		Entry.Z = Ground.ImpactPoint.Z + WheelOffset + 1;
 	Car->SetActorLocation(Entry, false, nullptr, ETeleportType::TeleportPhysics);
 	Gate->ExitArea->UpdateOverlaps();
-	// A residential pet flap must rise before the car can pass it.
+	// 住宅の小扉は車より先に持ち上がる。
 	CheckLightsAtVictory(Test, World, [State, Gate]
 	{
 		for (int32 Frame = 0; Frame < 60 && State->Phase == ETBPhase::Playing; ++Frame) Gate->Tick(1.f / 60.f);
@@ -670,10 +721,13 @@ static bool CaptureSidewalkDrive(FAutomationTestBase& Test, UWorld* World, ATBGa
 	CheckFrontWalkFraming(Test, *Garden);
 	const double Started = World->GetTimeSeconds();
 	const bool Recording = RecordResultReel(State);
+	const float CapsuleRadius = Toy->GetCapsuleComponent()->GetScaledCapsuleRadius();
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, &Test]()
 	{
 		if (World->GetTimeSeconds() < Started + 2.2) return false;
 		Test.TestTrue(TEXT("Passenger stays with the car during the outdoor shot"), Toy->EscapeVehicle == Car);
+		if (const auto* Rider = Cast<ATBToyCharacter>(Toy))
+			Test.TestTrue(TEXT("The toy model begins its exit at zero visual scale"), Rider->ToyVisual->GetRelativeScale3D().IsNearlyZero());
 		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("GardenDrive/road.png"), false, false);
 		return true;
 	}));
@@ -700,6 +754,11 @@ static bool CaptureSidewalkDrive(FAutomationTestBase& Test, UWorld* World, ATBGa
 		    FVector::UpVector * Toy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 		Test.TestTrue(FString::Printf(TEXT("Dismounted toy stands on the visible sidewalk (%s)"), *FeetInGarden.ToString()),
 		    FMath::Abs(FeetInGarden.Z) < 8. && Toy->GetCharacterMovement()->IsMovingOnGround());
+		Test.TestTrue(TEXT("Dismounted toy settles near the first guest spot"),
+		    FVector::Dist2D(Toy->GetActorLocation(), State->ResultGarden->GuestSpot(0).GetLocation()) < 25.f);
+		if (const auto* Rider = Cast<ATBToyCharacter>(Toy))
+			Test.TestTrue(TEXT("Landing restores the playable visual scale"), Rider->ToyVisual->GetRelativeScale3D().Equals(FVector(TBToyPresentation::SizeScale)));
+		Test.TestEqual(TEXT("Dismount preserves the collision radius"), Toy->GetCapsuleComponent()->GetScaledCapsuleRadius(), CapsuleRadius);
 		Test.TestTrue(TEXT("Dismounted toy is inside the fixed camera frame"), IsInsideShot(*PC, Toy->GetActorLocation()));
 		Test.TestTrue(TEXT("Driver can start a wave during the ten-second window"), Toy->TryEmote(ETBEmoteKind::Wave));
 		return true;
@@ -723,7 +782,7 @@ static bool CaptureSidewalkDrive(FAutomationTestBase& Test, UWorld* World, ATBGa
 	{
 		if (World->GetTimeSeconds() < Started + 8.5)
 		{
-			// Cross in front of the car without walking out of the fixed celebration frame.
+			// 固定カメラの範囲内で車の前を横切る。
 			if (FVector::Dist2D(*Stand, Toy->GetActorLocation()) < 24.f)
 				Toy->AddMovementInput(-PC->GetViewTarget()->GetActorRightVector(), .5f);
 			return false;
@@ -743,7 +802,7 @@ static bool CaptureSidewalkDrive(FAutomationTestBase& Test, UWorld* World, ATBGa
 			Toy->TryEmote(ETBEmoteKind::Cheer);
 			return true;
 		}));
-		WaitForRecordedResult(State);
+		WaitForRecordedResult(Test, State);
 	}
 	return true;
 }
@@ -752,7 +811,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBGardenStageTest, "ToonStory.GardenDrive.OnSt
 	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBGardenStageTest::RunTest(const FString&)
 {
-	// Uses the placed car and gate, then lets this standalone match return to the lobby normally.
+	// 配置済みの車と出口を使い、試合終了後は通常どおりロビーへ戻る。
 	if (!FParse::Param(FCommandLine::Get(), TEXT("GardenDriveReview")))
 	{
 		AddInfo(TEXT("Run with -GardenDriveReview in a fresh standalone stage to capture the drive and landing."));
@@ -772,7 +831,7 @@ bool FTBGardenStageTest::RunTest(const FString&)
 	auto* Gate = *Gates;
 	TBTest::BeginPlaying(*State);
 	State->EndTime = World->GetTimeSeconds() + 600.;
-	// Real matches stream the walk during ignition, before a player drives to the gate.
+	// 実際の対戦と同じく、門に着く前の点火中に歩道を読み込む。
 	auto* Mode = World->GetAuthGameMode<ATBGameMode>();
 	if (!Mode || !TestTrue(TEXT("Ignition preloads the front walk"), Mode->StartEscapePhase())) return false;
 	const double Deadline = World->GetTimeSeconds() + FTBEscapeIgnition::Duration + 2.;
@@ -801,7 +860,7 @@ static void CheckDoorImpactTransition(FAutomationTestBase& Test, ATBEntranceCame
 	Test.TestFalse(TEXT("A closed door does not signal another impact"), Shot.Pose(End, Eye, Look, FOV));
 }
 
-// Sample the actual stage meshes, including non-colliding trim which still occludes the performance.
+// 演出を隠し得る、当たり判定のない装飾も含めて実際のステージ目線で調べる。
 static void CheckDemoDuckPath(FAutomationTestBase& Test, UWorld* World)
 {
 	const auto* Entrance = ATBHumanEntrance::Find(World);
@@ -866,7 +925,7 @@ static void CheckDemoDuckPath(FAutomationTestBase& Test, UWorld* World)
 }
 
 #if WITH_EDITOR
-// Follow the actual plush at each inner shoulder tip, independent of the imported bone origin.
+// ボーンの原点ではなく、ぬいぐるみの左右の肩の内側の頂点を追う。
 static void CheckBearShoulders(FAutomationTestBase& Test, ATBEntranceCamera& Shot, UPoseableMeshComponent& Bear)
 {
 	const auto* Data = Bear.GetSkinnedAsset()->GetResourceForRendering();
@@ -906,7 +965,7 @@ static void CheckBearShoulders(FAutomationTestBase& Test, ATBEntranceCamera& Sho
 	Test.TestTrue(TEXT("Both sewn shoulders stay at their initial places on the torso"), MaxDrift < .05);
 }
 
-// Use the posed render mesh here. A head socket cannot tell us when an ear has entered the lid.
+// ポーズを適用したメッシュを使い、頭のソケットだけでは分からない耳とふたの干渉も調べる。
 static void CheckEntranceClearance(FAutomationTestBase& Test, ATBEntranceCamera& Shot, ATBHumanEntrance& Entrance,
 	UPoseableMeshComponent& Bear, UStaticMeshComponent& Leaf)
 {
@@ -956,7 +1015,7 @@ static void CheckEntranceClearance(FAutomationTestBase& Test, ATBEntranceCamera&
 			Lowest = FMath::Min(Lowest, -Below);
 			if (Below > WorstFloor) { WorstFloor = Below; FloorFrame = Frame; }
 		}
-		// Disjoint intervals also exclude triangles spanning between the sampled vertices.
+		// 投影した区間の重なりから、頂点の間をまたぐ三角形の貫通も調べる。
 		const double Overlap = FMath::Min((Door.Max - Envelope.Min).GetMin(), (Envelope.Max - Door.Min).GetMin());
 		if (Overlap > WorstDoor) { WorstDoor = Overlap; DoorFrame = Frame; }
 		FootGap = FMath::Max(FootGap, Lowest);
@@ -993,7 +1052,7 @@ static void CheckBearClosesDoor(FAutomationTestBase& Test, UWorld* World)
 	for (float Time : {2.48f, 2.75f, 3.02f, 3.2f})
 	{
 		Shot->Pose(Time, Eye, Look, FOV);
-		// Measure at the free edge of this particular leaf, including the horizontal loft hatch.
+		// 屋根裏のふたを含め、各戸板の蝶番と反対側の縁で測る。
 		const double FreeY = Bounds.GetCenter().Y > 0. ? Bounds.Max.Y : Bounds.Min.Y;
 		const auto EdgeDistance = [&](FName Bone)
 		{
@@ -1046,6 +1105,45 @@ static int32 CountDoorSounds(UWorld& World, const USoundBase& Sound)
 	return Count;
 }
 
+// 生成したローカルプレイヤーだけを片付ける。準備失敗や途中終了でも元の画面分割に戻す。
+struct FReviewPlayers
+{
+	explicit FReviewPlayers(UGameViewportClient& InViewport)
+	    : Viewport(&InViewport), Instance(InViewport.GetWorld()->GetGameInstance()),
+	      Layout(InViewport.SplitscreenInfo), bDisabled(InViewport.IsSplitscreenForceDisabled()) {}
+
+	ATBController* Add()
+	{
+		FString Error;
+		ULocalPlayer* Local = Instance->CreateLocalPlayer(INDEX_NONE, Error, true);
+		if (!Local) return nullptr;
+		Created.Add(Local);
+		return Cast<ATBController>(Local->PlayerController);
+	}
+
+	~FReviewPlayers() { Restore(); }
+	void Restore()
+	{
+		if (Instance.IsValid())
+			for (const auto& Local : Created)
+				if (Local.IsValid() && Instance->GetLocalPlayers().Contains(Local.Get()))
+					Instance->RemoveLocalPlayer(Local.Get());
+		Created.Reset();
+		if (Viewport.IsValid())
+		{
+			Viewport->SplitscreenInfo = Layout;
+			Viewport->SetForceDisableSplitscreen(bDisabled);
+			Viewport->LayoutPlayers();
+			Viewport.Reset();
+		}
+	}
+	TWeakObjectPtr<UGameViewportClient> Viewport;
+	TWeakObjectPtr<UGameInstance> Instance;
+	TArray<FSplitscreenData> Layout;
+	TArray<TWeakObjectPtr<ULocalPlayer>> Created;
+	bool bDisabled;
+};
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPeekHandoffReview, "ToonStory.Entrance.PeekHandoff",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBPeekHandoffReview::RunTest(const FString&)
@@ -1058,11 +1156,12 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 	auto* State = World->GetGameState<ATBGameState>();
 	auto* Mode = World->GetAuthGameMode<ATBGameMode>();
 	auto* First = Cast<ATBController>(World->GetFirstPlayerController());
-	auto* Second = Cast<ATBController>(UGameplayStatics::CreatePlayer(World, -1, true));
-	auto* Toy = Cast<ATBController>(UGameplayStatics::CreatePlayer(World, -1, true));
-	if (!First || !Second || !Toy || !Mode || !State) return false;
 	auto* Viewport = World->GetGameViewport();
-	const auto OldLayout = Viewport->SplitscreenInfo;
+	if (!First || !Mode || !State || !Viewport) return false;
+	auto Players = MakeShared<FReviewPlayers>(*Viewport);
+	auto* Second = Players->Add();
+	auto* Toy = Players->Add();
+	if (!Second || !Toy) return false;
 	for (auto& Layout : Viewport->SplitscreenInfo)
 		if (Layout.PlayerData.Num() == 3)
 			for (int32 Slot = 0; Slot < 3; ++Slot)
@@ -1076,7 +1175,7 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 		auto* Info = PC->GetPlayerState<ATBPlayerState>(); if (!Info) return false;
 		Info->Preference = PC == Toy ? ETBTeam::Toy : ETBTeam::Human; Info->bReady = true;
 	}
-	Mode->StartRound(First);
+	Mode->StartRound(First, .6f);
 	if (!TestTrue(FString(TEXT("A normal authored entrance starts: ")) + State->Reason, State->IsPreparing())) return false;
 	const auto At = State->HidePreparation.StartsAt;
 	if (TBLobbySettings::StageIndex(World) == TBLobbySettings::DemoStageId) CheckDemoDuckPath(*this, World);
@@ -1096,9 +1195,16 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 			}
 			const auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(World->GetGameInstance());
 			const bool Audible = !Audio || Audio->GetCategoryVolume(ETBAudioCategory::Effects) > 0.f;
-			const auto* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/UI/Endings/Entrance/S_HumanPeek.S_HumanPeek"));
-			if (TestNotNull(TEXT("Entrance foley exists"), Sound))
-				TestEqual(TEXT("Two local humans hear one entrance foley"), CountDoorSounds(*World, *Sound), Audible ? 1 : 0);
+			const auto* Clip = GetDefault<UTBAudioSettings>()->Sounds.Find(ETBSoundEvent::EntrancePeek);
+			const auto* Sound = Clip ? Clip->Sound.LoadSynchronous() : nullptr;
+			if (!TestNotNull(TEXT("Entrance foley exists"), Sound)) return true;
+			if (State->GetServerWorldTimeSeconds() < At)
+			{
+				TestEqual(TEXT("The entrance remains silent before preparation starts"), CountDoorSounds(*World, *Sound), 0);
+				return false;
+			}
+			if (State->GetServerWorldTimeSeconds() < At + .15) return false;
+			TestEqual(TEXT("Two local humans hear one entrance foley"), CountDoorSounds(*World, *Sound), Audible ? 1 : 0);
 			return true;
 		}));
 	}
@@ -1154,7 +1260,8 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("PeekAudioReview")))
 	{
-		const auto* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SE/Story/CloseDoor.CloseDoor"));
+		const auto* Clip = GetDefault<UTBAudioSettings>()->Sounds.Find(ETBSoundEvent::EntranceDoor);
+		const auto* Sound = Clip ? Clip->Sound.LoadSynchronous() : nullptr;
 		if (!TestNotNull(TEXT("The entrance door impact is available"), Sound)) return false;
 		const auto* Entrance = ATBHumanEntrance::Find(World);
 		if (!TestNotNull(TEXT("The stage has a door"), Entrance)) return false;
@@ -1211,14 +1318,13 @@ bool FTBPeekHandoffReview::RunTest(const FString&)
 		}
 		TestTrue(TEXT("Both human cameras hand over to possessed pawns"), First->GetViewTarget()==First->GetPawn() && Second->GetViewTarget()==Second->GetPawn());
 		TestFalse(TEXT("Human enters playable state"), First->GetPawn<ATBCharacter>()->IsMovementLocked());
-		if (Recording) Viewport->SetForceDisableSplitscreen(false);
-		Viewport->SplitscreenInfo=OldLayout;Viewport->LayoutPlayers();
 		return true;
 	}));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Players]() { Players->Restore(); return true; }));
 	return true;
 }
 
-// Exercise the all-boxed win with one spectator and two independently controlled humans.
+// 観戦者1人と別々に操作する人間2人で、全員収納の勝利を確認する。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBTidyRoomReview, "ToonStory.Review.TidyRoom",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBTidyRoomReview::RunTest(const FString&)
@@ -1230,10 +1336,13 @@ bool FTBTidyRoomReview::RunTest(const FString&)
 	if (!World || World->GetNetMode() != NM_Standalone) return false;
 	auto* State = World->GetGameState<ATBGameState>();
 	auto* Witness = Cast<ATBController>(World->GetFirstPlayerController());
-	auto* Left = Cast<ATBController>(UGameplayStatics::CreatePlayer(World,-1,true));
-	auto* Right = Cast<ATBController>(UGameplayStatics::CreatePlayer(World,-1,true));
-	if (!Witness || !Left || !Right || !State) return false;
-	World->GetGameViewport()->SetForceDisableSplitscreen(true);
+	auto* Viewport = World->GetGameViewport();
+	if (!Witness || !State || !Viewport) return false;
+	auto Players = MakeShared<FReviewPlayers>(*Viewport);
+	auto* Left = Players->Add();
+	auto* Right = Players->Add();
+	if (!Left || !Right) return false;
+	Viewport->SetForceDisableSplitscreen(true);
 	TBTest::BeginPlaying(*State);
 	State->EndTime = State->GetServerWorldTimeSeconds()+600.;
 	++State->HidePreparation.Round;
@@ -1256,6 +1365,7 @@ bool FTBTidyRoomReview::RunTest(const FString&)
 	TestTrue(TEXT("Humans wait for the pan"), Left->GetPawn<ATBCharacter>()->IsMovementLocked());
 	const auto Parked = MakeShared<FTransform>();
 	const auto CheckedAudio = MakeShared<bool>(false);
+	const auto LastPackedCount = MakeShared<int32>(INDEX_NONE);
 	const double Start = World->GetTimeSeconds();
 	auto Beats = MakeShared<int32>(0);
 	const bool Recording = RecordResultReel(State);
@@ -1281,8 +1391,21 @@ bool FTBTidyRoomReview::RunTest(const FString&)
 		}
 		const FVector Eye = Witness->GetViewTarget()->GetActorLocation();
 		if (T >= 8.05 && T < 8.5) *Parked = Witness->GetViewTarget()->GetActorTransform();
+		const auto& Props = State->TidyProps();
+		int32 PackedCount = 0;
+		while (PackedCount < Props.Num() && State->ResultElapsed() >= TB::TidyShot::PropTime(PackedCount)) ++PackedCount;
+		if (*LastPackedCount != PackedCount || (T >= 11.35 && *Beats == 1))
+		{
+			TSet<FPrimitiveComponentId> Hidden;
+			Witness->BuildHiddenComponentList(Witness->GetViewTarget()->GetActorLocation(), Hidden);
+			TestEqual(TEXT("Three authored props take part in the pan"), Props.Num(), 3);
+			for (int32 I = 0; I < Props.Num(); ++I)
+				if (const auto* Prop = Props[I].Get(); TestNotNull(TEXT("Authored tidy prop"), Prop))
+					TestEqual(TEXT("Prop disappears on its own beat"), Hidden.Contains(Prop->GetStaticMeshComponent()->GetPrimitiveSceneId()), I < PackedCount);
+			*LastPackedCount = PackedCount;
+		}
 		if (T>1. && *Beats==0){ FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("GardenDrive/tidy-room.png"),false,false);++*Beats; }
-		// Only the review supplies these two independent routes. Use real pawn movement and collision.
+		// 検証専用の2つの経路を、実際の移動と当たり判定を使って歩かせる。
 		auto WalkTo = [](ATBController* PC, const FVector& Target)
 		{
 			auto* Human = PC->GetPawn<ATBCharacter>();
@@ -1332,9 +1455,10 @@ bool FTBTidyRoomReview::RunTest(const FString&)
 			Right->GetPawn<ATBCharacter>()->TryEmote(ETBEmoteKind::Wave);
 			++*Beats;
 		}
-		return T>17.85;
+		return T > 17.85;
 	}));
-	if (Recording) WaitForRecordedResult(State);
+	if (Recording) WaitForRecordedResult(*this, State);
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Players]() { Players->Restore(); return true; }));
 	return true;
 }
 

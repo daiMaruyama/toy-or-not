@@ -3,8 +3,6 @@
 #include "Core/TBGameState.h"
 #include "Data/TBCinematicShots.h"
 #include "Audio/TBAudioSubsystem.h"
-#include "Kismet/GameplayStatics.h"
-#include "Sound/SoundBase.h"
 #include "GamePlay/TBBookCamera.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
@@ -25,11 +23,9 @@ ATBHUD::ATBHUD()
 {
 	static ConstructorHelpers::FObjectFinder<UTexture2D> DefaultPhoto(TEXT("/Game/UI/Endings/PictureBook/T_DefaultBookPhoto"));
 	DefaultBookPhoto = DefaultPhoto.Object;
-	static ConstructorHelpers::FObjectFinder<USoundBase> Shutter(TEXT("/Game/Audio/SE/S_BookShutter"));
-	BookShutterSound = Shutter.Object;
 }
 
-// Crop the last playable frame on the GPU. The page samples the copy directly.
+// 最後のプレイ画面をGPUで切り出し、本のページから直接参照する。
 static UTextureRenderTarget2D* CaptureBookView(FRenderTarget* Target, FIntRect View,
     const TSharedRef<TAtomic<bool>, ESPMode::ThreadSafe>& Copied)
 {
@@ -39,7 +35,7 @@ static UTextureRenderTarget2D* CaptureBookView(FRenderTarget* Target, FIntRect V
 	const FIntPoint Size(Width, FMath::Max(1, FMath::RoundToInt(double(Width) * View.Height() / View.Width())));
 	auto* Photo = NewObject<UTextureRenderTarget2D>();
 	Photo->InitCustomFormat(Size.X, Size.Y, PF_B8G8R8A8, false);
-	// Consume the deferred clear before writing this one-shot texture.
+	// 一度だけ書き込むので、保留中のクリアを先に済ませる。
 	Photo->UpdateResourceImmediate(false);
 	auto* Output = Photo->GameThread_GetRenderTargetResource();
 	ENQUEUE_RENDER_COMMAND(CopyPictureBookPhoto)(
@@ -51,7 +47,7 @@ static UTextureRenderTarget2D* CaptureBookView(FRenderTarget* Target, FIntRect V
 		    FRDGBuilder Graph(Cmd);
 		    auto* Input = Graph.RegisterExternalTexture(CreateRenderTarget(Source, TEXT("BookViewport")));
 		    auto* Page = Graph.RegisterExternalTexture(CreateRenderTarget(Dest, TEXT("BookPhoto")));
-		    // A window backbuffer can be copy-only. Its sampled copy retains the original pixel format.
+		    // ウィンドウのバックバッファがコピー専用のときは、元と同じ形式のテクスチャを介する。
 		    FIntPoint Origin = View.Min;
 		    if (!EnumHasAnyFlags(Input->Desc.Flags, TexCreate_ShaderResource))
 		    {
@@ -62,7 +58,7 @@ static UTextureRenderTarget2D* CaptureBookView(FRenderTarget* Target, FIntRect V
 			    Input = Sample;
 			    Origin = FIntPoint::ZeroValue;
 		    }
-		    // Non-sRGB backbuffers already contain display-encoded pixels. Preserve them when resampling.
+		    // sRGB以外のバックバッファは既に表示用に変換済みなので、縮小時に再変換しない。
 		    auto* DrawTarget = Page;
 		    if (!EnumHasAnyFlags(Input->Desc.Flags, TexCreate_SRGB) && EnumHasAnyFlags(Page->Desc.Flags, TexCreate_SRGB))
 		    {
@@ -80,7 +76,7 @@ static UTextureRenderTarget2D* CaptureBookView(FRenderTarget* Target, FIntRect V
 	return Photo;
 }
 
-// A failed read still selects a page for this result. Never read a later frame containing the book itself.
+// 取得失敗時もその決着の写真を確定し、後のフレームで本そのものが写り込むのを防ぐ。
 void ATBHUD::SelectBookPhoto(double StartTime, FRenderTarget* Target, FIntRect View)
 {
 	if (BookPhotoStartTime == StartTime) return;
@@ -105,20 +101,19 @@ void ATBHUD::DrawPictureBook(const ATBGameState& State)
 		return;
 	}
 	if (Seconds < ShutterTime) return;
-	// Capture the last playable frame before changing this local player's view target.
+	// このプレイヤーの視点を切り替える前に、最後のプレイ画面を取り込む。
 	if (BookPhotoStartTime != State.ResultStartTime)
 		SelectBookPhoto(State.ResultStartTime, Canvas->Canvas ? Canvas->Canvas->GetRenderTarget() : nullptr,
 		    Canvas->SceneView ? Canvas->SceneView->UnscaledViewRect : FIntRect(0,0,0,0));
 	if (BookShutterAt < 0.f)
 	{
-		// A delayed result packet can still show a complete flash while the spread is open.
+		// 決着の通知が遅れても、本が開いている間に収まる場合はフラッシュを最後まで見せる。
 		const bool bCanTakePhoto = Seconds + FlashRise + FlashHold + FlashFall < TB::PresentationData().BookTiming.OpenSeconds;
 		BookShutterAt = bCanTakePhoto && Seconds >= ShutterTime + FlashRise ? Seconds : ShutterTime;
-		if (bCanTakePhoto && BookShutterSound && PC->IsPrimaryPlayer())
+		if (bCanTakePhoto && PC->IsPrimaryPlayer())
 		{
-			const auto* Audio = GetGameInstance()->GetSubsystem<UTBAudioSubsystem>();
-			const float Volume = Audio ? Audio->GetMasterVolume() * Audio->GetEffectsVolume() : 1.f;
-			UGameplayStatics::PlaySound2D(this, BookShutterSound, Volume);
+			if (auto* Audio = GetGameInstance()->GetSubsystem<UTBAudioSubsystem>())
+				Audio->PlaySoundEvent(ETBSoundEvent::BookShutter);
 		}
 	}
 	if (PendingBookPhoto && PhotoCopied->Load())

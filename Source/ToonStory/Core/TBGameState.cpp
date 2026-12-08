@@ -53,6 +53,7 @@ void ATBGameState::OnPropHit(UPrimitiveComponent* Part, AActor* Other, UPrimitiv
 void ATBGameState::BeginPlay()
 {
 	Super::BeginPlay();
+	ReadResultMarks();
 	for (ULevel* Level : GetWorld()->GetLevels()) ConfigureStageActors(Level, GetWorld());
 	FWorldDelegates::LevelAddedToWorld.AddUObject(this, &ATBGameState::ConfigureStageActors);
 }

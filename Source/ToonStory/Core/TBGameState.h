@@ -3,6 +3,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Data/TBCinematicShots.h"
+#include "Data/TBPresentationData.h"
 #include "GameFramework/GameStateBase.h"
 #include "Data/TBTypes.h"
 #include "TBGameState.generated.h"
@@ -48,7 +49,12 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndReason) override;
+	const FTBStageFraming* ResultFraming() const { return StageFraming.GetPtrOrNull(); }
+	const TArray<TWeakObjectPtr<class AStaticMeshActor>>& TidyProps() const { return TidyRoomProps; }
 private:
+	void ReadResultMarks();
+	TOptional<FTBStageFraming> StageFraming;
+	TArray<TWeakObjectPtr<class AStaticMeshActor>> TidyRoomProps;
 	void ConfigureStageActors(ULevel* Level, UWorld* World);
 	TMap<TWeakObjectPtr<UPrimitiveComponent>, double> PropPeakHeights;
 	UFUNCTION()

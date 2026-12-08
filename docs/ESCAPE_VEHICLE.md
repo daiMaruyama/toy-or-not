@@ -28,6 +28,8 @@ Demo・Houseとも、必要数の電池がそろうと全員の視点が4.625秒
 
 屋外の見た目は /Game/Maps/GardenExit/TB_MapleFrontWalk に配置し、床と外周の衝突は ATBGardenDrive が持ちます。点火時に出口の上方へ専用レベルを先読みします。庭に配置した住宅と歩道は取得済みの QuadArt「House Furniture」の原寸です。車は屋外で全長27.5cmになり、再戦時に元の配置スケールへ戻ります。既存の `BP_EscapeExit` と `BP_EscapeVehicle` の組み合わせで使えます。描画ありのスタンドアロンで `-GardenDriveReview` を付けて `ToonStory.GardenDrive.OnStage` を実行すると、そのステージの車と門を使い、走行・降車・フリータイムの画面を `Saved/GardenDrive` に保存します。
 
+読み込みが間に合わない端末では、停車時刻を上限に室内の脱出口のカメラへ戻ります。景色が届いたら庭のおもちゃに切り替えます。歩道の床・外周・花壇の境界は前庭マップの Outliner の `ToonStory/演出/Garden` で調整できます。各ボックスの位置と Box Extent を変えると、ゲーム内の当たり判定に反映されます。
+
 ## 門・車の位置を調整するとき
 
 1. プレイを停止し、Outlinerで `Demo_EscapeVehicle` / `SH_EscapeVehicle` または `Demo_EscapeExit` / `SH_EscapeExit` のActor全体を選択して移動します。部品の相対位置とActorの位置を混同しないでください。人間の開始位置は別Actorで、門を動かしても追従しません。

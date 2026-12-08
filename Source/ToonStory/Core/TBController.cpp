@@ -433,15 +433,17 @@ bool ATBController::ShouldHidePreparationView() const
 	return State->HidePreparation.bHiding && Info->Team == ETBTeam::Human;
 }
 
-// 切替はサーバーで確定して届くので、自分の状態を見てから演出を出す。
 void ATBController::UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents)
 {
 	Super::UpdateHiddenComponents(ViewLocation, HiddenComponents);
+	if (const auto* State = TB::GS(GetWorld()); State && State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::TidyRoom)
+		TB::TidyShot::HidePackedProps(*State, HiddenComponents);
 	if (!bEntranceApproach) return;
 	if (EntranceCamera.IsValid()) EntranceCamera->HideOriginalDoor(HiddenComponents);
 	if (auto* Entrance = ApproachEntrance.Get()) Entrance->HideHumansForEntrance(HiddenComponents);
 }
 
+// 切替はサーバーで確定して届くので、自分の状態を見てから演出を出す。
 void ATBController::UpdateScreenTransition()
 {
 	const auto* State = TB::GS(GetWorld());
@@ -463,7 +465,7 @@ void ATBController::UpdateScreenTransition()
 				FVector Location; FRotator Rotation;
 				using namespace TB::EntranceShot;
 				const float Seconds = Time(State->HideProgress());
-				// Let the door close first. The remaining preparation time belongs to this player's own eyes.
+				// 扉が閉じてから、残りの準備時間で各プレイヤーの視点へ戻す。
 				const float Blend = FMath::SmoothStep(HandoffStart, AuthoredSeconds, Seconds);
 				if (GetPawn() && Entrance->CameraPose(FMath::SmoothStep(ApproachStart, ApproachEnd, Seconds), Location, Rotation))
 				{
@@ -485,7 +487,7 @@ void ATBController::UpdateScreenTransition()
 						if (GetViewTarget() != EntranceCamera.Get()) SetViewTarget(EntranceCamera.Get());
 						bEntranceApproach = true;
 						TBScreen::HoldBlack(this, false);
-						if (!WasApproach && Seconds < PeekEnd)
+						if (Seconds < PeekEnd && State->GetServerWorldTimeSeconds() >= State->HidePreparation.StartsAt)
 							Entrance->PlayLocalPeekSound(State->HidePreparation.Round, Seconds,
 							    State->HidePreparation.EndsAt - State->HidePreparation.StartsAt);
 						return;
