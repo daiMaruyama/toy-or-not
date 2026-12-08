@@ -606,7 +606,10 @@ void ATBController::ToggleGuide()
 {
 	const auto* HUD = GetHUD<ATBHUD>();
 	auto* Settings = UTBGameUserSettings::Get();
-	if (!Settings || bLobbyInput || IsChatOpen() || IsLeaveMenuOpen() || (HUD && HUD->IsChatBlocked())) return;
+	// 途中終了の結果画面は入力がメニュー扱いになるが、ガイドは切り替えられる。
+	const auto* State = TB::GS(GetWorld());
+	const bool bMenu = bLobbyInput && !(State && State->Phase == ETBPhase::Aborted);
+	if (!Settings || bMenu || IsChatOpen() || IsLeaveMenuOpen() || (HUD && HUD->IsChatBlocked())) return;
 	Settings->SetGuideHidden(!Settings->IsGuideHidden());
 	Settings->SaveSettings();
 }

@@ -402,6 +402,9 @@ bool FTBGuideTableTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Jump is shown in the lobby, to humans, toys and the box"), Jump && Jump->bLobby && Jump->bHuman && Jump->bToy && Jump->bBox);
 	const auto* Chat = Table->FindRow<FTBGuideRow>(TEXT("Chat"), TEXT("Test"));
 	TestTrue(TEXT("Chat is a lobby row with the fixed Enter key"), Chat && Chat->bLobby && Chat->Action.IsNone() && Chat->FixedKey == TEXT("Enter"));
+	const auto* Next = Table->FindRow<FTBGuideRow>(TEXT("ResultsNext"), TEXT("Test"));
+	TestTrue(TEXT("Next player is shown only when there is someone to switch to"),
+	         Next && Next->Condition == TB::Guide::Tags::CanSwitchView && Next->bHideUnlessCondition);
 	Table->ForeachRow<FTBGuideRow>(TEXT("Test"), [&](const FName& Name, const FTBGuideRow& Item)
 	{
 		if (Item.Group == ETBGuideGroup::Emote) TestFalse(FString::Printf(TEXT("%s is not offered in the box"), *Name.ToString()), Item.bBox);

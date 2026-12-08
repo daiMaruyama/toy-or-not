@@ -151,12 +151,12 @@ namespace
 			if (bStarted)
 			{
 				if (auto* Info = PC->GetPlayerState<ATBPlayerState>()) Info->bReady = OriginalReady;
-				if (bTeamChanged && State) TBTest::SetViewerTeam(*PC, *State, OriginalTeam);
 				if (State)
 				{
 					State->Phase = OriginalPhase;
 					State->HidePreparation = OriginalPreparation;
 					State->EndTime = OriginalEndTime;
+					if (bTeamChanged) TBTest::RestoreViewerTeam(*PC, *State, OriginalTeam);
 				}
 			}
 			PC->SyncInputContexts();

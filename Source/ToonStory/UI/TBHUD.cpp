@@ -30,6 +30,7 @@
 #include "TBOptionsMenu.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Character/TBCharacter.h"
+#include "GamePlay/Items/TBInteractionTarget.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
 #include "Core/TBController.h"
@@ -350,7 +351,7 @@ void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Control
 {
 	FTBGuideContext Context;
 	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
-	const auto* Character = Cast<ATBCharacter>(Controller.GetPawn());
+	auto* Character = Cast<ATBCharacter>(Controller.GetPawn());
 	if (MatchState.Phase == ETBPhase::Lobby)
 	{
 		Context.Scene = ETBGuideScene::Lobby;
@@ -375,8 +376,10 @@ void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Control
 	{
 		const bool bCarrying = Character->HasCarriedToy();
 		if (bCarrying) Context.States.AddTag(TB::Guide::Tags::Carrying);
-		if (bCarrying || Character->ContactItem) Context.States.AddTag(TB::Guide::Tags::CanInteract);
+		if (bCarrying || HasInteractionTarget(*Character)) Context.States.AddTag(TB::Guide::Tags::CanInteract);
 	}
+	if (Context.Scene == ETBGuideScene::Results && Controller.IsResultShown() && Controller.ResultViewCandidates().Num() > 1)
+		Context.States.AddTag(TB::Guide::Tags::CanSwitchView);
 	Context.bTalking = Controller.IsTransmittingVoice();
 	Context.bOpenMic = Controller.IsOpenMic();
 	if (Context.bTalking) Context.VoiceLevel = TB::LocalMicLevel(Controller);
@@ -392,6 +395,18 @@ void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Control
 		Controls->Show(TB::Guide::Build(GuideTable, &Controller, Context));
 		(bLobby ? bLobbyControlsWanted : bControlsWanted) = true;
 	}
+}
+
+bool ATBHUD::HasInteractionTarget(ATBCharacter& Character)
+{
+	constexpr double CheckInterval = 0.1;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now >= NextTargetCheck)
+	{
+		NextTargetCheck = Now + CheckInterval;
+		bHasTarget = TB::FindInteractionTarget(&Character).Actor != nullptr;
+	}
+	return bHasTarget;
 }
 
 UTBHudControls* ATBHUD::EnsureControlsWidget(bool bLobby)

@@ -92,4 +92,11 @@ namespace TBTest
 		State.HidePreparation.Round = Round;
 		PC.ClientPreparationRole(Round, Team);
 	}
+
+	// 陣営を元へ戻す。先に準備の回を元へ戻してから呼ぶ（新しい回は作らない）。
+	inline void RestoreViewerTeam(ATBController& PC, const ATBGameState& State, ETBTeam Team)
+	{
+		if (auto* Info = PC.GetPlayerState<ATBPlayerState>()) Info->Team = Team;
+		PC.ClientPreparationRole(State.HidePreparation.Round, Team);
+	}
 }

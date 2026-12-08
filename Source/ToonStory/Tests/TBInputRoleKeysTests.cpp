@@ -90,6 +90,8 @@ namespace
 				if (OriginalMenu) PC->ToggleLeaveMenu();
 				Body->TBPS()->ToyState = ETBToyState::Free;
 				Body->TBPS()->bFrozen = false;
+				// 準備の回を書き換える前に控える。
+				Playing.Emplace(*State);
 				TBTest::SetViewerTeam(*PC, *State, ETBTeam::Human);
 				PC->SyncInputContexts();
 			}
@@ -234,7 +236,8 @@ namespace
 			if (auto* Body = Cast<ATBCharacter>(PC->GetPawn()); Body && bStarted)
 			{
 				Body->UnCrouch();
-				if (auto* Live = PC->GetWorld()->GetGameState<ATBGameState>()) TBTest::SetViewerTeam(*PC, *Live, OriginalTeam);
+				Playing.Reset();
+				if (auto* Live = PC->GetWorld()->GetGameState<ATBGameState>()) TBTest::RestoreViewerTeam(*PC, *Live, OriginalTeam);
 				Body->TBPS()->ToyState = OriginalToyState;
 				Body->TBPS()->bFrozen = OriginalFrozen;
 				Body->ApplyState();
