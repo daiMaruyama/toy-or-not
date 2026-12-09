@@ -5,7 +5,6 @@
 #include "TBHumanEntrance.generated.h"
 
 class APlayerStart;
-class USoundBase;
 class UStaticMeshComponent;
 struct FCollisionQueryParams;
 
@@ -25,8 +24,6 @@ public:
 	TObjectPtr<USceneComponent> ApproachEnd;
 	UPROPERTY(EditInstanceOnly, Category = "Entrance")
 	TArray<TObjectPtr<APlayerStart>> DoorSlots;
-	UPROPERTY(EditAnywhere, Category = "Entrance")
-	TObjectPtr<USoundBase> DoorSound;
 	UPROPERTY(EditAnywhere, Category = "Entrance", meta = (Units = "s", ClampMin = "0.1"))
 	float FootstepIntervalSeconds = .65f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Entrance")

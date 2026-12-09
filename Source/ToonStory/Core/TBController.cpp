@@ -47,7 +47,6 @@
 #include "Camera/CameraComponent.h"
 #include "UI/TBScreenTransition.h"
 #include "Kismet/KismetSystemLibrary.h"
-#include "Kismet/GameplayStatics.h"
 #include "Components/AudioComponent.h"
 #include "UObject/UObjectIterator.h"
 #include "VoipListenerSynthComponent.h"
@@ -501,13 +500,6 @@ void ATBController::UpdateScreenTransition()
 		ApproachEntrance.Reset();
 
 		if (GetPawn()) SetViewTarget(GetPawn());
-		if (State && State->Phase == ETBPhase::Playing && !State->IsPreparing())
-			if (const auto* Entrance = ATBHumanEntrance::Find(GetWorld()); Entrance && Entrance->DoorSound)
-			{
-				const auto* Audio = GetGameInstance()->GetSubsystem<UTBAudioSubsystem>();
-				const float Volume = Audio ? Audio->GetMasterVolume() * Audio->GetEffectsVolume() : 1.f;
-				UGameplayStatics::PlaySound2D(this, Entrance->DoorSound, Volume);
-			}
 		if (EntranceCamera.IsValid()) EntranceCamera->Destroy();
 		EntranceCamera.Reset();
 	}
