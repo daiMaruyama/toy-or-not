@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBEventDirector.h"
 #include "TBRandomEvent.h"
 #include "Core/TBGameHelpers.h"

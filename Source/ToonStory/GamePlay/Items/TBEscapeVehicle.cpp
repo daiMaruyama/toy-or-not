@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "GamePlay/Items/TBEscapeVehicle.h"
 #include "GamePlay/Items/TBGardenDrive.h"
 #include "GamePlay/Items/TBEscapeVehicleMovement.h"

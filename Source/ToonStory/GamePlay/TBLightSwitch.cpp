@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBLightSwitch.h"
 #include "TBRoomLighting.h"
 #include "Data/TBLightSwitchData.h"

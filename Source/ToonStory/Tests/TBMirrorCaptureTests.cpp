@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "GamePlay/Items/TBMirror.h"
@@ -38,7 +40,7 @@ bool FTBMirrorCaptureTest::RunTest(const FString&)
 	auto* PreviousView=PC->GetViewTarget();
 	ATBMirror* Mirror=nullptr;
 	const bool Authored=World->GetMapName().Contains(TEXT("TB_StylizedHouse"));
-	if(Authored) { for(TActorIterator<ATBMirror> It(World);It;++It) { Mirror=*It; break; } }
+	if(Authored) { if(TActorIterator<ATBMirror> It(World);It) Mirror=*It; }
 	else Mirror=World->SpawnActor<ATBMirror>(FVector(0,0,10000),FRotator::ZeroRotator);
 	if(!Mirror) { Mode->SetActorTickEnabled(ModeTick); Player->Team=OldTeam; PC->ClientPreparationRole(OldRound,OldTeam); return false; }
 	const FVector Eye=Authored ? FVector(260,-430,150) : FVector(220,15,10015);

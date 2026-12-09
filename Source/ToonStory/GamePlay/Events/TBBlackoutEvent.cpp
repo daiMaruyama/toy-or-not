@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBBlackoutEvent.h"
 #include "GamePlay/TBRoomLighting.h"
 #include "Core/TBGameHelpers.h"

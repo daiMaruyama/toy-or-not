@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBDummyToy.h"
 #include "Audio/TBAudioEvents.h"
 #include "Core/TBPlayerState.h"

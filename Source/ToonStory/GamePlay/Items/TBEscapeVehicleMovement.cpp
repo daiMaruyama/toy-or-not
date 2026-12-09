@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "GamePlay/Items/TBEscapeVehicleMovement.h"
 #include "Data/TBCharacterData.h"
 #include "Components/PrimitiveComponent.h"

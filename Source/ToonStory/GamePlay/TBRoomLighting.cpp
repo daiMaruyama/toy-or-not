@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBRoomLighting.h"
 #include "TBRuleMath.h"
 #include "GamePlay/TBLocalIllumination.h"

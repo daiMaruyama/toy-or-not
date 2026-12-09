@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "GamePlay/Items/TBWalkieTalkie.h"
 #include "Character/TBCharacter.h"
 #include "Core/TBGameHelpers.h"

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 #include "UI/TBHUD.h"
 #include "Core/TBGameState.h"
 #include "Data/TBCinematicShots.h"

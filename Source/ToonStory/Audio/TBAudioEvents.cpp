@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "Audio/TBAudioEvents.h"
 #include "Core/TBController.h"
 #include "Core/TBGameHelpers.h"

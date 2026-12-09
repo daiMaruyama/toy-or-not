@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 #pragma once
 #include "Camera/CameraActor.h"
 #include "TBEntranceCamera.generated.h"

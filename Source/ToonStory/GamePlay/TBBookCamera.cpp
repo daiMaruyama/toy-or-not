@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 #include "GamePlay/TBBookCamera.h"
 #include "Core/TBGameHelpers.h"
 #include "Core/TBGameState.h"

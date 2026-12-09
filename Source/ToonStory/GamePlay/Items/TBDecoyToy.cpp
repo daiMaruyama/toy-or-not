@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "GamePlay/Items/TBDecoyToy.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Audio/TBCharacterAudioComponent.h"

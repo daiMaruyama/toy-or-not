@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "GamePlay/Items/TBInteractionTarget.h"
 #include "GamePlay/Items/TBInteractable.h"
 #include "GamePlay/TBDummyToy.h"

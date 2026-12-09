@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBHumanPose.h"
 #include "TBCharacter.h"
 #include "TBToyPresentation.h"

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBMirror.h"
 #include "Data/TBMirrorData.h"
 #include "Core/TBGameHelpers.h"

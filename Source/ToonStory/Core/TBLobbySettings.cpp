@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBLobbySettings.h"
 #include "TBController.h"
 #include "TBSession.h"

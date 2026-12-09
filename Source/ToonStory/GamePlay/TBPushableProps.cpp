@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 #include "TBPushableProps.h"
 #include "Character/TBCharacterGeometry.h"
 #include "Components/StaticMeshComponent.h"

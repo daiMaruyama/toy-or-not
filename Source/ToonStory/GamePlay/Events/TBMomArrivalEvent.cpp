@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBMomArrivalEvent.h"
 #include "TBMomArrivalZone.h"
 #include "Core/TBGameHelpers.h"

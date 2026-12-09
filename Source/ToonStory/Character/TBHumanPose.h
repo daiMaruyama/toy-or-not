@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #pragma once
 #include "Animation/AnimInstance.h"
 #include "TBHumanPose.generated.h"
