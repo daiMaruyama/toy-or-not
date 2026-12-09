@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBBox.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"

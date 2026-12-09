@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "GamePlay/Items/TBCarryableItem.h"
 #include "Character/TBCharacter.h"
 #include "Components/CapsuleComponent.h"

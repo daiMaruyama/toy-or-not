@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "GamePlay/TBLocalIllumination.h"
 #include "Components/PointLightComponent.h"
 #include "Core/TBGameHelpers.h"

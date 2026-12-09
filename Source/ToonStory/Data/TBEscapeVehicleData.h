@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #pragma once
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"

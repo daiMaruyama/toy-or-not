@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "Audio/TBCharacterAudioComponent.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Audio/TBAudioTypes.h"

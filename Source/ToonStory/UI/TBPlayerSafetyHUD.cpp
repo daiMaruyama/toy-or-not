@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 #include "UI/TBUIText.h"
 #include "TBHUD.h"
 #include "UI/TBHudConfirm.h"

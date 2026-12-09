@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBItemSpawnDirector.h"
 #include "TBItemSpawnPoint.h"
 #include "TBItemBase.h"

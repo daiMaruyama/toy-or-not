@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "MaruyamaEditorExtensionModule.h"
 
 #include "Framework/Notifications/NotificationManager.h"

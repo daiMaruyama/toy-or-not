@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "Modules/ModuleManager.h"
 #include "TBEditorAssets.h"
 #include "Editor.h"
