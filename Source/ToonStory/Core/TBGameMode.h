@@ -45,7 +45,7 @@ public:
 	void LobbyReturnFailed(const FString& Reason);
 	void CheckWin();
 	bool StartEscapePhase();
-	void Finish(ETBWinner Winner, const FString& Why, bool bAbort = false);
+	void Finish(ETBWinner Winner, const FString& Why, bool bAbort = false, ETBResultStyle Style = ETBResultStyle::None);
 	bool Watched(ATBCharacter* Toy, ATBCharacter* Human) const;
 	// Seenは視界に入っている、Gazedは凝視の範囲に入っている。
 	void Observe(ATBCharacter* Toy, ATBCharacter* Human, bool& bSeen, bool& bGazed) const;
@@ -55,11 +55,15 @@ public:
 private:
 	void ReturnFinishedMatchToLobby();
 	int32 LobbyReturnFailures = 0;
-	// リザルトへの切り替え演出。決着で流れを決め、覆いきる時刻に配置を変える。
-	void BeginResultPresentation();
+	void PrepareGarden(class ATBEscapeExit* Gate);
+	TWeakObjectPtr<class ATBGardenDrive> GardenStage;
+	void BeginResultPresentation(ETBResultStyle Style);
 	void PlaceResults();
+	void DismountGardenPassengers();
 	void ClearResultPresentation();
 	bool bResultPlaced = true;
+	TArray<TWeakObjectPtr<AActor>> TidyHiddenProps;
+	TArray<TWeakObjectPtr<AActor>> TidyDisabledProps;
 	TWeakObjectPtr<class ATBEscapeVehicle> ResultVehicle;
 	TWeakObjectPtr<class ATBEscapeExit> ResultExit;
 #if WITH_DEV_AUTOMATION_TESTS

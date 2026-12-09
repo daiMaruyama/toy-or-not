@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBCharacter.h"
+#include "GamePlay/Items/TBGardenDrive.h"
 #include "TBHumanPose.h"
 #include "TBToyCharacter.h"
 #include "TBToyCarVisual.h"
@@ -9,6 +10,7 @@
 #include "Audio/TBAudioEvents.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
+#include "Data/TBCinematicShots.h"
 #include "Core/TBGameMode.h"
 #include "Core/TBController.h"
 #include "Core/TBGameUserSettings.h"
@@ -547,6 +549,8 @@ bool ATBCharacter::IsCelebrating() const
 {
 	const auto* State = TB::GS(GetWorld());
 	const auto* Info = TBPS();
+	if (State && (State->ResultStyle == ETBResultStyle::GardenDrive ||
+	    State->ResultStyle == ETBResultStyle::PictureBook || State->ResultStyle == ETBResultStyle::TidyRoom) && !State->IsResultRevealed()) return false;
 	return State && Info && State->Phase == ETBPhase::Results &&
 	    ((State->Winner == ETBWinner::Humans && Info->Team == ETBTeam::Human) ||
 	     (State->Winner == ETBWinner::Toys && Info->Team == ETBTeam::Toy &&
@@ -568,6 +572,11 @@ bool ATBCharacter::IsGazed() const
 	return !IsGazeFrozen() && TBPS() && TBPS()->GazeState == ETBGazeState::Gazed;
 }
 
+void ATBCharacter::OnRep_EscapeVehicle()
+{
+	ApplyState();
+}
+
 bool ATBCharacter::IsPhysicsLocked() const
 {
 	if (EscapeVehicle) return true;
@@ -578,6 +587,9 @@ bool ATBCharacter::IsPhysicsLocked() const
 	if (MatchInfo && MatchInfo->IsPreparing() && (!ToyPlayerInfo || ToyPlayerInfo->Team != ETBTeam::Toy)) return true;
 	if (MatchInfo && (MatchInfo->Phase == ETBPhase::Results || MatchInfo->Phase == ETBPhase::Aborted))
 	{
+		if (MatchInfo->ResultStyle == ETBResultStyle::GardenDrive && !MatchInfo->IsResultRevealed() &&
+		    ToyPlayerInfo && ToyPlayerInfo->Team == ETBTeam::Toy && MatchInfo->EscapedInVehicle(ToyPlayerInfo))
+			return MatchInfo->ResultElapsed() < ATBGardenDrive::ParkTime;
 		return !IsCelebrating();
 	}
 	return ToyPlayerInfo && ToyPlayerInfo->Team == ETBTeam::Toy &&
@@ -587,6 +599,9 @@ bool ATBCharacter::IsPhysicsLocked() const
 
 bool ATBCharacter::IsMovementLocked() const
 {
+	const auto* State = TB::GS(GetWorld());
+	if (State && State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::GardenDrive && !State->IsResultRevealed())
+		return true;
 	return IsPhysicsLocked() || IsGazeFrozen() || IsToyFallen();
 }
 
@@ -965,8 +980,19 @@ void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 	{
 		HideFirstPersonHands();
 		const FVector Focus = GetActorLocation() + FVector(0, 0, BaseEyeHeight * .5f);
-		const FRotator View = GetBaseAimRotation();
-		const FVector Desired = Focus - View.Vector() * (IsHuman() ? 240.f : 130.f);
+		const auto* Match = TB::GS(GetWorld());
+		const bool bAfterBook = Match && Match->ResultStyle == ETBResultStyle::PictureBook;
+		const FRotator View = bAfterBook
+		    ? FRotator(TB::BookShot::EmotePitch, GetActorRotation().Yaw + TB::BookShot::EmoteYawOffset, 0.f)
+		    : GetBaseAimRotation();
+		float Distance = IsHuman() ? 240.f : 130.f;
+		if (bAfterBook)
+		{
+			using namespace TB::BookShot;
+			const float RevealAt = ATBGameState::BookSeconds();
+			Distance *= FMath::Lerp(.8f, 1.f, FMath::SmoothStep(RevealAt, RevealAt + EmotePullSeconds, float(Match->ResultElapsed())));
+		}
+		const FVector Desired = Focus - View.Vector() * Distance;
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(TBCelebrationCamera), false, this);
 		if (HumanVisual->GetChildActor()) Query.AddIgnoredActor(HumanVisual->GetChildActor());
 		FHitResult Hit;
@@ -1094,7 +1120,7 @@ void ATBCharacter::Tick(float DeltaSeconds)
 		return;
 	}
 	if (const auto* Match = TB::GS(GetWorld()); Match && Match->IsIgniting()) return;
-	if (EscapeVehicle && VehicleExitStarted >= 0 &&
+	if (CanAct() && EscapeVehicle && VehicleExitStarted >= 0 &&
 	    GetWorld()->GetTimeSeconds() - VehicleExitStarted >= FMath::Max(.1f, EscapeVehicle->Data().ExitHoldSeconds))
 	{
 		VehicleExitStarted = -1;
@@ -1444,7 +1470,7 @@ void ATBCharacter::Forward(float InputValue)
 	if (EscapeVehicle) return;
 	if (!IsMovementLocked())
 	{
-		AddMovementInput(FRotator(0, GetControlRotation().Yaw, 0).Vector(), InputValue);
+		AddMovementInput(FRotator(0, TB::BookShot::MovementYaw(*this), 0).Vector(), InputValue);
 	}
 }
 
@@ -1472,7 +1498,7 @@ void ATBCharacter::Right(float InputValue)
 	if (EscapeVehicle) return;
 	if (!IsMovementLocked())
 	{
-		AddMovementInput(FRotationMatrix(FRotator(0, GetControlRotation().Yaw, 0)).GetUnitAxis(EAxis::Y), InputValue);
+		AddMovementInput(FRotationMatrix(FRotator(0, TB::BookShot::MovementYaw(*this), 0)).GetUnitAxis(EAxis::Y), InputValue);
 	}
 }
 

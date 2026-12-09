@@ -193,8 +193,15 @@ void UTBAudioSubsystem::Tick(float DeltaTime)
 			bResultCuePlayed = false;
 			ResultMusicAt = 0;
 		}
-		// Wait for winner/team replication. Initial snapshots and rematch resets don't play old cues.
 		const auto* Player = Local->GetPlayerState<ATBPlayerState>();
+		if (Next == ETBMusicState::Results && !bResultCuePlayed && State->ResultStyle == ETBResultStyle::TidyRoom)
+		{
+			const float Elapsed = State->ResultElapsed();
+			PlayTimedCue(ETBSoundEvent::TidyRoom, Elapsed);
+			ResultMusicAt = World->GetTimeSeconds() + FMath::Max(0.f, ATBGameState::TidyRoomSeconds - Elapsed);
+			bResultCuePlayed = true;
+		}
+		// 通常の勝敗音は、この端末で試合中の状態を経て、勝者と自分の陣営がそろってから鳴らす。
 		if (Next == ETBMusicState::Results && bSawPlaying && !bResultCuePlayed && Player &&
 		    Player->Team != ETBTeam::None && State->Winner != ETBWinner::None)
 		{
@@ -209,8 +216,8 @@ void UTBAudioSubsystem::Tick(float DeltaTime)
 			ResultMusicAt = World->GetTimeSeconds() + (FMath::IsFinite(Duration) ? FMath::Clamp(Duration, 0.f, 10.f) : 0.f);
 			bResultCuePlayed = true;
 		}
-		// Leave room for the result cue before starting the result music.
-		if (State->Phase == ETBPhase::Results && bSawPlaying && bResultCuePlayed &&
+		// 歓声や勝敗音に重ならないよう、結果画面の曲は指定時刻まで待つ。
+		if (State->Phase == ETBPhase::Results && bResultCuePlayed &&
 		    World->GetTimeSeconds() < ResultMusicAt) Next = ETBMusicState::None;
 		if (Next == ETBMusicState::Lobby) bSawPlaying = false;
 	}
@@ -318,6 +325,19 @@ void UTBAudioSubsystem::PlaySoundEvent(ETBSoundEvent Event, FVector Location, US
 	{
 		if (auto* Audio = CreateAudio(*Clip, ETBAudioCategory::Effects, Event, Location, AttachTo, false)) Audio->Play();
 	}
+}
+
+UAudioComponent* UTBAudioSubsystem::PlayTimedCue(ETBSoundEvent Event, float StartSeconds, float PlaybackRate)
+{
+	const FTBAudioClip* Clip = SoundClips.Find(Event);
+	if (!Clip || !Clip->Sound.Get() || StartSeconds >= Clip->Sound.Get()->GetDuration()) return nullptr;
+	auto* Audio = CreateAudio(*Clip, ETBAudioCategory::Effects, Event, FVector::ZeroVector, nullptr, false);
+	if (Audio)
+	{
+		Audio->SetPitchMultiplier(Audio->PitchMultiplier * PlaybackRate);
+		Audio->Play(StartSeconds);
+	}
+	return Audio;
 }
 
 UAudioComponent* UTBAudioSubsystem::StartLoop(ETBSoundEvent Event, USceneComponent* AttachTo)

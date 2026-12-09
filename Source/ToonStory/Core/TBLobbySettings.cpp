@@ -32,9 +32,9 @@ namespace
 	constexpr FStageDefinition Stages[] = {
 	    {TBLobbySettings::DemoStageId, TEXT("/Game/Maps/TB_ToyWorldDemoExpanded"), TEXT("Stage.Demo"), 10},
 	    {TBLobbySettings::HouseStageId, TEXT("/Game/Maps/TB_StylizedHouse"), TEXT("Stage.House"), 8},
-	    {24, TEXT("/Game/Maps/TB_MapleHouse"), TEXT("Stage.MapleHouse"), 8},
-	    {25, TEXT("/Game/Maps/TB_CornerFlat"), TEXT("Stage.CornerFlat"), 8},
-	    {26, TEXT("/Game/Maps/TB_MapleAttic"), TEXT("Stage.MapleAttic"), 8}};
+	    {TBLobbySettings::MapleHouseStageId, TEXT("/Game/Maps/TB_MapleHouse"), TEXT("Stage.MapleHouse"), 8},
+	    {TBLobbySettings::CornerFlatStageId, TEXT("/Game/Maps/TB_CornerFlat"), TEXT("Stage.CornerFlat"), 8},
+	    {TBLobbySettings::MapleAtticStageId, TEXT("/Game/Maps/TB_MapleAttic"), TEXT("Stage.MapleAttic"), 8}};
 	const FStageDefinition* FindStage(int32 Index)
 	{
 		for (const auto& Stage : Stages) if (Stage.Id == Index) return &Stage;

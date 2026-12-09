@@ -116,8 +116,10 @@ public:
 	TObjectPtr<ATBDummyToy> CarriedDummy;
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	TObjectPtr<ATBCarryableItem> CarriedItem;
-	UPROPERTY(Replicated, BlueprintReadOnly, Category="脱出車両")
+	UPROPERTY(ReplicatedUsing=OnRep_EscapeVehicle, BlueprintReadOnly, Category="脱出車両")
 	TObjectPtr<ATBEscapeVehicle> EscapeVehicle;
+	UFUNCTION()
+	void OnRep_EscapeVehicle();
 	UFUNCTION(Server, Unreliable)
 	void ServerVehicleInput(FVector2D Input);
 	UFUNCTION(Server, Reliable)
@@ -226,6 +228,7 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FTBHumanLookTest;
 	friend class FTBEmoteTest;
+	friend class FTBPictureBookReview;
 	friend class FTBToyFallTest;
 	friend class FTBLobbyExplorationTest;
 #endif
