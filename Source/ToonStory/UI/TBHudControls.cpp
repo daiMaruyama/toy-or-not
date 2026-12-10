@@ -2,6 +2,7 @@
 
 #include "UI/TBHudControls.h"
 #include "ToonStory.h"
+#include "Audio/TBMicLevel.h"
 #include "Components/Image.h"
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
@@ -103,10 +104,10 @@ void UTBHudControls::Show(const FTBGuideView& View)
 	UpdateMic(bRefresh);
 }
 
-// 声を送っていて、PTTなら押している間、オープンマイクなら音量が静かでないときに、波を話している色にする。
+// 声を送っていて、PTTなら押している間、オープンマイクなら音量が送る大きさを超えているときに、波を話している色にする。
 void UTBHudControls::UpdateMic(bool bForce)
 {
-	const bool bNow = Shown.bTalking && (!Shown.bOpenMic || VoiceLevel.Get(0.f) > QuietLevel);
+	const bool bNow = Shown.bTalking && (!Shown.bOpenMic || VoiceLevel.Get(0.f) > TB::VoiceSendThreshold());
 	if (!bForce && bNow == bSpeaking) return;
 	bSpeaking = bNow;
 	SetControlsShown(TalkKeyCap, !Shown.bOpenMic && !Shown.bMicMuted);
@@ -140,7 +141,7 @@ void UTBHudControls::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	{
 		WaveTime = 0.f;
 		WaveLevels.RemoveAt(0);
-		WaveLevels.Add(Level > QuietLevel ? Level : 0.f);
+		WaveLevels.Add(Level > TB::VoiceSendThreshold() ? Level : 0.f);
 	}
 	for (int32 Index = 0; Index < Count; ++Index)
 	{

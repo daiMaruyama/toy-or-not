@@ -29,3 +29,10 @@ TOptional<float> TB::LocalMicLevel(const APlayerController& Controller)
 	if (Amplitude < 0.f) return {};
 	return FMath::Min(Amplitude, 1.f);
 }
+
+float TB::VoiceSendThreshold()
+{
+	static const IConsoleVariable* Silence = IConsoleManager::Get().FindConsoleVariable(TEXT("voice.SilenceDetectionThreshold"));
+	static const IConsoleVariable* Gate = IConsoleManager::Get().FindConsoleVariable(TEXT("voice.MicNoiseGateThreshold"));
+	return FMath::Max(Silence ? Silence->GetFloat() : 0.f, Gate ? Gate->GetFloat() : 0.f);
+}
