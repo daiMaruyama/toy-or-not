@@ -32,7 +32,7 @@ constexpr double RearmSeconds = .10;
 constexpr double MaxObservationGap = .25;
 constexpr float MaxSpeed = 8.f;
 constexpr float MaxDrift = .5f;
-constexpr float EdgeMargin = .20f;
+constexpr float ButtonEdgeMargin = .20f;
 constexpr float NearestMargin = .25f;
 }
 
@@ -221,7 +221,7 @@ UTBTVButton* ATBTVRemote::SelectButton(const ATBCharacter* Viewer, const FVector
 		else Second = FMath::Min(Second, Distance);
 	}
 	// Rank all visible keys, including disabled digits while power is off; never snap to a neighbouring usable key.
-	return Best && Second - First > NearestMargin && InButton(Best, Point, EdgeMargin) ? Best : nullptr;
+	return Best && Second - First > NearestMargin && InButton(Best, Point, ButtonEdgeMargin) ? Best : nullptr;
 }
 
 UTBTVButton* ATBTVRemote::PreviewButton(ATBCharacter*& Viewer) const
@@ -301,7 +301,7 @@ void ATBTVRemote::EvaluateContacts(double Now)
 			auto* OtherKey = bSupported && SupportedCount == 1 ? SelectButton(Body, Point) : nullptr;
 			// An ambiguous gap/tie is not proof of departure. Moving clearly onto another key or fully leaving contact is.
 			const bool bLeft = !Contact.Latched->IsOverlappingComponent(Body->GetCapsuleComponent()) ||
-			    (OtherKey && OtherKey != Contact.Latched.Get() && !InButton(Contact.Latched.Get(), bSupported ? Point : Base, -EdgeMargin));
+			    (OtherKey && OtherKey != Contact.Latched.Get() && !InButton(Contact.Latched.Get(), bSupported ? Point : Base, -ButtonEdgeMargin));
 			if (!bLeft || bGap) Contact.LeftSince = -1;
 			else if (Contact.LeftSince < 0) Contact.LeftSince = Now;
 			else if (Now - Contact.LeftSince >= RearmSeconds) { Contact.Latched.Reset(); Contact.LeftSince = -1; }

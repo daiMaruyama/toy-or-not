@@ -7,11 +7,13 @@
 #include "Components/BoxComponent.h"
 #include "Components/LightComponent.h"
 #include "Components/LocalLightComponent.h"
+#include "Components/MeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/Light.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
 
 void ATBRoomLighting::TurnOnAll(UWorld* World)
@@ -81,8 +83,53 @@ ATBRoomLighting::ATBRoomLighting()
 void ATBRoomLighting::BeginPlay()
 {
 	Super::BeginPlay();
+	InitializeFixtures();
 	if (HasAuthority()) bLightsOn = bInitiallyLightsOn;
 	OnRep_LightsOn();
+}
+
+void ATBRoomLighting::InitializeFixtures()
+{
+	if (GetNetMode() == NM_DedicatedServer) return;
+
+	// These scalar parameters control emissive output in the existing fixture materials.
+	static const FName EmissionParameters[] = {
+		TEXT("EmissiveLevel"), TEXT("EmissiveMaskLevel"), TEXT("Emissive_Power_Base"),
+		TEXT("EmmisivePower"), TEXT("Illum_Intensity"), TEXT("EmissionStrength"),
+	};
+	for (AActor* Fixture : Fixtures)
+	{
+		if (!IsValid(Fixture)) continue;
+		TInlineComponentArray<ULocalLightComponent*> LocalLights(Fixture);
+		for (ULocalLightComponent* Light : LocalLights)
+		{
+			if (Light->IsVisible()) FixtureLights.AddUnique(Light);
+		}
+
+		TInlineComponentArray<UMeshComponent*> Meshes(Fixture);
+		for (UMeshComponent* Mesh : Meshes)
+		{
+			for (int32 Index = 0; Index < Mesh->GetNumMaterials(); ++Index)
+			{
+				UMaterialInterface* Material = Mesh->GetMaterial(Index);
+				if (!Material) continue;
+				TMap<FName, float> LitValues;
+				for (const FName Parameter : EmissionParameters)
+				{
+					float Value = 0.f;
+					if (Material->GetScalarParameterValue(FMaterialParameterInfo(Parameter), Value) && Value != 0.f)
+						LitValues.Add(Parameter, Value);
+				}
+				if (LitValues.IsEmpty()) continue;
+				if (UMaterialInstanceDynamic* Dynamic = Mesh->CreateDynamicMaterialInstance(Index))
+				{
+					FTBRoomFixtureEmission& Emission = FixtureEmissions.AddDefaulted_GetRef();
+					Emission.Material = Dynamic;
+					Emission.LitValues = MoveTemp(LitValues);
+				}
+			}
+		}
+	}
 }
 
 void ATBRoomLighting::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -111,6 +158,17 @@ void ATBRoomLighting::OnRep_LightsOn()
 		if (IsValid(Light) && Light->GetLightComponent())
 		{
 			Light->GetLightComponent()->SetVisibility(bLightsOn);
+		}
+	}
+	for (const auto& FixtureLight : FixtureLights)
+	{
+		if (ULightComponent* Light = FixtureLight.Get()) Light->SetVisibility(bLightsOn);
+	}
+	for (const FTBRoomFixtureEmission& Fixture : FixtureEmissions)
+	{
+		for (const TPair<FName, float>& Parameter : Fixture.LitValues)
+		{
+			Fixture.Material->SetScalarParameterValue(Parameter.Key, bLightsOn ? Parameter.Value : 0.f);
 		}
 	}
 }

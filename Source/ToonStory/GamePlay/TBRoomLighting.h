@@ -9,6 +9,19 @@
 class UBoxComponent;
 class ALight;
 class ULevel;
+class ULightComponent;
+class UMaterialInstanceDynamic;
+
+USTRUCT()
+struct FTBRoomFixtureEmission
+{
+	GENERATED_BODY()
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> Material;
+
+	TMap<FName, float> LitValues;
+};
 
 /** Explicit room bounds and server-owned lighting. Unassigned space keeps the original gaze rules. */
 UCLASS()
@@ -41,4 +54,16 @@ public:
 	    const AActor* IlluminatedActor = nullptr);
 	UFUNCTION()
 	void OnRep_LightsOn();
+
+private:
+	// Fixture meshes and any built-in local lights, assigned in the same level as this room.
+	UPROPERTY(EditInstanceOnly, Category = "Room")
+	TArray<TObjectPtr<AActor>> Fixtures;
+
+	UPROPERTY(Transient)
+	TArray<FTBRoomFixtureEmission> FixtureEmissions;
+
+	TArray<TWeakObjectPtr<ULightComponent>> FixtureLights;
+
+	void InitializeFixtures();
 };

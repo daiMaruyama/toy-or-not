@@ -27,7 +27,6 @@
 #include "GamePlay/TBBox.h"
 #include "GamePlay/TBDummyToy.h"
 #include "GamePlay/TBPickup.h"
-#include "GamePlay/Items/TBInteractable.h"
 #include "GamePlay/Items/TBInteractionTarget.h"
 #include "GamePlay/Items/TBCarryableItem.h"
 #include "GamePlay/Items/TBWalkieTalkie.h"
@@ -640,9 +639,8 @@ void ATBCharacter::ApplyState()
 				LookLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(LookLoadPath);
 			}
 			if (!ArrivalGateHandle.IsValid())
-				ArrivalGateHandle = Gate->OnReleased.AddWeakLambda(this, [this, Gate]()
+				ArrivalGateHandle = Gate->OnReleased.AddWeakLambda(this, [this]()
 				{
-					Gate->OnReleased.Remove(ArrivalGateHandle);
 					ArrivalGateHandle.Reset();
 					ApplyState();
 				});
@@ -1263,14 +1261,7 @@ void ATBCharacter::ServerInteract_Implementation()
 		return;
 	}
 	const FTBInteractionTarget Target = TB::FindInteractionTarget(this);
-	if (auto* Item = Cast<ITBInteractable>(Target.Actor))
-	{
-		FTBInteractionContext Context;
-		Context.InstigatorCharacter = this;
-		Context.ActionId = Target.ActionId;
-		Item->TryInteract(Context);
-		return;
-	}
+	if (Target.HandleItemInteraction(*this)) return;
 	bHoldingInteract = true;
 	auto* MatchInfo = TB::GS(GetWorld());
 	ATBBox* Box = MatchInfo ? MatchInfo->Box.Get() : nullptr;

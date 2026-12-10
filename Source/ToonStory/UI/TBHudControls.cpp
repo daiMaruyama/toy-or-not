@@ -109,9 +109,10 @@ void UTBHudControls::UpdateMic(bool bForce)
 	const bool bNow = Shown.bTalking && (!Shown.bOpenMic || VoiceLevel.Get(0.f) > QuietLevel);
 	if (!bForce && bNow == bSpeaking) return;
 	bSpeaking = bNow;
-	SetControlsShown(TalkKeyCap, !Shown.bOpenMic);
+	SetControlsShown(TalkKeyCap, !Shown.bOpenMic && !Shown.bMicMuted);
 	TalkKeyText->SetText(FText::FromString(Shown.TalkKey));
-	TalkingText->SetText(TBText::Get(Shown.bOpenMic ? TEXT("Guide.OpenMic") : bSpeaking ? TEXT("Guide.Talking") : TEXT("Guide.PushToTalk")));
+	const TCHAR* Label = Shown.bOpenMic ? TEXT("Guide.OpenMic") : bSpeaking ? TEXT("Guide.Talking") : TEXT("Guide.PushToTalk");
+	TalkingText->SetText(TBText::Get(Shown.bMicMuted ? TEXT("Guide.MicMuted") : Label));
 	for (int32 Index = 0; Index < WaveBox->GetChildrenCount(); ++Index)
 	{
 		if (auto* Bar = Cast<UImage>(WaveBox->GetChildAt(Index))) Bar->SetColorAndOpacity(bSpeaking ? SpeakingColor : QuietColor);

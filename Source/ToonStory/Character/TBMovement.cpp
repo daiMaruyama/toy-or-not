@@ -178,6 +178,20 @@ void UTBMovement::UnCrouch(bool bClientSimulation)
 	Super::UnCrouch(bClientSimulation);
 }
 
+float UTBMovement::GetMaxAcceleration() const
+{
+	const auto* Pawn = Cast<ATBCharacter>(CharacterOwner);
+	return Pawn && Pawn->IsHuman() && IsMovingOnGround()
+	    ? TB::CharacterData().Human.GroundAcceleration : Super::GetMaxAcceleration();
+}
+
+float UTBMovement::GetMaxBrakingDeceleration() const
+{
+	const auto* Pawn = Cast<ATBCharacter>(CharacterOwner);
+	return Pawn && Pawn->IsHuman() && IsMovingOnGround()
+	    ? TB::CharacterData().Human.GroundBraking : Super::GetMaxBrakingDeceleration();
+}
+
 float UTBMovement::GetMaxSpeed() const
 {
 	const auto* Character = Cast<ATBCharacter>(CharacterOwner);

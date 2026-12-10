@@ -38,6 +38,11 @@ void TBOptionsPages::BuildAudio(UTBOptionsMenu& Menu, UTBGameUserSettings& Setti
 	Mode->Choices = [TalkLabel] { return TArray<FString>{TBText::String(TEXT("Options.OpenMic")), TalkLabel()}; };
 	Mode->Value = [S, TalkLabel] { return S->UsesPushToTalk() ? TalkLabel() : TBText::String(TEXT("Options.OpenMic")); };
 	Mode->Select = [S](int32 Index) { S->SetPushToTalk(Index == 1); S->SaveSettings(); };
+
+	auto* Mute = Menu.AddRow(TBOptionsPage::Audio, TBText::Get(TEXT("Options.MuteMic")), false);
+	Mute->Choices = ToggleChoices;
+	Mute->Value = [S] { return OnOff(S->IsMicMuted()); };
+	Mute->Select = [S](int32 Index) { S->SetMicMuted(Index == 1); S->SaveSettings(); };
 }
 
 void UTBOptionsMenu::RefreshSpeakerRows()

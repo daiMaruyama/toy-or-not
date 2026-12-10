@@ -24,7 +24,7 @@
 World Outlinerの `Gameplay/Lighting` に `RoomLighting_` と `LightSwitch_` をまとめている。
 初期状態は全室点灯。スイッチの中心は床上55cm、既存の室内ライトをMovableにして各室へ割り当てた。
 人間・おもちゃの両方が床から操作できるように、家具の遮蔽を避けて配置している。
-共有の収納別室 `TB_ToyBoxRoom` は今回の対象外。太陽光・SkyLight・発光マテリアルは既存設定のまま。
+共有の収納別室 `TB_ToyBoxRoom` は対象外。`TB_ToyWorldDemoExpanded` と `TB_StylizedHouse` では、部屋の `Fixtures` に登録した照明器具の発光もスイッチに連動する。
 
 ## 新しい部屋に配置する
 
@@ -32,6 +32,7 @@ World Outlinerの `Gameplay/Lighting` に `RoomLighting_` と `LightSwitch_` を
    Actor位置が範囲の中心。回転・スケールに対応する。廊下は範囲外にするか独立した部屋として配置する。
 2. `Lights` にその部屋のPoint / Spot / Rect Lightを登録する。1つのライトを複数の部屋に登録しない。
    消灯時は登録ライトのVisibilityをfalse、点灯時はtrueにするので、初期非表示の装飾ライトは登録しない。
+   器具本体は同じレベルの1部屋だけの `Fixtures` に登録する。開始時に表示されている内蔵ライトと、対応するマテリアルの発光値を記録する。最初から非表示の内蔵ライトは点灯対象に含めない。
 3. 対象ライトのMobilityをMovableにする。`Initially Lights On` を設定する。保護距離は `Content/Data/DA_TBRules` で調整する。
 4. `TBLightSwitch` を配置して `Room` に対象の部屋を指定する。見た目は既定の白いプレートから
    Meshを変更できる。両チームから到達できる高さ・場所へ置く（例: 床上40cm）。
@@ -67,7 +68,7 @@ Epic のローカルライトは柔らかい影のサンプリングを4レイ�
 プロジェクトは既にLumen有効・Static Lighting無効。Movableライトは動的な直接光と間接光に対応する。
 参考: https://dev.epicgames.com/documentation/unreal-engine/movable-light-mobility-in-unreal-engine
 
-窓からの太陽光、SkyLight、隣室からの光、発光マテリアルは残る。消灯を完全な暗闇にする処理ではない。
+消灯時は登録した器具の発光値を0にし、再点灯時に元の値へ戻す。窓からの太陽光、SkyLight、隣室からの光、登録外のマテリアルの発光は残る。
 実際の暗さは室内で確認し、壁の遮光・ライトの到達範囲・既存RoomExposureを調整する。
 保護判定は画素の明るさではなく照明状態に従うので、窓際でも消灯中なら同じ効果になる。
 Staticライトの焼き込み光は実行中に消せない。全体のSkyLightを部屋用として登録すると他の部屋にも影響する。

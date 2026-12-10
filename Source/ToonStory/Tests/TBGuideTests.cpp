@@ -357,7 +357,7 @@ bool FTBGuideHiddenWidgetTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(FString::Printf(TEXT("%s: mic row stays"), Where), MicShows());
 			TestEqual(FString::Printf(TEXT("%s: caption"), Where), Caption->GetText().ToString(), TBText::String(Key));
-			TestEqual(FString::Printf(TEXT("%s: talk key cap only for push to talk"), Where), Shows(TEXT("TalkKeyCap")), !View.bOpenMic);
+			TestEqual(FString::Printf(TEXT("%s: talk key cap only for push to talk"), Where), Shows(TEXT("TalkKeyCap")), !View.bOpenMic && !View.bMicMuted);
 			const auto* Bar = Cast<UImage>(Wave->GetChildAt(0));
 			// 静かなときは薄い（不透明度が低い）。
 			TestTrue(FString::Printf(TEXT("%s: bar colour"), Where), Bar && (Bar->GetColorAndOpacity().A > .9f) == bSpeaking);
@@ -367,6 +367,12 @@ bool FTBGuideHiddenWidgetTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("The list is hidden"), Shows(TEXT("GuidePanel")));
 		TestTrue(TEXT("The tag stays"), Shows(TEXT("HiddenPanel")));
 		Check(TEXT("Push to talk, released"), TEXT("Guide.PushToTalk"), false);
+		View.bMicMuted = true;
+		Widget->Show(View);
+		Check(TEXT("待機中にミュート"), TEXT("Guide.MicMuted"), false);
+		View.bMicMuted = false;
+		Widget->Show(View);
+		Check(TEXT("待機中にミュート解除"), TEXT("Guide.PushToTalk"), false);
 		View.bTalking = true;
 		Widget->Show(View);
 		Check(TEXT("Push to talk, held"), TEXT("Guide.Talking"), true);
@@ -379,6 +385,11 @@ bool FTBGuideHiddenWidgetTest::RunTest(const FString& Parameters)
 		View.VoiceLevel = .6f;
 		Widget->Show(View);
 		Check(TEXT("Open mic, voice"), TEXT("Guide.OpenMic"), true);
+		View.bTalking = false;
+		View.bOpenMic = false;
+		View.bMicMuted = true;
+		Widget->Show(View);
+		Check(TEXT("Muted while guide hidden"), TEXT("Guide.MicMuted"), false);
 		View.bHidden = false;
 		Widget->Show(View);
 		TestTrue(TEXT("Shown again"), Shows(TEXT("GuidePanel")) && !Shows(TEXT("HiddenPanel")));

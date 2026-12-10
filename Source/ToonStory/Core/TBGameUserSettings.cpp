@@ -19,6 +19,7 @@ void UTBGameUserSettings::SetToDefaults()
 	Super::SetToDefaults();
 	// 初回起動もここを通る。データはまだ読めないことがあるので、「まだ選んでいない」に戻すだけにする。
 	ResetVolumes();
+	SetMicMuted(false);
 	QualityPreset = MotionBlur = RayTracing = InvertMouseY = -1;
 	Brightness = MouseSensitivity = -1.f;
 	Language.Reset();
@@ -134,6 +135,13 @@ void UTBGameUserSettings::ResetVolumes()
 	MasterVolume = MusicVolume = EffectsVolume = VoiceVolume = -1.f;
 	SpeakerVolumes.Reset();
 	SetPushToTalk(false);
+}
+
+void UTBGameUserSettings::SetMicMuted(bool bMuted)
+{
+	if (bMicMuted == bMuted) return;
+	bMicMuted = bMuted;
+	OnVoiceModeChanged.Broadcast();
 }
 
 void UTBGameUserSettings::ApplyVolumes(UTBAudioSubsystem& Audio) const

@@ -42,8 +42,7 @@ void ATBHUD::BeginStageDraft()
 	if (const auto* State = TB::GS(GetWorld()))
 	{
 		StageDraft = State->Settings;
-		LastDraftNPCCounts = StageDraft.NPCHumans + StageDraft.NPCToys > 0
-		    ? FIntPoint(StageDraft.NPCHumans, StageDraft.NPCToys) : FIntPoint(0, 1);
+		LastDraftNPCCounts = FIntPoint(StageDraft.NPCHumans, StageDraft.NPCToys);
 		DraftStage = State->SelectedStage;
 		DraftPlayerCount = StageDraft.Humans + StageDraft.Toys;
 		StageDraftNotice = NAME_None;
@@ -66,9 +65,10 @@ void ATBHUD::NormalizeStageDraft()
 	}
 	if (DraftPlayerCount != Count) StageDraftNotice = TEXT("Stage.RosterChanged");
 	DraftPlayerCount = Count;
-	StageDraft.NPCHumans = FMath::Clamp(StageDraft.NPCHumans, 0, FMath::Max(0, State->PlayerLimit - Count));
-	StageDraft.NPCToys = FMath::Clamp(StageDraft.NPCToys, 0,
-	    FMath::Max(0, State->PlayerLimit - Count - StageDraft.NPCHumans));
+	const int32 FreeSlots = FMath::Max(0, State->PlayerLimit - Count);
+	const int32 HumanSlots = FreeSlots == 1 && StageDraft.NPCToys > 0 ? 0 : FreeSlots;
+	StageDraft.NPCHumans = FMath::Clamp(StageDraft.NPCHumans, 0, HumanSlots);
+	StageDraft.NPCToys = FMath::Clamp(StageDraft.NPCToys, 0, FreeSlots - StageDraft.NPCHumans);
 	const FTBSettings Defaults;
 	StageDraft.Humans = TBRuleMath::AutoHumanPlayers(Count, HumanPreferences, ToyPreferences,
 	    StageDraft.NPCHumans, StageDraft.NPCToys, Defaults.Humans, Defaults.Toys);
@@ -162,8 +162,9 @@ bool ATBHUD::HandleLobbyPanelClick(FName Name)
 			}
 			else
 			{
-				StageDraft.NPCHumans = LastDraftNPCCounts.X;
-				StageDraft.NPCToys = LastDraftNPCCounts.Y;
+				const FIntPoint Counts = LastDraftNPCCounts == FIntPoint::ZeroValue ? FIntPoint(1, 1) : LastDraftNPCCounts;
+				StageDraft.NPCHumans = Counts.X;
+				StageDraft.NPCToys = Counts.Y;
 			}
 		}
 		else if (Name == TEXT("DraftMoreNPCHumans") || Name == TEXT("DraftFewerNPCHumans") ||

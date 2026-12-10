@@ -7,6 +7,7 @@
 #include "GamePlay/Items/TBItemBase.h"
 #include "Tests/TBItemTestActor.h"
 #include "GamePlay/Items/TBInteractionTarget.h"
+#include "GamePlay/Items/TBDecoyToy.h"
 #include "GamePlay/TBDummyToy.h"
 #include "GamePlay/TBPickup.h"
 #include "Data/TBPresentationData.h"
@@ -181,6 +182,13 @@ bool FTBItemAimTest::RunTest(const FString& Parameters)
 		Dummy->SetActorLocation(Dummy->GetActorLocation() + Eye + FVector(110, -60, 0) - Dummy->Collision->GetComponentLocation());
 		PC->SetControlRotation(FRotator::ZeroRotator);
 		TestTrue(TEXT("Aimed toy wins over nearer off-axis item"), TB::FindInteractionTarget(Human).Actor == Toy);
+		auto* Decoy = World->SpawnActor<ATBDecoyToy>(Eye + FVector(85, 12, -12), FRotator::ZeroRotator, Spawn);
+		if (TestNotNull(TEXT("Uncarryable decoy in front of player toy"), Decoy))
+		{
+			PC->SetControlRotation((Decoy->GetInteractionLocation() - Eye).Rotation());
+			TestTrue(TEXT("A grabbable player takes priority over an aimed decoy"), TB::FindInteractionTarget(Human).Actor == Toy);
+			Decoy->Destroy();
+		}
 		PC->SetControlRotation((Item->GetInteractionLocation() - Eye).Rotation());
 		TestTrue(TEXT("Turning toward item selects item"), TB::FindInteractionTarget(Human).Actor == Item);
 		PC->SetControlRotation((Dummy->Collision->GetComponentLocation() - Eye).Rotation());

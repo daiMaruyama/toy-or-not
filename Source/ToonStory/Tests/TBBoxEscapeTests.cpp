@@ -357,6 +357,51 @@ bool FTBBoxEscapeTest::RunTest(const FString&)
 	return true;
 }
 
+// The visible floor belongs to the shared level. Its supporting collision belongs to the placed chest.
+static void CheckResidentialStorageFloor(FAutomationTestBase& Test, const UWorld& World, ATBBox& Box,
+                                         const UCapsuleComponent& ToyCapsule)
+{
+	const auto* DropArea = ATBBox::FindDropArea(&World);
+	if (!Test.TestNotNull(TEXT("Shared storage room is loaded"), DropArea)) return;
+	const auto* Floor = FindObjectFast<AStaticMeshActor>(DropArea->GetOwner()->GetLevel(), TEXT("StaticMeshActor_0"));
+	auto* Support = Cast<UStaticMeshComponent>(Box.GetDefaultSubobjectByName(TEXT("StorageRoomWall0")));
+	if (!Test.TestNotNull(TEXT("Visible shared floor"), Floor) ||
+	    !Test.TestNotNull(TEXT("Chest floor collision"), Support)) return;
+	Test.TestTrue(TEXT("Chest floor blocks toys"), Support->IsQueryCollisionEnabled() &&
+	    Support->GetCollisionResponseToChannel(ECC_GameTraceChannel1) == ECR_Block);
+	const FBox Surface = Floor->GetStaticMeshComponent()->Bounds.GetBox();
+	const FVector Center = Surface.GetCenter();
+	const double Radius = ToyCapsule.GetScaledCapsuleRadius();
+	const double HalfHeight = ToyCapsule.GetScaledCapsuleHalfHeight();
+	const auto Capsule = FCollisionShape::MakeCapsule(Radius, HalfHeight);
+	const FVector XY = Surface.GetExtent() - FVector(Radius + 2.);
+	for (const FIntPoint& Corner : {FIntPoint(0, 0), FIntPoint(-1, -1), FIntPoint(-1, 1), FIntPoint(1, -1), FIntPoint(1, 1)})
+	{
+		const FVector Feet(Center.X + Corner.X * XY.X, Center.Y + Corner.Y * XY.Y, Surface.Max.Z);
+		const FVector Start = Feet + FVector(0, 0, HalfHeight + 5.);
+		FHitResult Hit;
+		const bool bSupported = Support->SweepComponent(Hit, Start, Start - FVector(0, 0, 12.), FQuat::Identity, Capsule);
+		Test.TestTrue(FString::Printf(TEXT("Toy can stand at visible floor sample (%d, %d)"), Corner.X, Corner.Y),
+		    bSupported && !Hit.bStartPenetrating && Hit.ImpactNormal.Z > .9 && FMath::Abs(Hit.ImpactPoint.Z - Feet.Z) < 3.);
+	}
+	const FCollisionQueryParams Query(SCENE_QUERY_STAT(TBFallbackFloor), false, ToyCapsule.GetOwner());
+	int32 FreeSlots = 0;
+	for (int32 Slot = 0; Slot < ATBBox::StorageSlotCount; ++Slot)
+	{
+		const FVector Start = Box.StorageRoom->GetComponentTransform().TransformPosition(ATBBox::StorageSlot(Slot));
+		if (World.OverlapBlockingTestByChannel(Start, FQuat::Identity, ECC_GameTraceChannel1, Capsule, Query)) continue;
+		++FreeSlots;
+		FHitResult Hit;
+		const FVector End(Start.X, Start.Y, Surface.Min.Z - HalfHeight);
+		const bool bHit = World.SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_GameTraceChannel1, Capsule, Query);
+		Test.TestTrue(FString::Printf(TEXT("Fallback storage slot %d has support inside the room"), Slot),
+		    bHit && !Hit.bStartPenetrating && Hit.ImpactNormal.Z >= .71 && Hit.ImpactPoint.Z >= Surface.Max.Z - 3.);
+	}
+	Test.AddInfo(FString::Printf(TEXT("Checked %d fallback slots: %d available, %d occupied"), ATBBox::StorageSlotCount,
+	    FreeSlots, ATBBox::StorageSlotCount - FreeSlots));
+	Test.TestTrue(TEXT("At least one fallback slot is available in the empty authored room"), FreeSlots > 0);
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBBoxEscapeAuthoredTest, "ToonStory.Playroom.BoxEscapeAuthored",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBBoxEscapeAuthoredTest::RunTest(const FString&)
@@ -364,7 +409,9 @@ bool FTBBoxEscapeAuthoredTest::RunTest(const FString&)
 	UWorld* World = nullptr;
 	for (const auto& Context : GEngine->GetWorldContexts())
 		if (Context.WorldType == EWorldType::Game) World = Context.World();
-	if (!World || (TBLobbySettings::StageIndex(World) != 1 && TBLobbySettings::StageIndex(World) != 3)) return false;
+	if (!World) return false;
+	const int32 StageId = TBLobbySettings::StageIndex(World);
+	if (StageId != 1 && StageId != 3 && !TBLobbySettings::IsResidentialStage(StageId)) return false;
 	ATBBoxEscapeCourse* Course = nullptr;
 	for (TActorIterator<ATBBoxEscapeCourse> It(World); It; ++It) Course = *It;
 	if (!TestNotNull(TEXT("Authored course"), Course)) return false;
@@ -377,6 +424,8 @@ bool FTBBoxEscapeAuthoredTest::RunTest(const FString&)
 	ON_SCOPE_EXIT { if (Toy) Toy->Destroy(); if (Player) Player->Destroy(); };
 	if (!Toy || !Player) return false;
 	Player->Team = ETBTeam::Toy; Toy->SetPlayerState(Player); Toy->ApplyState();
+	if (TBLobbySettings::IsResidentialStage(StageId))
+		CheckResidentialStorageFloor(*this, *World, *Course->Box, *Toy->GetCapsuleComponent());
 	const auto* Goal = CastChecked<UBoxComponent>(Course->Goal->GetCollisionComponent());
 	const FBox Bounds = Goal->Bounds.GetBox();
 	FHitResult Hit;

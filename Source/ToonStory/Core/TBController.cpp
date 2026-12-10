@@ -16,6 +16,7 @@
 #include "GamePlay/TBBookCamera.h"
 #include "GamePlay/TBBoxLid.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
+#include "GamePlay/Items/TBInteractionTarget.h"
 #include "GamePlay/Items/TBGardenDrive.h"
 #include "Data/TBPresentationData.h"
 #include "Camera/PlayerCameraManager.h"
@@ -135,7 +136,7 @@ void ATBController::PlayerTick(float DeltaTime)
 	UpdateResultView();
 	UpdateViewAspect();
 	SyncInputContexts();
-	if (NoticeExpires > 0 && GetWorld()->GetTimeSeconds() > NoticeExpires)
+	if (NoticeExpires > 0 && (GetWorld()->GetTimeSeconds() > NoticeExpires || TB::IsWrongToyNoticeObsolete(Notice, GetPawn())))
 	{
 		Notice.Reset();
 		NoticeExpires = 0;
@@ -682,9 +683,8 @@ void ATBController::UpdateVoiceTransmission()
 	{
 		if (!VoiceGateHandle.IsValid())
 		{
-			VoiceGateHandle = Gate->OnReleased.AddWeakLambda(this, [this, Gate]()
+			VoiceGateHandle = Gate->OnReleased.AddWeakLambda(this, [this]()
 			{
-				Gate->OnReleased.Remove(VoiceGateHandle);
 				VoiceGateHandle.Reset();
 				UpdateVoiceTransmission();
 			});

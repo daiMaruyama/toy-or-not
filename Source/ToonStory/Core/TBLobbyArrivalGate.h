@@ -18,8 +18,13 @@ public:
 	{
 		if (!bHeld) return;
 		bHeld = false;
-		OnReleased.Broadcast();
+		// 一度きりの合図なので、一覧を手元に写して空にしてから呼ぶ。
+		// 呼ばれた側が呼ばれている最中に自分を外すと、その処理の中身が消えて落ちるため。
+		const FSimpleMulticastDelegate Listeners = OnReleased;
+		OnReleased.Clear();
+		Listeners.Broadcast();
 	}
+	/** Release で一度だけ呼ばれ、そのあと空になる。受け取った側で外さなくてよい。 */
 	FSimpleMulticastDelegate OnReleased;
 
 private:
