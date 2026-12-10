@@ -66,6 +66,9 @@ public:
 	void PreviewBrightness() const;
 	bool IsMotionBlurEnabled() const;
 	void SetMotionBlurEnabled(bool bEnabled);
+	// アンチエイリアスに TSR を使うか。使わなければ TAA。
+	bool IsTSROn() const;
+	void SetTSROn(bool bOn);
 	// 光の計算（Lumen）にレイトレーシングを使うか。この PC の GPU が対応していなければ選べない。
 	static bool IsRayTracingSupported();
 	bool IsRayTracingOn() const;
@@ -121,6 +124,8 @@ private:
 	float Brightness = -1.f;
 	UPROPERTY(Config)
 	int32 MotionBlur = -1;
+	UPROPERTY(Config)
+	int32 TSR = -1;
 	UPROPERTY(Config)
 	int32 RayTracing = -1;
 	UPROPERTY(Config)

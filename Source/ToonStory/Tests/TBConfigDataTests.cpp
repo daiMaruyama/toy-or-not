@@ -116,9 +116,13 @@ bool FTBConfigDataTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Ray tracing follows the data default"), Settings->IsRayTracingOn() == Display.bDefaultRayTracing);
 	Settings->SetRayTracingOn(false);
 	TestFalse(TEXT("Ray tracing can be turned off"), Settings->IsRayTracingOn());
+	TestTrue(TEXT("TSR follows the data default"), Settings->IsTSROn() == Display.bDefaultTSR);
+	Settings->SetTSROn(!Display.bDefaultTSR);
+	TestTrue(TEXT("TSR can be switched"), Settings->IsTSROn() != Display.bDefaultTSR);
 	Settings->ResetDisplay();
 	TestEqual(TEXT("Reset display restores 65%"), Settings->GetResolutionScalePercent(), 65.f);
 	TestTrue(TEXT("Reset display restores ray tracing"), Settings->IsRayTracingOn() == Display.bDefaultRayTracing);
+	TestTrue(TEXT("Reset display restores TSR"), Settings->IsTSROn() == Display.bDefaultTSR);
 
 	// 操作。上下反転は縦だけ逆にする。
 	Settings->StepMouseSensitivity(1);
