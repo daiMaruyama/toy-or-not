@@ -87,17 +87,16 @@ void UTBChatBox::SetResultsLayout(bool bInResults)
 	UpdatePanelLayout();
 }
 
-// 状態（開いている・結果画面で閉じている）に合わせて、WBP の部品を選ぶ。見た目と寸法は WBP が持つ。
+// 開いているかに合わせて、WBP の部品を選ぶ。結果画面もロビーと同じ板を出し、下の余白だけ変える。見た目と寸法は WBP が持つ。
 void UTBChatBox::UpdatePanelLayout()
 {
-	const bool Compact = bResults && !bOpen;
 	PanelSize->SetHeightOverride(bOpen ? OpenHeight : ClosedHeight);
 	BottomMargin->SetHeightOverride(bResults ? ResultsBottomMargin : LobbyBottomMargin);
-	InputPlate->SetVisibility(Compact ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
-	SendChatButton->SetVisibility(Compact ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
-	LogFace->SetVisibility(Compact ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	InputFace->SetVisibility(Compact ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	OpenChatButton->SetVisibility(bOpen || Compact ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	InputPlate->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	SendChatButton->SetVisibility(ESlateVisibility::Visible);
+	LogFace->SetVisibility(ESlateVisibility::HitTestInvisible);
+	InputFace->SetVisibility(ESlateVisibility::HitTestInvisible);
+	OpenChatButton->SetVisibility(bOpen ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 }
 
 void UTBChatBox::SetOpen(bool bInOpen)

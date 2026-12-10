@@ -291,9 +291,9 @@ bool FTBChatClosedEntryTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("Chat entry caption"), Caption))
 	{
 		TestEqual(TEXT("Lobby entry explains how to start typing"), Caption->GetText().ToString(), TBText::String(TEXT("Root.Chat.EnterPrompt")));
-		// 結果画面で閉じているときは入り口を出さない（Enterの案内は操作ガイドが持つ）。
+		// 結果画面もロビーと同じく、閉じていても入り口を出す（操作ガイドにはチャットを載せない）。
 		Box->SetResultsLayout(true);
-		TestEqual(TEXT("Collapsed results chat has no opener"), Entry->GetVisibility(), ESlateVisibility::Collapsed);
+		TestEqual(TEXT("Closed results chat keeps the opener"), Entry->GetVisibility(), ESlateVisibility::Visible);
 		Box->SetResultsLayout(false);
 	}
 	// 独立したログを使い、実際の部屋の履歴には触らない。
@@ -318,9 +318,9 @@ bool FTBChatClosedEntryTest::RunTest(const FString& Parameters)
 	Box->RefreshLines(*Log, Sent + ShowSeconds + 5);
 	TestEqual(TEXT("Open chat always shows the board"), Board->GetRenderOpacity(), 1.f);
 	Box->SetOpen(false);
-	// 結果画面で閉じているときは板を出さない。
+	// 結果画面で閉じていても、ロビーと同じ板を使う。
 	Box->SetResultsLayout(true);
-	TestEqual(TEXT("Closed results chat hides the board"), Board->GetVisibility(), ESlateVisibility::Collapsed);
+	TestEqual(TEXT("Closed results chat keeps the board"), Board->GetVisibility(), ESlateVisibility::HitTestInvisible);
 	Box->SetResultsLayout(false);
 	return true;
 }

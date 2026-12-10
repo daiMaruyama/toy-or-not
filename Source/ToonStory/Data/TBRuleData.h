@@ -200,7 +200,7 @@ USTRUCT(BlueprintType)
 struct FTBVoiceRules
 {
 	GENERATED_BODY()
-	/** オフならロビーでは全員の声が距離に関係なく聞こえる。オンならロビーも人間→人間の距離で近接にする */
+	/** オフならロビーと結果画面では全員の声が距離に関係なく聞こえる。オンならそこも人間→人間の距離で近接にする */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "声", meta = (DisplayName = "ロビーも近接ボイス"))
 	bool bProximityInLobby = false;
 	/** 聞こえる距離。「話す人→聞く人」ごとに、この距離で無音になる */

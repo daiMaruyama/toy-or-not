@@ -160,7 +160,9 @@ void UTBVoiceComponent::UpdateVoice()
 	const ETBTeam ListenerTeam = Listener ? Listener->Team : ETBTeam::None;
 	const auto* Match = TB::GS(GetWorld());
 	const auto& Voice = TB::Rules().Voice;
-	const bool bEveryone = !Voice.bProximityInLobby && Match && Match->Phase == ETBPhase::Lobby;
+	// 結果画面もロビーと同じく、みんなで話す場にする。
+	const bool bGathered = Match && (Match->Phase == ETBPhase::Lobby || Match->Phase == ETBPhase::Results);
+	const bool bEveryone = !Voice.bProximityInLobby && bGathered;
 	const float ForcedPitch = CVarForcePitch.GetValueOnGameThread();
 	const float Semitones = ForcedPitch != 0.f ? ForcedPitch : PitchFor(Speaker->Team, ListenerTeam);
 	if (Semitones != AppliedSemitones || Voice.PitchDelayLength != AppliedDelayLength)
