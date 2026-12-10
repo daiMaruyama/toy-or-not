@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)][string]$EngineRoot,
-    # 配布はShipping。コンソールやTBBenchを使う確認・Steamの接続テストはDevelopment。
+    # 配布はShipping（LAN・Steamとも）。コンソールやTBBenchを使う確認・Steamの接続テストはDevelopment。
     [ValidateSet('Shipping','Development')][string]$Configuration = 'Shipping'
 )
 $ErrorActionPreference = 'Stop'
@@ -27,8 +27,8 @@ if (Test-Path $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Fo
 [string[]]$DebugInfo = if ($Configuration -eq 'Shipping') { '-nodebuginfo' } else { @() }
 & $UAT BuildCookRun "-project=$Project" -noP4 -platform=Win64 "-clientconfig=$Configuration" -build -cook -stage -pak -archive "-archivedirectory=$Destination" @DebugInfo
 if ($LASTEXITCODE -ne 0) { throw "Packaging failed with code $LASTEXITCODE. Read the first UAT error." }
-if ($IsSteam) {
-    # 開発テスト専用。後々消す予定。Steamで出すときには含めないようにする。
+if ($IsSteam -and $Configuration -eq 'Development') {
+    # 開発テスト専用。Steamで出すShippingには含めない（Steamから起動すればApp IDが渡る）。
     $ExecutableDirectories = Get-ChildItem -LiteralPath $Destination -Filter 'ToonStory*.exe' -File -Recurse |
         Select-Object -ExpandProperty DirectoryName -Unique
     foreach ($Directory in $ExecutableDirectories) {
