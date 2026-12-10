@@ -77,7 +77,8 @@ TArray<FBox2D> UTBHudControls::GetShownAreas() const
 		if (Panel->IsVisible() && Panel->GetCachedGeometry().GetLocalSize().X > 0) Areas.Add(AreaOf(Panel));
 	}
 	FBox2D Mic(ForceInit);
-	for (const UWidget* Part : {TalkKeyCap.Get(), static_cast<UWidget*>(TalkingText.Get()), static_cast<UWidget*>(WaveBox.Get())})
+	const UWidget* MicParts[] = {TalkKeyCap, TalkingText, WaveBox};
+	for (const UWidget* Part : MicParts)
 	{
 		if (Part->IsVisible() && Part->GetCachedGeometry().GetLocalSize().X > 0) Mic += AreaOf(Part);
 	}
