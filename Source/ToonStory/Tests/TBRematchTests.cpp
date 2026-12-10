@@ -23,6 +23,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBRematchTest, "ToonStory.Match.Rematch",
@@ -285,6 +286,19 @@ bool FTBStorageHoldTest::RunTest(const FString& Parameters)
 		const FVector Local = DropArea->GetComponentTransform().InverseTransformPosition(Toy->GetActorLocation());
 		const FVector Extent = DropArea->GetUnscaledBoxExtent();
 		TestTrue(TEXT("Storage drops into the drop area"), FBox(-Extent, Extent).ExpandBy(1.f).IsInside(Local));
+		auto* Movement = Toy->GetCharacterMovement();
+		const FVector DropPosition = Toy->GetActorLocation();
+		for (int32 Frame = 0; Frame < 120; ++Frame)
+		{
+			Movement->TickComponent(1.f / 60.f, LEVELTICK_All, nullptr);
+		}
+		const FVector LandingInRoom = Box->StorageRoom->GetComponentTransform().InverseTransformPosition(
+		    Movement->CurrentFloor.HitResult.ImpactPoint);
+		TestTrue(FString::Printf(TEXT("Stored toy lands inside the box room (drop %s, end %s, mode %s, support %s, local impact %s)"),
+		    *DropPosition.ToCompactString(), *Toy->GetActorLocation().ToCompactString(), *Movement->GetMovementName(),
+		    *GetNameSafe(Movement->CurrentFloor.HitResult.GetComponent()), *LandingInRoom.ToCompactString()),
+		    Toy->GetActorLocation().Z < DropPosition.Z && Movement->IsMovingOnGround() &&
+		    Movement->CurrentFloor.IsWalkableFloor() && Box->StorageRoomBounds().ExpandBy(3.).IsInsideOrOn(LandingInRoom));
 	}
 	else
 	{

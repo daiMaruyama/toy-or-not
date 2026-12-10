@@ -279,6 +279,8 @@ bool FTBAudioEmptyAssetsTest::RunTest(const FString& Parameters)
 	SecondVoice->DestroyComponent();
 
 	const bool bSavedPTT = Settings->UsesPushToTalk();
+	const bool bSavedMute = Settings->IsMicMuted();
+	Settings->SetMicMuted(false);
 	Settings->SetPushToTalk(true);
 	TestFalse(TEXT("PTT stays silent when the key is up"), Settings->ShouldTransmitVoice(true, false));
 	TestTrue(TEXT("PTT sends while the key is down"), Settings->ShouldTransmitVoice(true, true));
@@ -287,7 +289,12 @@ bool FTBAudioEmptyAssetsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Open mic sends without the key"), Settings->ShouldTransmitVoice(true, false));
 	TestFalse(TEXT("A PTT-only server requires the key even for open mic"), Settings->ShouldTransmitVoice(false, false));
 	TestTrue(TEXT("A PTT-only server allows a held talk key"), Settings->ShouldTransmitVoice(false, true));
+	Settings->SetMicMuted(true);
+	TestFalse(TEXT("Mute silences open mic"), Settings->ShouldTransmitVoice(true, false));
+	Settings->SetPushToTalk(true);
+	TestFalse(TEXT("Talk key cannot bypass mute"), Settings->ShouldTransmitVoice(false, true));
 	Settings->SetPushToTalk(bSavedPTT);
+	Settings->SetMicMuted(bSavedMute);
 	return !HasAnyErrors();
 }
 

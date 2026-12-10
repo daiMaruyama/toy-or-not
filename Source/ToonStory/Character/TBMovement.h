@@ -17,6 +17,8 @@ public:
 	// 凝視の入力も同じく移動パケットのフラグで送る。人間のときだけ効く。
 	bool bWantsToGaze = false;
 	virtual float GetMaxSpeed() const override;
+	virtual float GetMaxAcceleration() const override;
+	virtual float GetMaxBrakingDeceleration() const override;
 	virtual bool CanCrouchInCurrentState() const override;
 	virtual void Crouch(bool bClientSimulation = false) override;
 	virtual void UnCrouch(bool bClientSimulation = false) override;

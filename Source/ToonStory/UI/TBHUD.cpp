@@ -456,8 +456,9 @@ void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Control
 	Context.bTalking = Controller.IsTransmittingVoice();
 	Context.bOpenMic = Controller.IsOpenMic();
 	if (Context.bTalking) Context.VoiceLevel = TB::LocalMicLevel(Controller);
-	if (!Context.bOpenMic) Context.States.AddTag(TB::Guide::Tags::PushToTalk);
 	const auto* Settings = UTBGameUserSettings::Get();
+	Context.bMicMuted = Settings && Settings->IsMicMuted();
+	if (!Context.bOpenMic && !Context.bMicMuted) Context.States.AddTag(TB::Guide::Tags::PushToTalk);
 	Context.bHidden = Settings && Settings->IsGuideHidden();
 
 	// 表の読み込みが終わるまで（または表が無いとき）は出さない。

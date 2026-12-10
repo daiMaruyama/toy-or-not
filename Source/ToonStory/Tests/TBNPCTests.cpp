@@ -678,7 +678,7 @@ bool FTBNPCSettingsUITest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("NPC human draft does not change saved settings"), State->Settings.NPCHumans, Original.NPCHumans);
 	TestEqual(TEXT("NPC toy draft does not change saved settings"), State->Settings.NPCToys, Original.NPCToys);
 	HUD->NotifyHitBoxClick(TEXT("SaveStage"));
-	TestEqual(TEXT("Save applies the NPC human count"), State->Settings.NPCHumans, Original.NPCHumans + 1);
+	TestEqual(TEXT("Save applies the NPC human count"), State->Settings.NPCHumans, Original.NPCHumans + 1 + (bInitiallyOff ? 1 : 0));
 	TestEqual(TEXT("Save applies the NPC toy count including the first-enable default"),
 	    State->Settings.NPCToys, Original.NPCToys + 1 + (bInitiallyOff ? 1 : 0));
 	TestFalse(TEXT("Save closes game settings"), HUD->IsLobbySettingsOpen());

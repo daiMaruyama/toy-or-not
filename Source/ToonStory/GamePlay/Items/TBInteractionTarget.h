@@ -9,10 +9,12 @@ struct FTBInteractionTarget
 {
 	AActor* Actor = nullptr;
 	FName ActionId;
+	bool bUncarryableToy = false;
 };
 
 namespace TB
 {
-	// Server re-evaluates reach, visibility and state. Aim alignment wins, distance breaks ties.
+	inline const FName DecorativeToyTag(TEXT("TB.DecorativeToy"));
+	// Rank eligible targets by aim and distance. A grabbable toy takes priority over a lookalike.
 	FTBInteractionTarget FindInteractionTarget(ATBCharacter* Character);
 }

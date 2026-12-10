@@ -221,7 +221,7 @@ void FStageSettingsDraftChecks::CheckDraft(UWorld* World)
 	TestEqual(TEXT("Save applies duration"), State->Settings.Duration,
 	    FMath::Min(TB::Rules().Match.MaxDuration, Baseline.Duration + TB::Rules().Match.DurationStep));
 	TestEqual(TEXT("Save applies collection target"), State->Settings.RequiredItems, 2);
-	TestEqual(TEXT("Settings round trips preserve the draft human NPC count"), State->Settings.NPCHumans, 0);
+	TestEqual(TEXT("Settings round trips preserve the draft human NPC count"), State->Settings.NPCHumans, 1);
 	TestEqual(TEXT("Save applies toy NPC count"), State->Settings.NPCToys, 1);
 	TestTrue(TEXT("Saving settings preserves player readiness"), Player->bReady);
 	TestFalse(TEXT("Saving settings never starts travel"), State->bTravelPending);
@@ -309,7 +309,7 @@ void FStageSettingsDraftChecks::CheckDraft(UWorld* World)
 	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
 	TestEqual(TEXT("Enabling NPCs does not update saved counts"), State->Settings.NPCToys, 0);
 	HUD->NotifyHitBoxClick(TEXT("SaveStage"));
-	TestEqual(TEXT("First enable starts with no human NPCs"), State->Settings.NPCHumans, 0);
+	TestEqual(TEXT("First enable starts with one human NPC"), State->Settings.NPCHumans, 1);
 	TestEqual(TEXT("First enable starts with one toy NPC"), State->Settings.NPCToys, 1);
 	HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
 	HUD->NotifyHitBoxClick(TEXT("DraftMoreNPCHumans"));
@@ -317,12 +317,12 @@ void FStageSettingsDraftChecks::CheckDraft(UWorld* World)
 	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
 	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
 	HUD->NotifyHitBoxClick(TEXT("SaveStage"));
-	TestEqual(TEXT("Off then on restores draft human NPCs"), State->Settings.NPCHumans, 1);
+	TestEqual(TEXT("Off then on restores draft human NPCs"), State->Settings.NPCHumans, 2);
 	TestEqual(TEXT("Off then on restores draft toy NPCs"), State->Settings.NPCToys, 2);
 	HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
 	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
 	HUD->NotifyHitBoxClick(TEXT("CancelStage"));
-	TestEqual(TEXT("Cancelling NPC off retains saved humans"), State->Settings.NPCHumans, 1);
+	TestEqual(TEXT("Cancelling NPC off retains saved humans"), State->Settings.NPCHumans, 2);
 	TestEqual(TEXT("Cancelling NPC off retains saved toys"), State->Settings.NPCToys, 2);
 	HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
 	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
@@ -333,6 +333,7 @@ void FStageSettingsDraftChecks::CheckDraft(UWorld* World)
 	TestEqual(TEXT("Saving NPC off clears toys"), State->Settings.NPCToys, 0);
 	HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
 	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
+	HUD->NotifyHitBoxClick(TEXT("DraftFewerNPCHumans"));
 	HUD->NotifyHitBoxClick(TEXT("DraftFewerNPCToys"));
 	HUD->NotifyHitBoxClick(TEXT("DraftMoreNPCHumans"));
 	HUD->NotifyHitBoxClick(TEXT("DraftMoreNPCToys"));
@@ -341,7 +342,6 @@ void FStageSettingsDraftChecks::CheckDraft(UWorld* World)
 	TestEqual(TEXT("Reducing the last NPC to zero disables toy controls"), State->Settings.NPCToys, 0);
 	HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
 	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
-	HUD->NotifyHitBoxClick(TEXT("DraftMoreNPCHumans"));
 	HUD->NotifyHitBoxClick(TEXT("DraftFewerNPCToys"));
 	HUD->NotifyHitBoxClick(TEXT("DraftFewerNPCHumans"));
 	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
@@ -357,6 +357,27 @@ void FStageSettingsDraftChecks::CheckDraft(UWorld* World)
 		if (Info && !Info->IsABot()) ++LobbyPlayers;
 	}
 	FullNPCs.NPCToys = FMath::Max(0, State->PlayerLimit - LobbyPlayers);
+	const int32 NormalLimit = State->PlayerLimit;
+	PC->ServerRules(NoNPCs);
+	HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
+	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs")); // Remember the default pair in this draft.
+	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
+	State->PlayerLimit = LobbyPlayers + 1;
+	HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
+	HUD->NotifyHitBoxClick(TEXT("SaveStage"));
+	TestEqual(TEXT("Restoring a mixed draft with one slot adds the toy"), State->Settings.NPCToys, 1);
+	TestEqual(TEXT("Restoring a mixed draft with one slot skips the human"), State->Settings.NPCHumans, 0);
+	for (int32 FreeSlots = 0; FreeSlots <= 1; ++FreeSlots)
+	{
+		PC->ServerRules(NoNPCs);
+		State->PlayerLimit = LobbyPlayers + FreeSlots;
+		HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
+		HUD->NotifyHitBoxClick(TEXT("ToggleDraftNPCs"));
+		HUD->NotifyHitBoxClick(TEXT("SaveStage"));
+		TestEqual(TEXT("Fewer than two free slots skips the human"), State->Settings.NPCHumans, 0);
+		TestEqual(TEXT("Last free slot goes to the toy"), State->Settings.NPCToys, FreeSlots);
+	}
+	State->PlayerLimit = NormalLimit;
 	PC->ServerRules(FullNPCs);
 	HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
 	HUD->NotifyHitBoxClick(TEXT("DraftMoreNPCHumans"));

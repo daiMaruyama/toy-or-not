@@ -46,6 +46,8 @@ bool FTBGazeFlagTest::RunTest(const FString& Parameters)
 	Movement->SetMovementMode(MOVE_Walking);
 	const float Walk = Movement->GetMaxSpeed();
 	TestTrue(TEXT("Human walks before gazing"), Walk > 0.f);
+	TestEqual(TEXT("Human ground acceleration"), Movement->GetMaxAcceleration(), TB::CharacterData().Human.GroundAcceleration);
+	TestEqual(TEXT("Human ground braking"), Movement->GetMaxBrakingDeceleration(), TB::CharacterData().Human.GroundBraking);
 
 	Body->SetGazeRequested(true);
 	TestTrue(TEXT("Human is gazing"), Body->IsGazing());
@@ -76,6 +78,7 @@ bool FTBGazeFlagTest::RunTest(const FString& Parameters)
 	const float ToyWalk = TB::CharacterData().Toy.WalkSpeed;
 	Body->ApplyState();
 	TestFalse(TEXT("Toy is never gazing"), Body->IsGazing());
+	TestEqual(TEXT("Toy keeps its movement acceleration"), Movement->GetMaxAcceleration(), Movement->MaxAcceleration);
 	TestEqual(TEXT("Gaze flag does not slow a toy"), Movement->GetMaxSpeed(), ToyWalk, .01f);
 	return true;
 }

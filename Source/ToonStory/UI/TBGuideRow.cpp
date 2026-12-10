@@ -83,6 +83,7 @@ FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* 
 	View.TalkKey = TB::KeyLabel(PC, TB::Keys::PushToTalk);
 	View.bTalking = Context.bTalking;
 	View.bOpenMic = Context.bOpenMic;
+	View.bMicMuted = Context.bMicMuted;
 	View.VoiceLevel = Context.VoiceLevel;
 	if (!Table || Context.Scene == ETBGuideScene::None) return View;
 

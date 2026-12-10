@@ -62,7 +62,7 @@ private:
 	bool bLobbySettingsOpen = false;
 	bool bStagePickerOpen = false;
 	FTBSettings StageDraft;
-	FIntPoint LastDraftNPCCounts = FIntPoint(0, 1);
+	FIntPoint LastDraftNPCCounts = FIntPoint::ZeroValue;
 	int32 DraftStage = INDEX_NONE;
 	int32 DraftPlayerCount = 0;
 	FName StageDraftNotice;

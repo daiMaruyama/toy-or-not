@@ -134,6 +134,7 @@ struct TOONSTORY_API FTBGuideContext
 	bool bTalking = false;
 	// オープンマイク（V を押さなくても常に送る）。
 	bool bOpenMic = false;
+	bool bMicMuted = false;
 	// 自分のマイクの音量（0〜1）。取れないときは未設定。
 	TOptional<float> VoiceLevel;
 };
@@ -149,13 +150,14 @@ struct TOONSTORY_API FTBGuideView
 	FString TalkKey;
 	bool bTalking = false;
 	bool bOpenMic = false;
+	bool bMicMuted = false;
 	TOptional<float> VoiceLevel;
 
 	// 音量は毎フレーム変わるので比べない（行の入れ直しは要らない）。
 	bool operator==(const FTBGuideView& Other) const
 	{
 		return Lines == Other.Lines && Emotes == Other.Emotes && bHidden == Other.bHidden && ToggleKey == Other.ToggleKey && TalkKey == Other.TalkKey &&
-		       bTalking == Other.bTalking && bOpenMic == Other.bOpenMic;
+		       bTalking == Other.bTalking && bOpenMic == Other.bOpenMic && bMicMuted == Other.bMicMuted;
 	}
 };
 

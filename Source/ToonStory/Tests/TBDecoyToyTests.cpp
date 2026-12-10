@@ -3,6 +3,11 @@
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "GamePlay/Items/TBDecoyToy.h"
+#include "GamePlay/Items/TBInteractionTarget.h"
+#include "GamePlay/TBDummyToy.h"
+#include "Core/TBController.h"
+#include "Core/TBLobbySettings.h"
+#include "UI/TBUIText.h"
 #include "Character/TBCharacter.h"
 #include "Core/TBGameState.h"
 #include "Core/TBPlayerState.h"
@@ -12,10 +17,119 @@
 #include "Tests/TBTestMatch.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Components/BoxComponent.h"
 #include "Components/ChildActorComponent.h"
 #include "Misc/ScopeExit.h"
+
+static void CheckPlacedDoll(FAutomationTestBase& Test, ATBController& PC, ATBCharacter& Human)
+{
+	UWorld* World = Human.GetWorld();
+	const int32 Stage = TBLobbySettings::StageIndex(World);
+	if (Stage != TBLobbySettings::DemoStageId && Stage != TBLobbySettings::MapleHouseStageId &&
+	    Stage != TBLobbySettings::MapleAtticStageId) return;
+	const FVector EyeOffset = Human.GetPawnViewLocation() - Human.GetActorLocation();
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (!It->ActorHasTag(TB::DecorativeToyTag)) continue;
+		FVector Center, Extent;
+		It->GetActorBounds(false, Center, Extent);
+		for (const FVector& Offset : {FVector(70, 0, 35), FVector(-70, 0, 35), FVector(0, 70, 35), FVector(0, -70, 35)})
+		{
+			Human.SetActorLocation(Center + Offset - EyeOffset);
+			PC.SetControlRotation((Center - Human.GetPawnViewLocation()).Rotation());
+			if (TB::FindInteractionTarget(&Human).Actor != *It) continue;
+			World->Tick(LEVELTICK_TimeOnly, .2f);
+			PC.Notice.Reset();
+			Human.RequestInteract();
+			Human.ReleaseInteract();
+			Test.TestEqual(TEXT("Trying to grab a doll placed in the shipped map gives feedback"),
+			    TBText::TranslateNotice(PC.Notice), TBText::String(TEXT("Notice.DummyToy")));
+			return;
+		}
+	}
+	Test.AddError(TEXT("Could not target any decorative doll in the stage"));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBDummyGrabNoticeTest, "ToonStory.Interaction.DummyGrabNotice",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBDummyGrabNoticeTest::RunTest(const FString&)
+{
+	UWorld* World = nullptr;
+	for (const auto& Entry : GEngine->GetWorldContexts())
+		if (Entry.WorldType == EWorldType::Game) World = Entry.World();
+	auto* PC = World ? Cast<ATBController>(World->GetFirstPlayerController()) : nullptr;
+	auto* Human = PC ? Cast<ATBCharacter>(PC->GetPawn()) : nullptr;
+	auto* State = World ? World->GetGameState<ATBGameState>() : nullptr;
+	if (!State || !Human || !Human->TBPS() || Human->HasCarriedToy()) return false;
+	TBTest::FPlayingScope Playing(*State);
+	const FTransform OriginalPosition = Human->GetActorTransform();
+	const FRotator OriginalAim = PC->GetControlRotation();
+	ON_SCOPE_EXIT {
+		Human->ReleaseInteract();
+		Human->SetActorTransform(OriginalPosition);
+		PC->SetControlRotation(OriginalAim);
+		Human->ApplyState();
+		World->Tick(LEVELTICK_TimeOnly, .2f); // Let the last interaction request's cooldown expire.
+	};
+	TGuardValue<ETBTeam> Team(Human->TBPS()->Team, ETBTeam::Human);
+	TGuardValue<bool> Frozen(Human->TBPS()->bFrozen, false);
+	TGuardValue<double> GrabEnds(Human->GrabEnds, 0.);
+	TGuardValue<FString> Notice(PC->Notice, FString());
+	Human->ApplyState();
+	CheckPlacedDoll(*this, *PC, *Human);
+	Human->SetActorLocation(FVector(0, 0, 10000));
+	PC->SetControlRotation(FRotator::ZeroRotator);
+	const FVector Eye = Human->GetPawnViewLocation();
+	const FVector Center = Eye + FVector(70, 0, 0);
+	auto* Decoration = World->SpawnActor<AActor>();
+	auto* Bounds = NewObject<UBoxComponent>(Decoration);
+	Decoration->SetRootComponent(Bounds);
+	Bounds->SetBoxExtent(FVector(4));
+	Bounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Bounds->RegisterComponent();
+	Decoration->SetActorLocation(Center);
+	Decoration->Tags.Add(TB::DecorativeToyTag);
+	ON_SCOPE_EXIT { Decoration->Destroy(); };
+	auto PressInteract = [&] {
+		World->Tick(LEVELTICK_TimeOnly, .2f);
+		Human->RequestInteract();
+		Human->ReleaseInteract();
+	};
+	const FString Expected = TBText::String(TEXT("Notice.DummyToy"));
+	PC->Notice.Reset();
+	PressInteract();
+	TestEqual(TEXT("Trying to grab a decorative doll gives feedback"), TBText::TranslateNotice(PC->Notice), Expected);
+	Decoration->SetActorLocation(Eye + FVector(-200, 0, 0));
+
+	auto* Decoy = World->SpawnActor<ATBDecoyToy>(Center - FVector(0, 0, 12), FRotator::ZeroRotator);
+	if (!TestNotNull(TEXT("Walking decoy"), Decoy)) return false;
+	ON_SCOPE_EXIT { Decoy->Destroy(); };
+	for (bool bWalking : {false, true})
+	{
+		PC->Notice.Reset();
+		Decoy->bWalking = bWalking;
+		PressInteract();
+		TestEqual(TEXT("A decoy gives feedback whether moving or at rest"), TBText::TranslateNotice(PC->Notice), Expected);
+		TestFalse(TEXT("The human leaves the decoy stopped"), Decoy->bWalking);
+	}
+	auto* Dummy = World->SpawnActor<ATBDummyToy>(Center + FVector(25, 25, 0), FRotator::ZeroRotator);
+	if (!TestNotNull(TEXT("Carryable dummy"), Dummy)) return false;
+	ON_SCOPE_EXIT { Dummy->ResetPlacement(); Dummy->Destroy(); };
+	Decoy->bWalking = true;
+	TestTrue(TEXT("Off-axis carryable dummy beats the centered walking decoy"), TB::FindInteractionTarget(Human).Actor == Dummy);
+	Decoration->SetActorLocation(Center);
+	Decoy->SetActorLocation(Eye + FVector(-200, 0, 0));
+	PressInteract();
+	TestTrue(TEXT("Off-axis carryable dummy beats the centered decoration"), Human->CarriedDummy == Dummy);
+	PC->PlayerTick(0.f);
+	TestTrue(TEXT("A successful grab clears the previous wrong-toy notice"), PC->Notice.IsEmpty());
+	PC->ClientNotice(TEXT("Unrelated notice"), false);
+	PC->PlayerTick(0.f);
+	TestEqual(TEXT("Carrying preserves unrelated notices"), PC->Notice, FString(TEXT("Unrelated notice")));
+	return !HasAnyErrors();
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBDecoyToyTest,"ToonStory.Items.DecoyToy",EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBDecoyToyTest::RunTest(const FString&)

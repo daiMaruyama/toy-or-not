@@ -127,10 +127,15 @@ void ATBController::PlayerTick(float DeltaTime)
 	UpdateResultView();
 	UpdateViewAspect();
 	SyncInputContexts();
-	if (NoticeExpires > 0 && GetWorld()->GetTimeSeconds() > NoticeExpires)
+	if (NoticeExpires > 0)
 	{
-		Notice.Reset();
-		NoticeExpires = 0;
+		const auto* LocalBody = GetPawn<ATBCharacter>();
+		if (GetWorld()->GetTimeSeconds() > NoticeExpires ||
+		    (Notice == TB::Notices::WrongToy && LocalBody && LocalBody->HasCarriedToy()))
+		{
+			Notice.Reset();
+			NoticeExpires = 0;
+		}
 	}
 }
 

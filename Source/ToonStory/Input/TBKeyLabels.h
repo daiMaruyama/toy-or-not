@@ -45,11 +45,12 @@ inline const FName ToyPush(TEXT("Toy_Push"));
 namespace TB::Notices
 {
 	inline constexpr const TCHAR* ReadyRequired = TEXT("Every player must press {Lobby_Ready} to be ready.");
+	inline constexpr const TCHAR* WrongToy = TEXT("このおもちゃは違うみたい。");
 
 	/** 上の全部 */
 	inline TArray<const TCHAR*> All()
 	{
-		return {ReadyRequired};
+		return {ReadyRequired, WrongToy};
 	}
 }
 

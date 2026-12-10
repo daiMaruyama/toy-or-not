@@ -68,7 +68,7 @@ void ATBDecoyToy::OnRep_Visual()
 }
 bool ATBDecoyToy::CanPerformAction_Implementation(const FTBInteractionContext& Context) const
 {
-	return TB::Playing(GetWorld()) && ((Context.ActionId==TEXT("Start") && !bWalking) || (Context.ActionId==TEXT("Stop") && bWalking));
+	return TB::Playing(GetWorld()) && ((Context.ActionId==TEXT("Start") && !bWalking) || Context.ActionId==TEXT("Stop"));
 }
 bool ATBDecoyToy::PerformAction_Implementation(const FTBInteractionContext& Context)
 {

@@ -211,6 +211,7 @@ bool FTBPushToTalkInputTest::RunTest(const FString&)
 	auto& Slate = FSlateApplication::Get();
 	const bool bActive = Slate.IsActive();
 	const bool bPTT = Settings->UsesPushToTalk();
+	const bool bMuted = Settings->IsMicMuted();
 	const bool bOpen = PC->bOpenMicAllowed;
 	const bool bMenu = PC->bLobbyInput, bPointer = PC->bShowMouseCursor;
 	FKey NewKey;
@@ -226,6 +227,7 @@ bool FTBPushToTalkInputTest::RunTest(const FString&)
 		Sub->RequestRebuildControlMappings(Options);
 		PC->UpdateMenuInput(bMenu, bPointer);
 		Settings->SetPushToTalk(bPTT);
+		Settings->SetMicMuted(bMuted);
 		PC->ClientEnableNetworkVoice_Implementation(bOpen);
 		if (!bActive) Slate.OnApplicationActivationChanged(false);
 	};
@@ -234,6 +236,7 @@ bool FTBPushToTalkInputTest::RunTest(const FString&)
 	if (!bActive) Slate.OnApplicationActivationChanged(true);
 	PC->UpdateMenuInput(false);
 	PC->ClientEnableNetworkVoice_Implementation(true);
+	Settings->SetMicMuted(false);
 	Settings->SetPushToTalk(true);
 	if (!TestTrue(TEXT("Talk key can be remapped"), TB::Remap(PC, TB::Keys::PushToTalk, NewKey).Result == TB::ERemapResult::OK)) return false;
 	Sub->RequestRebuildControlMappings(Options);
@@ -273,6 +276,13 @@ bool FTBPushToTalkInputTest::RunTest(const FString&)
 	TestFalse(TEXT("Viewport input flush stops transmission"), Sends());
 	Settings->SetPushToTalk(false);
 	TestTrue(TEXT("Changing to open mic applies immediately"), Sends());
+	Settings->SetMicMuted(true);
+	TestFalse(TEXT("Muting an active microphone stops sending immediately"), Sends());
+	Send(NewKey, IE_Pressed);
+	TestFalse(TEXT("A fresh talk press stays muted"), Sends());
+	Send(NewKey, IE_Released);
+	Settings->SetMicMuted(false);
+	TestTrue(TEXT("Unmuting restores open mic"), Sends());
 	return !HasAnyErrors();
 }
 #endif

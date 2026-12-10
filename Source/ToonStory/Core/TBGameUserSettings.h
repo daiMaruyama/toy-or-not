@@ -33,7 +33,9 @@ public:
 	static FString VoicePlayerKey(const APlayerState* Speaker);
 	float GetSpeakerVolume(const FString& SpeakerKey) const;
 	void SetSpeakerVolume(const FString& SpeakerKey, float Value);
-	bool ShouldTransmitVoice(bool bOpenMicAllowed, bool bTalkKeyHeld) const { return (bOpenMicAllowed && !bPushToTalk) || bTalkKeyHeld; }
+	bool ShouldTransmitVoice(bool bOpenMicAllowed, bool bTalkKeyHeld) const { return !bMicMuted && ((bOpenMicAllowed && !bPushToTalk) || bTalkKeyHeld); }
+	bool IsMicMuted() const { return bMicMuted; }
+	void SetMicMuted(bool bMuted);
 	bool UsesPushToTalk() const { return bPushToTalk; }
 	void SetPushToTalk(bool bEnabled);
 	FSimpleMulticastDelegate OnVoiceModeChanged;
@@ -111,6 +113,8 @@ private:
 	TMap<FString, float> SpeakerVolumes;
 	UPROPERTY(Config)
 	bool bPushToTalk = false;
+	UPROPERTY(Config)
+	bool bMicMuted = false;
 	UPROPERTY(Config)
 	int32 QualityPreset = -1;
 	UPROPERTY(Config)

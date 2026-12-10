@@ -206,12 +206,13 @@ bool ATBBox::FindDropSpot(const AActor* Ignore, const FCollisionShape& Shape, FV
 			break;
 		}
 		const FVector Top = Area->GetComponentLocation() + Area->GetRightVector() * Side + Area->GetUpVector() * Extent.Z;
-		// 上面から真下へたどり、最初に当たるのが床（おもちゃ以外）なら空き。リモコンは傾いているので床の高さは決め打ちしない。
+		// 上面から真下へたどり、歩行可能な支持面がある位置だけ使う。穴や壁際の空中へ収納しない。
 		FHitResult Hit;
 		const bool bHit = GetWorld()->SweepSingleByChannel(Hit, Top, Top - Area->GetUpVector() * Extent.Z * 4.f,
 		                                                   FQuat::Identity, ECC_GameTraceChannel1, Shape, Params);
 		const AActor* Below = bHit ? Hit.GetActor() : nullptr;
-		if (!bHit || (!Hit.bStartPenetrating && !Cast<ATBCharacter>(Below) && !Cast<ATBDummyToy>(Below)))
+		if (bHit && !Hit.bStartPenetrating && Hit.ImpactNormal.Z >= .71f &&
+		    !Cast<ATBCharacter>(Below) && !Cast<ATBDummyToy>(Below))
 		{
 			OutSpot = Top;
 			return true;

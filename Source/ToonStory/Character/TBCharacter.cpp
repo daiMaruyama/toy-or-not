@@ -1263,6 +1263,8 @@ void ATBCharacter::ServerInteract_Implementation()
 		return;
 	}
 	const FTBInteractionTarget Target = TB::FindInteractionTarget(this);
+	if (Target.bUncarryableToy)
+		TB::Notice(this, TB::Notices::WrongToy);
 	if (auto* Item = Cast<ITBInteractable>(Target.Actor))
 	{
 		FTBInteractionContext Context;
@@ -1311,7 +1313,7 @@ void ATBCharacter::ServerInteract_Implementation()
 			UTBAudioEvents::Emit(this, ETBSoundEvent::Capture, ClosestToy->TBPS(), ClosestToy->GetActorLocation());
 			UTBAudioEvents::Emit(this, ETBSoundEvent::TeamNotice, ClosestToy->TBPS(), FVector::ZeroVector);
 		}
-		else if (!TryPush())
+		else if (!TryPush() && !Target.bUncarryableToy)
 		{
 			TB::Notice(this, TEXT("No toy in reach."));
 		}

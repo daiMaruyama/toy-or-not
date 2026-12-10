@@ -134,6 +134,14 @@ void UTBGameUserSettings::ResetVolumes()
 	MasterVolume = MusicVolume = EffectsVolume = VoiceVolume = -1.f;
 	SpeakerVolumes.Reset();
 	SetPushToTalk(false);
+	SetMicMuted(false);
+}
+
+void UTBGameUserSettings::SetMicMuted(bool bMuted)
+{
+	if (bMicMuted == bMuted) return;
+	bMicMuted = bMuted;
+	OnVoiceModeChanged.Broadcast();
 }
 
 void UTBGameUserSettings::ApplyVolumes(UTBAudioSubsystem& Audio) const
