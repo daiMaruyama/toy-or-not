@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Core/TBController.h"
+#include "Audio/TBMicLevel.h"
 #include "Components/Image.h"
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
@@ -382,6 +383,10 @@ bool FTBGuideHiddenWidgetTest::RunTest(const FString& Parameters)
 		View.VoiceLevel = 0.f;
 		Widget->Show(View);
 		Check(TEXT("Open mic, silent"), TEXT("Guide.OpenMic"), false);
+		// 送られない大きさの声を、話している表示にしない。
+		View.VoiceLevel = TB::VoiceSendThreshold();
+		Widget->Show(View);
+		Check(TEXT("Open mic, below the send threshold"), TEXT("Guide.OpenMic"), false);
 		View.VoiceLevel = .6f;
 		Widget->Show(View);
 		Check(TEXT("Open mic, voice"), TEXT("Guide.OpenMic"), true);

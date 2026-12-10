@@ -58,7 +58,7 @@ private:
 	bool bLayoutReady = false;
 	FTBGuideView Shown;
 	bool bHasShown = false;
-	// 声が出ている（PTTは押している間、オープンマイクは音量が静かでないとき）。
+	// 声が出ている（PTTは押している間、オープンマイクは音量が送る大きさを超えているとき）。
 	bool bSpeaking = false;
 	TOptional<float> VoiceLevel;
 	// 棒1本ごとの、少し前までの音量。
@@ -72,9 +72,6 @@ private:
 	FLinearColor QuietColor = FLinearColor(FColor(255, 249, 222)).CopyWithNewOpacity(.35f);
 	UPROPERTY(EditDefaultsOnly, Category = "Guide|Mic")
 	FLinearColor SpeakingColor = FLinearColor(FColor(174, 227, 215));
-	// この音量以下は静かとみなして、波を動かさない。
-	UPROPERTY(EditDefaultsOnly, Category = "Guide|Mic")
-	float QuietLevel = .05f;
 	// 静かなときの棒の高さ（WBPの棒の高さに対する倍率）。
 	UPROPERTY(EditDefaultsOnly, Category = "Guide|Mic")
 	float QuietScale = .12f;

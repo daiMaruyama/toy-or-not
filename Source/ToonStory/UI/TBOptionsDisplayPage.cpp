@@ -11,6 +11,7 @@ namespace
 	const EWindowMode::Type WindowModes[] = {EWindowMode::Windowed, EWindowMode::WindowedFullscreen, EWindowMode::Fullscreen};
 	const TCHAR* WindowModeNames[] = {TEXT("Options.Windowed"), TEXT("Options.Borderless"), TEXT("Options.Fullscreen")};
 	const TCHAR* QualityNames[] = {TEXT("Options.Low"), TEXT("Options.Medium"), TEXT("Options.High"), TEXT("Options.Ultra")};
+	const TCHAR* AntiAliasingNames[] = {TEXT("Options.TAA"), TEXT("Options.TSR")};
 
 	int32 WindowModeIndex(const UTBGameUserSettings& Settings)
 	{
@@ -176,6 +177,19 @@ void TBOptionsPages::BuildDisplay(UTBOptionsMenu& Menu, UTBGameUserSettings& Set
 	MotionBlur->Select = [S](int32 Index)
 	{
 		S->SetMotionBlurEnabled(Index != 0);
+		S->CommitDisplay();
+	};
+	auto* AntiAliasing = Menu.AddRow(TBOptionsPage::Display, TBText::Get(TEXT("Options.AntiAliasing")), false);
+	AntiAliasing->Value = [S] { return TBText::String(AntiAliasingNames[S->IsTSROn() ? 1 : 0]); };
+	AntiAliasing->Choices = []
+	{
+		TArray<FString> Names;
+		for (const TCHAR* Name : AntiAliasingNames) Names.Add(TBText::String(Name));
+		return Names;
+	};
+	AntiAliasing->Select = [S](int32 Index)
+	{
+		S->SetTSROn(Index != 0);
 		S->CommitDisplay();
 	};
 	auto* RayTracing = Menu.AddRow(TBOptionsPage::Display, TBText::Get(TEXT("Options.RayTracing")), false);

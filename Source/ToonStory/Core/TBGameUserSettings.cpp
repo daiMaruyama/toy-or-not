@@ -20,7 +20,7 @@ void UTBGameUserSettings::SetToDefaults()
 	// 初回起動もここを通る。データはまだ読めないことがあるので、「まだ選んでいない」に戻すだけにする。
 	ResetVolumes();
 	SetMicMuted(false);
-	QualityPreset = MotionBlur = RayTracing = InvertMouseY = -1;
+	QualityPreset = MotionBlur = TSR = RayTracing = InvertMouseY = -1;
 	Brightness = MouseSensitivity = -1.f;
 	Language.Reset();
 	bGuideHidden = false;
@@ -36,6 +36,11 @@ void UTBGameUserSettings::ApplyNonResolutionSettings()
 	if (auto* BlurAmount = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MotionBlur.Amount")))
 	{
 		BlurAmount->Set(IsMotionBlurEnabled() ? -1.f : 0.f, ECVF_SetByGameSetting);
+	}
+	// 2 は TAA、4 は TSR。
+	if (auto* AntiAliasing = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
+	{
+		AntiAliasing->Set(IsTSROn() ? 4 : 2, ECVF_SetByGameSetting);
 	}
 	// 切ると Lumen はソフトウェアの計算になる。非対応の GPU では、オンでもエンジンが自動でソフトウェアにする。
 	if (auto* LumenHardware = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.HardwareRayTracing")))
@@ -233,6 +238,16 @@ void UTBGameUserSettings::SetMotionBlurEnabled(bool bEnabled)
 	MotionBlur = bEnabled ? 1 : 0;
 }
 
+bool UTBGameUserSettings::IsTSROn() const
+{
+	return TSR < 0 ? TB::ConfigData().Display.bDefaultTSR : TSR != 0;
+}
+
+void UTBGameUserSettings::SetTSROn(bool bOn)
+{
+	TSR = bOn ? 1 : 0;
+}
+
 bool UTBGameUserSettings::IsRayTracingSupported()
 {
 	return ::IsRayTracingEnabled();
@@ -270,7 +285,7 @@ void UTBGameUserSettings::ResetDisplay()
 	SetQualityPreset(Display.DefaultQuality);
 	SetResolutionScaleValueEx(Display.ResolutionScale.Clamp(Display.ResolutionScale.Default));
 	Brightness = -1.f;
-	MotionBlur = RayTracing = -1;
+	MotionBlur = TSR = RayTracing = -1;
 	SetVSyncEnabled(Display.bDefaultVSync);
 	SetFrameRateLimit(Display.DefaultFrameRateLimit);
 	EnforceLimits();
