@@ -201,6 +201,9 @@ void UTBBenchmark::Prepare(UWorld& World)
 	SaveSettings(PC);
 	if (IConsoleVariable* MaxFPS = FindCVar(TEXT("t.MaxFPS"))) MaxFPS->Set(TEXT("0"), EConsoleVariableFlags(Saved.MaxFPS.SetBy));
 	if (IConsoleVariable* VSync = FindCVar(TEXT("r.VSync"))) VSync->Set(TEXT("0"), EConsoleVariableFlags(Saved.VSync.SetBy));
+	// MacのRetinaでは3Dを半分で描く設定がある。Retinaなしで測った基準値と同じ画素数で描く。
+	if (IConsoleVariable* Secondary = FindCVar(TEXT("r.SecondaryScreenPercentage.GameViewport")))
+		Secondary->Set(TEXT("100"), EConsoleVariableFlags(Saved.SecondaryScreenPercentage.SetBy));
 	GEngine->bSmoothFrameRate = false;
 	FSystemResolution::RequestResolutionChange(Resolution.X, Resolution.Y, EWindowMode::Windowed);
 	if (PC)
@@ -458,6 +461,7 @@ void UTBBenchmark::SaveSettings(const APlayerController* PC)
 	};
 	Save(TEXT("t.MaxFPS"), Saved.MaxFPS);
 	Save(TEXT("r.VSync"), Saved.VSync);
+	Save(TEXT("r.SecondaryScreenPercentage.GameViewport"), Saved.SecondaryScreenPercentage);
 	Saved.bSmoothFrameRate = GEngine->bSmoothFrameRate;
 	Saved.Resolution = FIntPoint(GSystemResolution.ResX, GSystemResolution.ResY);
 	Saved.WindowMode = GSystemResolution.WindowMode;
@@ -475,6 +479,7 @@ void UTBBenchmark::RestoreSettings()
 	};
 	Load(TEXT("t.MaxFPS"), Saved.MaxFPS);
 	Load(TEXT("r.VSync"), Saved.VSync);
+	Load(TEXT("r.SecondaryScreenPercentage.GameViewport"), Saved.SecondaryScreenPercentage);
 	if (GEngine) GEngine->bSmoothFrameRate = Saved.bSmoothFrameRate;
 	if (Saved.Resolution.X > 0 && Saved.Resolution.Y > 0)
 		FSystemResolution::RequestResolutionChange(Saved.Resolution.X, Saved.Resolution.Y, EWindowMode::ConvertIntToWindowMode(Saved.WindowMode));
@@ -492,10 +497,11 @@ FString UTBBenchmark::Describe(const UWorld& World) const
 	};
 	return FString::Printf(
 	    TEXT("# Map=%s Date=%s Build=%s RHI=%s GPU=%s\n")
-	    TEXT("# Viewport=%dx%d ScreenPercentage=%s ViewDistance=%d Shadows=%d GI=%d Reflections=%d PostProcess=%d Textures=%d Effects=%d Foliage=%d\n")
+	    TEXT("# Viewport=%dx%d ScreenPercentage=%s SecondaryScreenPercentage=%s ViewDistance=%d Shadows=%d GI=%d Reflections=%d PostProcess=%d Textures=%d Effects=%d Foliage=%d\n")
 	    TEXT("# 1方向%.1f秒（%.1f秒の暖機のあと）。値はミリ秒の中央値。FrameP95は遅いほうから5%%の値。Hitchesは%.0fmsを超えたフレームの数。\n"),
 	    *MapNameOf(World), *FDateTime::Now().ToString(), LexToString(FApp::GetBuildConfiguration()), GDynamicRHI ? GDynamicRHI->GetName() : TEXT("?"),
-	    *GRHIAdapterName, Size.X, Size.Y, *CVar(TEXT("r.ScreenPercentage.Default")), Quality.ViewDistanceQuality, Quality.ShadowQuality,
+	    *GRHIAdapterName, Size.X, Size.Y, *CVar(TEXT("r.ScreenPercentage.Default")),
+	    *CVar(TEXT("r.SecondaryScreenPercentage.GameViewport")), Quality.ViewDistanceQuality, Quality.ShadowQuality,
 	    Quality.GlobalIlluminationQuality, Quality.ReflectionQuality, Quality.PostProcessQuality, Quality.TextureQuality, Quality.EffectsQuality,
 	    Quality.FoliageQuality, SecondsPerView, WarmupSeconds, HitchMilliseconds);
 }
