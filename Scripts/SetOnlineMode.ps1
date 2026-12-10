@@ -9,6 +9,9 @@ $Config = [IO.File]::ReadAllText($ConfigPath)
 $Service = if ($Mode -eq 'Steam') { 'Steam' } else { 'Null' }
 $Driver = if ($Mode -eq 'Steam') { '/Script/SteamSockets.SteamSocketsNetDriver' } else { '/Script/OnlineSubsystemUtils.IpNetDriver' }
 $Config = [regex]::Replace($Config, '(?m)^DefaultPlatformService=.*$', "DefaultPlatformService=$Service")
+# 既定がNullでもSteamのOSSは有効なら接続し、終了時に落ちるため、LANでは止める。
+$SteamEnabled = if ($Mode -eq 'Steam') { 'true' } else { 'false' }
+$Config = [regex]::Replace($Config, '(?m)(?<=^\[OnlineSubsystemSteam\][^\[]*?)^bEnabled=.*$', "bEnabled=$SteamEnabled")
 # SteamSockets は既定の socket subsystem も切り替えるため、LAN では無効にする。
 $SteamNetworking = if ($Mode -eq 'Steam') { 'true' } else { 'false' }
 $Config = [regex]::Replace($Config, '(?m)^bUseSteamNetworking=.*$', "bUseSteamNetworking=$SteamNetworking")
