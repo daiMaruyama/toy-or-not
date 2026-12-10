@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBGameState.h"
+#include "Core/TBPlayerState.h"
 #include "Audio/TBAudioEvents.h"
 #include "Core/TBLobbySettings.h"
 #include "Data/TBPresentationData.h"
@@ -132,6 +133,14 @@ float ATBGameState::HideProgress() const
 bool ATBGameState::EscapedInVehicle(const APlayerState* Player) const
 {
 	return Player && EscapedPlayers.Contains(Player);
+}
+
+bool ATBGameState::DidPlayerWin(const ATBPlayerState* Player) const
+{
+	return Phase == ETBPhase::Results && Player &&
+	    ((Player->Team == ETBTeam::Human && Winner == ETBWinner::Humans) ||
+	     (Player->Team == ETBTeam::Toy && Winner == ETBWinner::Toys &&
+	      (!bVehicleEscapeResult || EscapedInVehicle(Player))));
 }
 
 double ATBGameState::ResultElapsed() const

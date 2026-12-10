@@ -1,4 +1,5 @@
 #include "TBBoxEscapeCourse.h"
+#include "GamePlay/TBRoundAchievements.h"
 #include "TBBox.h"
 
 #include "Character/TBCharacter.h"
@@ -296,6 +297,8 @@ void ATBBoxEscapeCourse::Tick(float DeltaSeconds)
 		// ふたは頭突きの時点で開いているので、ここでは救助・収納のふたの合図を出さない。
 		if (Box->ReleasePrisoner(Toy, Attempt.Generation, Exits, false))
 		{
+			if (auto* Achievements = UTBRoundAchievements::Find(GetWorld()))
+				Achievements->Award(Toy->TBPS(), ETBAchievement::BoxEscape);
 			UTBAudioEvents::Emit(this, ETBSoundEvent::RescueComplete, Toy->TBPS(), Box->InteractionPoint->GetComponentLocation());
 			Attempts.Remove(Toy);
 		}

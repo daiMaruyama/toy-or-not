@@ -39,7 +39,8 @@ public:
 	TObjectPtr<USceneComponent> StorageRoom;
 	// Collision geometry owns the room bounds; escape validation must not duplicate its dimensions.
 	FBox StorageRoomBounds() const;
-	void ReleasePrisoners();
+	// Number of player-controlled or NPC toys freed; dummy items are excluded.
+	int32 ReleasePrisoners();
 	// Generation zero is reserved for the existing server-side team rescue path.
 	bool ReleasePrisoner(ATBCharacter* Toy, uint32 Generation, const TArray<FTransform>& Exits, bool bNotify = true);
 	uint32 CaptureGeneration(const ATBCharacter* Toy) const;

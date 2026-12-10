@@ -1,4 +1,5 @@
 #include "GamePlay/Items/TBEscapeExit.h"
+#include "GamePlay/TBRoundAchievements.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
 #include "Character/TBCharacter.h"
 #include "Core/TBGameHelpers.h"
@@ -154,7 +155,13 @@ void ATBEscapeExit::Tick(float DeltaSeconds)
 	}
 	if (!Passing) return;
 	for (ATBCharacter* Toy : Passing->Passengers)
-		if (IsValid(Toy) && Toy->TBPS()) Match->EscapedPlayers.AddUnique(Toy->TBPS());
+	{
+		if (!IsValid(Toy) || !Toy->TBPS()) continue;
+		Match->EscapedPlayers.AddUnique(Toy->TBPS());
+		if (Passing->IsDriver(Toy))
+			if (auto* Achievements = UTBRoundAchievements::Find(GetWorld()))
+				Achievements->Award(Toy->TBPS(), ETBAchievement::DriverEscape);
+	}
 	Match->bVehicleEscapeResult = true;
 	if (auto* Mode = GetWorld()->GetAuthGameMode<ATBGameMode>()) Mode->Finish(ETBWinner::Toys, TEXT("乗り物で脱出！"));
 }

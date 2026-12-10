@@ -10,6 +10,7 @@ class ATBCharacter;
 class ATBBox;
 class UTBEventDirector;
 class UTBItemSpawnDirector;
+class UTBRoundAchievements;
 class ATBHumanEntrance;
 
 /** サーバー専用の試合管理。開始条件・視線凍結・勝敗を判断する。 */
@@ -48,7 +49,9 @@ public:
 	void Finish(ETBWinner Winner, const FString& Why, bool bAbort = false);
 	bool Watched(ATBCharacter* Toy, ATBCharacter* Human) const;
 	// Seenは視界に入っている、Gazedは凝視の範囲に入っている。
-	void Observe(ATBCharacter* Toy, ATBCharacter* Human, bool& bSeen, bool& bGazed) const;
+	void Observe(ATBCharacter* Toy, ATBCharacter* Human, bool& bSeen, bool& bGazed, bool* bMirrorOnlyGaze = nullptr) const;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UTBRoundAchievements> RoundAchievements;
 	UPROPERTY()
 	TArray<TObjectPtr<AActor>> SpawnPoints;
 

@@ -29,7 +29,7 @@ namespace
 {
 	constexpr double OfflineReturnTimeoutSeconds = 30.0;
 	const FName GameKey(TEXT("TOYBOX_BUILD"));
-	const FString BuildTag(TEXT("ToonStory_EscapeVehicle_20261107"));
+	const FString BuildTag(TEXT("ToonStory_SteamAchievements_20261207"));
 	const FName LobbyKey(TEXT("LOBBY_OPEN"));
 } // namespace
 void UTBSession::Initialize(FSubsystemCollectionBase& Collection)
@@ -728,17 +728,18 @@ bool FTBSessionBuildCompatibilityTest::RunTest(const FString&)
 	const auto BeforeTabletop=MakeResult(TEXT("ToonStory_GlassAudio_ItemVisuals_20261104"));
 	const auto MainDecoyGround=MakeResult(TEXT("ToonStory_DecoyToyGround_20261104"));
 	const auto BeforeLobbyReturnRetry=MakeResult(TEXT("ToonStory_Tabletop_GroundedDecoy_20261104"));
+	const auto BeforeAchievements=MakeResult(TEXT("ToonStory_EscapeVehicle_20261107"));
 	auto Missing=Current;
 	Missing.Session.SessionSettings.Remove(GameKey);
 	Session->Search=MakeShared<FOnlineSessionSearch>();
-	Session->Search->SearchResults={Old,ItemsOnly,MomOnly,BeforeLobbyEmotes,BeforeRemoteFeedback,BeforeWalkie,BeforeDecoy,BeforeHumanRoster,BeforeGlassAudio,BeforeTabletop,MainDecoyGround,BeforeLobbyReturnRetry,Missing,Current};
+	Session->Search->SearchResults={Old,ItemsOnly,MomOnly,BeforeLobbyEmotes,BeforeRemoteFeedback,BeforeWalkie,BeforeDecoy,BeforeHumanRoster,BeforeGlassAudio,BeforeTabletop,MainDecoyGround,BeforeLobbyReturnRetry,BeforeAchievements,Missing,Current};
 	Session->CurrentOperation=UTBSession::ESessionOperation::Finding;
 	Session->Found(true);
 	TestEqual(TEXT("Search exposes only matching build"),Session->Rooms.Num(),1);
 	FString SelectedTag;
 	if (Session->Results.Num()==1) Session->Results[0].Session.SessionSettings.Get(GameKey,SelectedTag);
 	TestEqual(TEXT("Search retained the current build"),SelectedTag,BuildTag);
-	for (const auto& Incompatible:{Old,ItemsOnly,MomOnly,BeforeLobbyEmotes,BeforeRemoteFeedback,BeforeWalkie,BeforeDecoy,BeforeHumanRoster,BeforeGlassAudio,BeforeTabletop,MainDecoyGround,BeforeLobbyReturnRetry,Missing})
+	for (const auto& Incompatible:{Old,ItemsOnly,MomOnly,BeforeLobbyEmotes,BeforeRemoteFeedback,BeforeWalkie,BeforeDecoy,BeforeHumanRoster,BeforeGlassAudio,BeforeTabletop,MainDecoyGround,BeforeLobbyReturnRetry,BeforeAchievements,Missing})
 	{
 		Session->Status.Reset();
 		Session->BeginJoin(Incompatible);

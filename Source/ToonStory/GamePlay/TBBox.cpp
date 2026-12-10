@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBBox.h"
+#include "GamePlay/TBRoundAchievements.h"
 
 #include "Audio/TBBoxAudioComponent.h"
 #include "Audio/TBAudioEvents.h"
@@ -289,7 +290,7 @@ void ATBBox::Tick(float DeltaSeconds)
 	}
 	if (const auto* Match = TB::GS(GetWorld()); Match && Match->IsIgniting()) return;
 	const bool bHasPlayers = HasPrisoners();
-	int32 RescueCount = 0;
+	TArray<ATBPlayerState*, TInlineAllocator<4>> RescueParticipants;
 	for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
 	{
 		auto* ToyCharacter = *It;
@@ -303,12 +304,9 @@ void ATBBox::Tick(float DeltaSeconds)
 			ToyCharacter->bRescuing = false;
 			continue;
 		}
-		++RescueCount;
+		RescueParticipants.Add(ToyCharacter->TBPS());
 	}
-	if (!HasPrisoners())
-	{
-		RescueCount = 0;
-	}
+	const int32 RescueCount = HasPrisoners() ? RescueParticipants.Num() : 0;
 	if (RescueCount == 0)
 	{
 		if (RescueProgress > 0.f && HasPrisoners())
@@ -323,7 +321,26 @@ void ATBBox::Tick(float DeltaSeconds)
 	    1.f, RescueProgress + DeltaSeconds * TBRuleMath::RescueRate(RescueCount, Rules.RescueSeconds, Rules.AdditionalRescuerBonus));
 	if (RescueProgress >= 1.f)
 	{
-		ReleasePrisoners();
+		const auto* Match = TB::GS(GetWorld());
+		auto* LastToy = RescueParticipants.Num() == 1 ? RescueParticipants[0] : nullptr;
+		bool bOthersCaptured = LastToy && Match;
+		int32 OtherToys = 0;
+		if (bOthersCaptured)
+		{
+			for (APlayerState* Entry : Match->PlayerArray)
+			{
+				const auto* Toy = Cast<ATBPlayerState>(Entry);
+				if (!Toy || Toy == LastToy || Toy->IsInactive() || Toy->IsSpectator() || Toy->Team != ETBTeam::Toy) continue;
+				++OtherToys;
+				bOthersCaptured &= Toy->ToyState != ETBToyState::Free;
+			}
+		}
+		if (ReleasePrisoners() > 0)
+			if (auto* Achievements = UTBRoundAchievements::Find(GetWorld()))
+			{
+				for (auto* Player : RescueParticipants) Achievements->Award(Player, ETBAchievement::Rescued);
+				if (bOthersCaptured && OtherToys > 0) Achievements->Award(LastToy, ETBAchievement::LastToyRescue);
+			}
 	}
 }
 
@@ -385,11 +402,11 @@ bool ATBBox::ReleasePrisoner(ATBCharacter* Toy, uint32 Generation, const TArray<
 }
 
 // 空いている箱外の位置へ救助する。塞がっている場合は次のTickで再試行する。
-void ATBBox::ReleasePrisoners()
+int32 ATBBox::ReleasePrisoners()
 {
 	if (!HasAuthority() || !TB::Playing(GetWorld()) || !HasPrisoners())
 	{
-		return;
+		return 0;
 	}
 	int32 Slot = 0;
 	int32 Released = 0;
@@ -409,6 +426,7 @@ void ATBBox::ReleasePrisoners()
 			++Released;
 		}
 	}
+	const int32 ReleasedToys = Released;
 	if (HasDummyPrisoners())
 	{
 		Released += ReleaseDummyPrisoners(Slot);
@@ -428,6 +446,7 @@ void ATBBox::ReleasePrisoners()
 		}
 	}
 	ForceNetUpdate();
+	return ReleasedToys;
 }
 
 void ATBBox::MulticastOpened_Implementation()

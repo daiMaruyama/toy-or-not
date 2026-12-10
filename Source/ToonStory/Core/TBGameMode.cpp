@@ -8,6 +8,7 @@
 #include "GamePlay/Events/TBMomArrivalZone.h"
 #include "GamePlay/Items/TBItemSpawnDirector.h"
 #include "GamePlay/TBRoomLighting.h"
+#include "GamePlay/TBRoundAchievements.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "TBLobbySettings.h"
@@ -87,6 +88,7 @@ ATBGameMode::ATBGameMode()
 {
 	EventDirector = CreateDefaultSubobject<UTBEventDirector>(TEXT("EventDirector"));
 	ItemSpawns = CreateDefaultSubobject<UTBItemSpawnDirector>(TEXT("ItemSpawns"));
+	RoundAchievements = CreateDefaultSubobject<UTBRoundAchievements>(TEXT("RoundAchievements"));
 	PrimaryActorTick.bCanEverTick = true;
 	PlayerStateClass = ATBPlayerState::StaticClass();
 	GameStateClass = ATBGameState::StaticClass();
@@ -883,6 +885,7 @@ void ATBGameMode::StartRound(APlayerController* PlayerController, float StageRev
 	MatchInfo->HidePreparation.bValid = true;
 	MatchInfo->HidePreparation.bHiding = true;
 	PreparationRound = PreparationViewAttempt;
+	RoundAchievements->BeginRound();
 	MatchInfo->HidePreparation.Round = PreparationRound;
 	MatchInfo->HidePreparation.StartsAt = MatchInfo->GetServerWorldTimeSeconds() + StageRevealSeconds;
 	MatchInfo->HidePreparation.EndsAt = MatchInfo->HidePreparation.StartsAt + TB::Rules().Match.HidePreparationSeconds;
@@ -1151,9 +1154,10 @@ bool ATBGameMode::Watched(ATBCharacter* Toy, ATBCharacter* Human) const
 }
 
 // 頭・胴・足の3点について、視野の範囲と壁による遮蔽を確認する。凝視中なら、画面の中心の円に入っているかも見る。
-void ATBGameMode::Observe(ATBCharacter* Toy, ATBCharacter* Human, bool& bSeen, bool& bGazed) const
+void ATBGameMode::Observe(ATBCharacter* Toy, ATBCharacter* Human, bool& bSeen, bool& bGazed, bool* bMirrorOnlyGaze) const
 {
 	bSeen = bGazed = false;
+	if (bMirrorOnlyGaze) *bMirrorOnlyGaze = false;
 	if (!Toy || !Human || !Human->GetController())
 	{
 		return;
@@ -1183,6 +1187,7 @@ void ATBGameMode::Observe(ATBCharacter* Toy, ATBCharacter* Human, bool& bSeen, b
 	const bool bGazing = !NPC && Human->IsGazing() && GazeAngle > 0.f;
 	const float TanG = FMath::Tan(FMath::DegreesToRadians(FMath::Min(GazeAngle, 89.f)));
 	const float SampleHeight = Toy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() * Vision.BodySampleRatio;
+	bool bDirectGazed = false;
 	for (float HeightOffset : {SampleHeight, 0.f, -SampleHeight})
 	{
 		const FVector SamplePosition = Toy->GetActorLocation() + FVector(0, 0, HeightOffset);
@@ -1194,10 +1199,13 @@ void ATBGameMode::Observe(ATBCharacter* Toy, ATBCharacter* Human, bool& bSeen, b
 		const bool bOnScreen = Depth > 0 && FMath::Abs(Side) <= Depth * TanH && FMath::Abs(Rise) <= Depth * TanV;
 		// 凝視は画面に映っているときだけ。円を広げても画面の外は止めない。
 		const bool bInCone = bOnScreen && bGazing && TBRuleMath::InGazeCone(Depth, Side, Rise, GazeAngle);
-		if (((bOnScreen && !bSeen) || (bInCone && !bGazed)) && TB::ClearPath(Human, Toy, Eye, SamplePosition))
+		if (((bOnScreen && (!bSeen || (NPC && bMirrorOnlyGaze))) ||
+		    (bInCone && (!bGazed || (bMirrorOnlyGaze && !bDirectGazed)))) &&
+		    TB::ClearPath(Human, Toy, Eye, SamplePosition))
 		{
 			bSeen = true;
 			bGazed |= bInCone;
+			bDirectGazed |= bInCone || NPC != nullptr;
 		}
 		FVector MirrorHit;
 		if (!bSeen && ATBMirror::FindView(Human,Toy,Eye,Human->GetControlRotation(),SamplePosition,TanH,TanV,MirrorHit)) bSeen = true;
@@ -1205,9 +1213,11 @@ void ATBGameMode::Observe(ATBCharacter* Toy, ATBCharacter* Human, bool& bSeen, b
 		if (bGazing && !bGazed && ATBMirror::FindView(Human,Toy,Eye,Human->GetControlRotation(),SamplePosition,
 		                                              FMath::Min(TanG,TanH),FMath::Min(TanG,TanV),MirrorHit))
 			bSeen = bGazed = true;
-		if (bSeen && (bGazed || !bGazing)) break;
+		if (bSeen && (bGazed || !bGazing) &&
+		    (!bMirrorOnlyGaze || bDirectGazed || (!bGazing && !NPC))) break;
 	}
 	if (NPC) bGazed = bSeen;
+	if (bMirrorOnlyGaze) *bMirrorOnlyGaze = bGazed && !bDirectGazed;
 }
 
 // 視界に入るだけでは止めない。誰か1人にでも凝視され続けたら止める。
@@ -1250,14 +1260,24 @@ void ATBGameMode::EvaluateGaze(float DeltaSeconds)
 			if (Course && Course->Protects(Toy)) { Toy->SetFrozen(false); Info->SetGaze(ETBGazeState::None); continue; }
 		}
 		bool bSeen = false, bGazed = false;
+		bool bDirectGaze = false;
+		TArray<ATBPlayerState*, TInlineAllocator<4>> MirrorObservers;
 		for (auto* Human : Humans)
 		{
 			if (!Toy->CanBeFrozenBy(Human)) continue;
 			bool bHumanSeen = false, bHumanGazed = false;
-			Observe(Toy, Human, bHumanSeen, bHumanGazed);
+			bool bMirrorOnly = false;
+			Observe(Toy, Human, bHumanSeen, bHumanGazed, Info->bFrozen ? nullptr : &bMirrorOnly);
 			bSeen |= bHumanSeen;
 			bGazed |= bHumanGazed;
-			if (bGazed) break;
+			if (!bHumanGazed) continue;
+			if (bMirrorOnly)
+				MirrorObservers.Add(Human->TBPS());
+			else
+			{
+				bDirectGaze = true;
+				break;
+			}
 		}
 		// 止まっているかはbFrozenに合わせる。運搬などで外から解かれたら数え直す。
 		TBRuleMath::FGazeStep Current{static_cast<EGazeState>(Info->GazeState), Info->GazedSeconds};
@@ -1266,6 +1286,8 @@ void ATBGameMode::EvaluateGaze(float DeltaSeconds)
 		const auto Next = TBRuleMath::AdvanceGaze(Current, bSeen, bGazed, DeltaSeconds, Gaze.FreezeDelaySeconds,
 		                                          Gaze.bReleaseWhenGazeEnds);
 		Info->SetGaze(static_cast<ETBGazeState>(Next.State), Next.GazedSeconds);
+		if (!Info->bFrozen && Next.State == EGazeState::Frozen && !bDirectGaze)
+			for (auto* Observer : MirrorObservers) RoundAchievements->Award(Observer, ETBAchievement::MirrorFreeze);
 		Toy->SetFrozen(Next.State == EGazeState::Frozen);
 	}
 }
@@ -1316,6 +1338,7 @@ void ATBGameMode::Tick(float DeltaSeconds)
 		{
 			Match->EndTime += Elapsed;
 			Match->bEscapePhase = true;
+			RoundAchievements->OnVehicleUnlocked();
 			Match->ForceNetUpdate();
 		}
 		return;
@@ -1449,6 +1472,7 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort)
 	MatchInfo->HidePreparation = FTBHidePreparation();
 	MatchInfo->Reason = Why;
 	MatchInfo->Phase = Abort ? ETBPhase::Aborted : ETBPhase::Results;
+	RoundAchievements->FinishRound(*MatchInfo, Abort);
 	if (!Abort) BeginResultPresentation();
 	for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 		if (auto* PC = Cast<ATBController>(It->Get())) PC->ClientPreparationCancelled(PreparationRound);

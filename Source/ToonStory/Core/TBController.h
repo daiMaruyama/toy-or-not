@@ -7,6 +7,7 @@
 #include "Audio/TBAudioTypes.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Core/TBChat.h"
+#include "GamePlay/TBAchievementTypes.h"
 #include "TBController.generated.h"
 
 class UInputMappingContext;
@@ -106,6 +107,8 @@ public:
 	void ServerPreference(ETBTeam Team);
 	UFUNCTION(Client, Reliable)
 	void ClientNotice(const FString& Message, bool bError = true);
+	UFUNCTION(Client, Reliable)
+	void ClientRecordAchievements(const FTBAchievementGrant& Grant);
 	UFUNCTION(Client, Reliable)
 	void ClientPlaySoundEvent(ETBSoundEvent Event, FVector Location);
 	UPROPERTY(BlueprintReadOnly)

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mamodou. All Rights Reserved.
 
 #include "TBController.h"
+#include "Core/TBSteamAchievements.h"
 #include "Character/TBCharacter.h"
 #include "Algo/AllOf.h"
 #include "Audio/TBAudioEvents.h"
@@ -91,6 +92,13 @@ void ATBController::PreClientTravel(const FString& PendingURL, ETravelType Trave
 	LobbyCamera.Reset();
 	bLobbyCameraSearched = false;
 	bLobbyCameraActive = false;
+}
+
+void ATBController::ClientRecordAchievements_Implementation(const FTBAchievementGrant& Grant)
+{
+	if (!IsLocalController()) return;
+	if (auto* Instance = GetGameInstance())
+		if (auto* Steam = Instance->GetSubsystem<UTBSteamAchievements>()) Steam->Enqueue(Grant);
 }
 
 void ATBController::ClientRoomClosed_Implementation()
