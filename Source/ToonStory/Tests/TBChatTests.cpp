@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Blueprint/UserWidget.h"
@@ -289,16 +291,9 @@ bool FTBChatClosedEntryTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("Chat entry caption"), Caption))
 	{
 		TestEqual(TEXT("Lobby entry explains how to start typing"), Caption->GetText().ToString(), TBText::String(TEXT("Root.Chat.EnterPrompt")));
-		// 結果画面で閉じているときは、小さい入り口に替わる。
-		auto* Compact = Cast<UButton>(Box->WidgetTree->FindWidget(TEXT("OpenChatCompactButton")));
-		const auto* CompactCaption = Compact ? Cast<UTextBlock>(Compact->GetContent()) : nullptr;
+		// 結果画面で閉じているときは入り口を出さない（Enterの案内は操作ガイドが持つ）。
 		Box->SetResultsLayout(true);
-		if (TestNotNull(TEXT("Compact opener"), CompactCaption))
-		{
-			TestEqual(TEXT("Collapsed results chat shows its shortcut"), CompactCaption->GetText().ToString(), TBText::String(TEXT("Root.Chat.Open")));
-			TestEqual(TEXT("The compact opener is visible"), Compact->GetVisibility(), ESlateVisibility::Visible);
-			TestEqual(TEXT("The normal opener steps aside"), Entry->GetVisibility(), ESlateVisibility::Collapsed);
-		}
+		TestEqual(TEXT("Collapsed results chat has no opener"), Entry->GetVisibility(), ESlateVisibility::Collapsed);
 		Box->SetResultsLayout(false);
 	}
 	// 独立したログを使い、実際の部屋の履歴には触らない。
@@ -323,9 +318,9 @@ bool FTBChatClosedEntryTest::RunTest(const FString& Parameters)
 	Box->RefreshLines(*Log, Sent + ShowSeconds + 5);
 	TestEqual(TEXT("Open chat always shows the board"), Board->GetRenderOpacity(), 1.f);
 	Box->SetOpen(false);
-	// 結果画面の小さい入り口では板を出さない。
+	// 結果画面で閉じているときは板を出さない。
 	Box->SetResultsLayout(true);
-	TestEqual(TEXT("Compact results chat hides the board"), Board->GetVisibility(), ESlateVisibility::Collapsed);
+	TestEqual(TEXT("Closed results chat hides the board"), Board->GetVisibility(), ESlateVisibility::Collapsed);
 	Box->SetResultsLayout(false);
 	return true;
 }

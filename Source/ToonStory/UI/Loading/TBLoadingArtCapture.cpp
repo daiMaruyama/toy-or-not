@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 // ロード画面に出すおもちゃの絵を撮る、開発用のコマンド。ゲームには入らない（Shipping では無効）。
 // 使い方: -game で立ち上げ、コンソールで TBCaptureLoadingArt。Saved/LoadingArt/ に背景が透明な PNG が出る。

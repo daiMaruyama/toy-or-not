@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #pragma once
 #include "CoreMinimal.h"
@@ -20,6 +20,7 @@ namespace TB::Keys
 	inline const FName EmoteDance(TEXT("Common_EmoteDance"));
 	inline const FName EmoteSurprise(TEXT("Common_EmoteSurprise"));
 	inline const FName EmoteHairDisappear(TEXT("Common_EmoteHairDisappear"));
+	inline const FName GuideToggle(TEXT("Common_GuideToggle"));
 	inline const FName HumanCrouch(TEXT("Human_Crouch"));
 	inline const FName HumanInteract(TEXT("Human_Interact"));
 	inline const FName HumanDrop(TEXT("Human_Drop"));
@@ -92,6 +93,4 @@ namespace TB
 	TOONSTORY_API FString KeyLabel(const APlayerController* PC, FName MappingName);
 	/** 移動の4つをまとめた表示。4つとも1文字ならWASDのようにつなげ、そうでなければ/で区切る。全部引けなければ「?」。 */
 	TOONSTORY_API FString MoveKeysLabel(const APlayerController* PC);
-	/** 試合中の画面の下に出す操作ヒント。人間と人形で出す行が違う。 */
-	TOONSTORY_API FString MatchHintText(const APlayerController* PC, bool bHuman);
 }

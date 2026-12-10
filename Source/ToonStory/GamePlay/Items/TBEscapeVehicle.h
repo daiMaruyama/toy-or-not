@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -23,13 +25,15 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	bool Board(ATBCharacter* Toy);
 	bool Leave(ATBCharacter* Toy);
+	bool LeaveAt(ATBCharacter* Toy, const FVector& Destination);
 	// 同じマップで次の試合を始めるとき、置いた位置に戻して空にする。
 	void ResetRound();
 	void SetDrivingInput(ATBCharacter* Toy, FVector2D Input);
 	/** リザルトの演出で、決着の時刻からCover秒かけてToへ走らせる。操作は受け付けない */
 	void StartResultDrive(const FVector& To, double StartTime, float CoverSeconds);
-	/** 演出を終えて、乗っている子を降ろしてWhereに止める */
-	void ParkForResults(const FTransform& Where);
+	/** 指定位置に停車する。前庭では乗員を車に残し、停車後に順に降ろす。 */
+	void ParkForResults(const FTransform& Where, bool bReleasePassengers = true);
+	void ReleasePassengers();
 	/** リザルトの演出で走っている途中（まだ止めていない） */
 	bool IsResultDriving() const { return ResultStart >= 0; }
 	const UTBEscapeVehicleData& Data() const;
@@ -53,7 +57,14 @@ private:
 	FVector2D DriveInput = FVector2D::ZeroVector;
 	double LastInputAt = 0;
 	FTransform StartTransform;
-	// The shot and the decorative lamps share an origin at the parked mesh's center.
+	// 屋外でのみ全ステージの車を同じ大きさにそろえる。
+	UPROPERTY(ReplicatedUsing=OnRep_OutdoorScale)
+	bool bOutdoorScale = false;
+	UFUNCTION()
+	void OnRep_OutdoorScale();
+	void EnterOutdoorScale();
+	void ApplyGardenPose(const FTransform& Pose);
+	// 点火カメラと飾りのライトは、停車中の車体メッシュの中心を基準にする。
 	FVector ParkedMeshLocation;
 	FVector ShotCenter;
 	UPROPERTY()
@@ -84,7 +95,6 @@ private:
 	double ResultStart = -1;
 	UPROPERTY(Replicated)
 	float ResultCover = 0.f;
-	void ReleasePassengers();
 	bool FindExitSpot(ATBCharacter* Toy, FVector& Destination) const;
 	UFUNCTION()
 	void OnBoardingOverlap(UPrimitiveComponent* Component, AActor* Other, UPrimitiveComponent* OtherComponent,

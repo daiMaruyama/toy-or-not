@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBBoxEscapeCourse.h"
 #include "GamePlay/TBRoundAchievements.h"
 #include "TBBox.h"

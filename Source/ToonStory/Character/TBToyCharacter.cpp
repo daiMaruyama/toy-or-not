@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBToyCharacter.h"
 #include "TBToyPresentation.h"
@@ -6,6 +6,9 @@
 #include "Components/ChildActorComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Core/TBPlayerState.h"
+#include "Core/TBGameState.h"
+#include "Core/TBGameHelpers.h"
+#include "GamePlay/Items/TBGardenDrive.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Net/UnrealNetwork.h"
 
@@ -122,6 +125,19 @@ void ATBToyCharacter::Tick(float DeltaSeconds)
 	if (!TBPS() || TBPS()->Team != ETBTeam::Toy)
 	{
 		return;
+	}
+	if ((EscapeVehicle || DismountBlend < 1.f) && GetNetMode() != NM_DedicatedServer)
+	{
+		const auto* State = TB::GS(GetWorld());
+		float Next = 1.f;
+		if (State && State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::GardenDrive)
+			Next = EscapeVehicle ? 0.f : FMath::Min(1.f, DismountBlend + DeltaSeconds / ATBGardenDrive::DismountGrowSeconds);
+		if (Next != DismountBlend)
+		{
+			DismountBlend = Next;
+			// 見た目だけを拡大し、降車位置やカプセルの寸法は保つ。
+			ToyVisual->SetRelativeScale3D(FVector(TBToyPresentation::SizeScale * FMath::SmoothStep(0.f, 1.f, Next)));
+		}
 	}
 	const float TargetAngle = IsToyFallen() ? 90.f : 0.f;
 	FallenAngle = FMath::FInterpConstantTo(FallenAngle, TargetAngle, DeltaSeconds, 450.f);

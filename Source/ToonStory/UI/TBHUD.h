@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #pragma once
 #include "CoreMinimal.h"
@@ -12,7 +12,9 @@ class TOONSTORY_API ATBHUD : public AHUD
 {
 	GENERATED_BODY()
 public:
+	ATBHUD();
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void PostRender() override;
 	virtual void DrawHUD() override;
 	virtual void NotifyHitBoxClick(FName BoxName) override;
@@ -24,7 +26,11 @@ public:
 	virtual void NotifyHitBoxBeginCursorOver(FName BoxName) override;
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FTBPictureBookReview;
+#endif
 	bool bConfirmingLeave = false;
+	void UpdateMenusForPhase(const class ATBGameState& State, const class ATBController& Player);
 	// ポーズ（WBP_HudPause）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawPause();
 	class UTBHudPause* EnsurePauseWidget();
@@ -72,6 +78,20 @@ private:
 	void DrawText(const FString& Text, FLinearColor Color, float X, float Y, UFont* Font = nullptr, float Scale = 1.f);
 	// 結果画面（WBP_HudResults）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawResults(const class ATBGameState& MatchState);
+	void DrawTidySparkles(const ATBGameState& State);
+	void ClearPictureBook();
+	void DrawPictureBook(const ATBGameState& State);
+	void SelectBookPhoto(double StartTime, class FRenderTarget* Target, FIntRect View);
+	double BookPhotoStartTime = -1.;
+	float BookShutterAt = -1.f;
+	UPROPERTY()
+	TObjectPtr<class UTexture2D> DefaultBookPhoto;
+	UPROPERTY(Transient)
+	TObjectPtr<class UTexture> BookPicture;
+	UPROPERTY(Transient)
+	TObjectPtr<class UTextureRenderTarget2D> PendingBookPhoto;
+	TSharedPtr<TAtomic<bool>, ESPMode::ThreadSafe> PhotoCopied;
+	TWeakObjectPtr<class ATBBookCamera> BookCamera;
 	class UTBHudResults* EnsureResultsWidget();
 	UPROPERTY(Transient)
 	TObjectPtr<class UTBHudResults> ResultsWidget;
@@ -115,6 +135,26 @@ private:
 	bool bGuidesWanted = false;
 	bool bGuidesWidgetFailed = false;
 	TWeakObjectPtr<class ATBEscapeExit> EscapeGuideExit;
+	// 操作ガイド。ロビーと試合で WBP（見た目と位置）が違うので、別々に持つ。行は表（DT_HudGuide）から選ぶ。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
+	void DrawControls(const class ATBGameState& MatchState, class ATBController& Controller);
+	class UTBHudControls* EnsureControlsWidget(bool bLobby);
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudControls> ControlsWidget;
+	UPROPERTY(Transient)
+	TObjectPtr<class UTBHudControls> LobbyControlsWidget;
+	UPROPERTY(Transient)
+	TObjectPtr<class UDataTable> GuideTable;
+	bool bControlsWanted = false;
+	bool bLobbyControlsWanted = false;
+	bool bControlsWidgetFailed = false;
+	bool bLobbyControlsWidgetFailed = false;
+	// 表は BeginPlay で非同期に読み始める。読み終わるまでガイドは出さない。
+	void LoadGuideTable();
+	TSharedPtr<struct FStreamableHandle> GuideTableHandle;
+	// Eで操作できる相手がいるか。全アクターを調べるので、間をあけて調べ直して持っておく。
+	bool HasInteractionTarget(class ATBCharacter& Character);
+	double NextTargetCheck = 0.0;
+	bool bHasTarget = false;
 	void DrawLobby();
 	void DrawDebugHUD();
 	// 凝視の演出。おもちゃには脈打つ周辺の影、人間にはズームに連動する影。本人の画面にだけ出す。

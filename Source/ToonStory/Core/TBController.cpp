@@ -1,7 +1,8 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBController.h"
 #include "Core/TBSteamAchievements.h"
+#include "Data/TBCinematicShots.h"
 #include "Character/TBCharacter.h"
 #include "Algo/AllOf.h"
 #include "Audio/TBAudioEvents.h"
@@ -11,8 +12,11 @@
 #include "Core/TBGameMode.h"
 #include "Core/TBLobbySettings.h"
 #include "GamePlay/TBHumanEntrance.h"
+#include "GamePlay/TBEntranceCamera.h"
+#include "GamePlay/TBBookCamera.h"
 #include "GamePlay/TBBoxLid.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
+#include "GamePlay/Items/TBGardenDrive.h"
 #include "Data/TBPresentationData.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GamePlay/TBRuleMath.h"
@@ -44,7 +48,6 @@
 #include "Camera/CameraComponent.h"
 #include "UI/TBScreenTransition.h"
 #include "Kismet/KismetSystemLibrary.h"
-#include "Kismet/GameplayStatics.h"
 #include "Components/AudioComponent.h"
 #include "UObject/UObjectIterator.h"
 #include "VoipListenerSynthComponent.h"
@@ -81,7 +84,7 @@ void ATBController::PreClientTravel(const FString& PendingURL, ETravelType Trave
 	Super::PreClientTravel(PendingURL, TravelType, bIsSeamlessTravel);
 	bPreparationTravelMask = true;
 	bPreparationTravelFailed = false;
-	NextEntranceFootstep = 0;
+
 	if (!UTBLoadingScreenSubsystem::IsClosingOverDeparture(GetWorld()))
 	{
 		bPreparationBlack = true;
@@ -171,6 +174,7 @@ TArray<ATBCharacter*> ATBController::ResultViewCandidates() const
 {
 	TArray<ATBCharacter*> Result;
 	if (!IsSpectatingResults()) return Result;
+	if (const auto* Book = Cast<ATBBookCamera>(GetViewTarget()); Book && Book->IsFramingRoom()) return Result;
 	for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
 		if (It->IsCelebrating() && !It->TBPS()->IsABot()) Result.Add(*It);
 	Result.Sort([](const ATBCharacter& A, const ATBCharacter& B)
@@ -210,7 +214,9 @@ void ATBController::UpdateResultView()
 	}
 	if (!UpdateResultPresentation(*State)) return;
 	ATBCharacter* Target = nullptr;
-	if (IsSpectatingResults())
+	if (State->ResultStyle == ETBResultStyle::PictureBook && !IsSpectatingResults())
+		Target = GetPawn<ATBCharacter>();
+	else if (IsSpectatingResults())
 	{
 		// 選んだ勝者がいなくなったときだけ選び直す。プレイヤーの勝者がいなければNPCの勝者を映す（切り替えはしない）。
 		Target = GetResultViewCharacter();
@@ -248,6 +254,22 @@ bool ATBController::UpdateResultPresentation(const ATBGameState& State)
 {
 	const auto& Feel = TB::PresentationData().Result;
 	const ETBResultStyle Style = State.ResultStyle;
+	if (Style == ETBResultStyle::TidyRoom)
+	{
+		bResultRevealed = TB::TidyShot::UpdateCamera(*this, State, ResultCamera, bResultRevealed);
+		return false;
+	}
+	if (Style == ETBResultStyle::PictureBook)
+	{
+		bResultCut = !bResultRevealed;
+		bResultRevealed = State.IsResultRevealed();
+		return bResultRevealed && !ATBBookCamera::HoldFinalView(*this, ResultCamera);
+	}
+	if (Style == ETBResultStyle::GardenDrive)
+	{
+		bResultRevealed = GardenView.Update(*this, State, ResultCamera, bResultFade);
+		return false;
+	}
 	// 車の演出は、サーバーが覆いきる時刻に降ろして並べる。その様子がこのPCに届くまで真っ暗のまま待ち、届いた時刻から抜ける。
 	// 届かないまま（退出など）でも止まり続けないよう、待つのはResultPlaceWaitLimit秒まで。
 	constexpr float ResultPlaceWaitLimit = 2.f;
@@ -324,6 +346,7 @@ void ATBController::EndResultPresentation()
 	bResultFade = false;
 	bResultCut = false;
 	bResultRevealed = false;
+	GardenView = {};
 	ResultPlacedAt = -1.f;
 }
 
@@ -417,6 +440,16 @@ bool ATBController::ShouldHidePreparationView() const
 	return State->HidePreparation.bHiding && Info->Team == ETBTeam::Human;
 }
 
+void ATBController::UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents)
+{
+	Super::UpdateHiddenComponents(ViewLocation, HiddenComponents);
+	if (const auto* State = TB::GS(GetWorld()); State && State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::TidyRoom)
+		TB::TidyShot::HidePackedProps(*State, HiddenComponents);
+	if (!bEntranceApproach) return;
+	if (EntranceCamera.IsValid()) EntranceCamera->HideOriginalDoor(HiddenComponents);
+	if (auto* Entrance = ApproachEntrance.Get()) Entrance->HideHumansForEntrance(HiddenComponents);
+}
+
 // 切替はサーバーで確定して届くので、自分の状態を見てから演出を出す。
 void ATBController::UpdateScreenTransition()
 {
@@ -433,44 +466,55 @@ void ATBController::UpdateScreenTransition()
 		    PreparationViewTeam == Info->Team && PreparationViewRound == State->HidePreparation.Round &&
 		    (!bPreparationStartMask || PreparationStartRound == State->HidePreparation.Round))
 		{
-			if (const auto* Entrance = ATBHumanEntrance::Find(GetWorld()))
+			if (!ApproachEntrance.IsValid()) ApproachEntrance = ATBHumanEntrance::Find(GetWorld());
+			if (auto* Entrance = ApproachEntrance.Get())
 			{
 				FVector Location; FRotator Rotation;
-				if (Entrance->CameraPose(State->HideProgress(), Location, Rotation))
+				using namespace TB::EntranceShot;
+				const float Seconds = Time(State->HideProgress());
+				// 扉のカットの終盤から、準備時間の終わりにかけて本人の視点へ戻す。
+				const float Blend = FMath::SmoothStep(HandoffStart, AuthoredSeconds, Seconds);
+				if (GetPawn() && Entrance->CameraPose(FMath::SmoothStep(ApproachStart, ApproachEnd, Seconds), Location, Rotation))
 				{
-					if (!EntranceCamera.IsValid()) EntranceCamera = GetWorld()->SpawnActor<ACameraActor>();
+					if (!EntranceCamera.IsValid())
+					{
+						EntranceCamera = GetWorld()->SpawnActor<ATBEntranceCamera>();
+						if (EntranceCamera.IsValid()) EntranceCamera->Stage(*Entrance);
+					}
 					if (EntranceCamera.IsValid())
 					{
-						EntranceCamera->SetActorLocationAndRotation(Location, Rotation);
-						SetViewTarget(EntranceCamera.Get());
+						float FOV;
+						const bool bDoorJustClosed = EntranceCamera->Pose(Seconds, Location, Rotation, FOV);
+						if (bDoorJustClosed) Entrance->PlayLocalDoorCloseSound(State->HidePreparation.Round);
+						FMinimalViewInfo Eyes;
+						GetPawn()->CalcCamera(0.f, Eyes);
+						EntranceCamera->SetActorLocationAndRotation(FMath::Lerp(Location, Eyes.Location, Blend),
+						    FQuat::Slerp(Rotation.Quaternion(), Eyes.Rotation.Quaternion(), Blend));
+						EntranceCamera->GetCameraComponent()->SetFieldOfView(FMath::Lerp(FOV, Eyes.FOV, Blend));
+						if (GetViewTarget() != EntranceCamera.Get()) SetViewTarget(EntranceCamera.Get());
 						bEntranceApproach = true;
 						TBScreen::HoldBlack(this, false);
-						if (GetWorld()->GetTimeSeconds() >= NextEntranceFootstep)
-						{
-							NextEntranceFootstep = GetWorld()->GetTimeSeconds() + Entrance->FootstepIntervalSeconds;
-							if (auto* Audio = GetGameInstance()->GetSubsystem<UTBAudioSubsystem>())
-								Audio->PlaySoundEvent(ETBSoundEvent::HumanFootstep);
-						}
+						if (Seconds < PeekEnd && State->GetServerWorldTimeSeconds() >= State->HidePreparation.StartsAt)
+							Entrance->PlayLocalPeekSound(State->HidePreparation.Round, Seconds,
+							    State->HidePreparation.EndsAt - State->HidePreparation.StartsAt);
 						return;
 					}
 				}
 			}
 		}
-		TBScreen::HoldBlack(this, true); // Reapply to a replacement camera manager after travel.
-		return;
 	}
 	if (WasApproach)
 	{
+		ApproachEntrance.Reset();
+
 		if (GetPawn()) SetViewTarget(GetPawn());
-		if (State && State->Phase == ETBPhase::Playing && !State->IsPreparing())
-			if (const auto* Entrance = ATBHumanEntrance::Find(GetWorld()); Entrance && Entrance->DoorSound)
-			{
-				const auto* Audio = GetGameInstance()->GetSubsystem<UTBAudioSubsystem>();
-				const float Volume = Audio ? Audio->GetMasterVolume() * Audio->GetEffectsVolume() : 1.f;
-				UGameplayStatics::PlaySound2D(this, Entrance->DoorSound, Volume);
-			}
 		if (EntranceCamera.IsValid()) EntranceCamera->Destroy();
 		EntranceCamera.Reset();
+	}
+	if (Hold)
+	{
+		TBScreen::HoldBlack(this, true);
+		return;
 	}
 	if (bPreparationBlack)
 	{
@@ -587,6 +631,12 @@ void ATBController::ClientEnableNetworkVoice_Implementation(bool bEnable)
 	UpdateVoiceTransmission();
 }
 
+bool ATBController::IsOpenMic() const
+{
+	const auto* Settings = UTBGameUserSettings::Get();
+	return Settings && bVoiceInitialized && bOpenMicAllowed && !Settings->UsesPushToTalk();
+}
+
 void ATBController::TalkPressed()
 {
 	const auto* HUD = GetHUD<ATBHUD>();
@@ -601,6 +651,19 @@ void ATBController::TalkReleased()
 	if (!bTalkKeyHeld) return;
 	bTalkKeyHeld = false;
 	UpdateVoiceTransmission();
+}
+
+// チャットやメニューの最中は反応しない。選んだ状態は保存して、次の試合や起動でもそのまま。
+void ATBController::ToggleGuide()
+{
+	const auto* HUD = GetHUD<ATBHUD>();
+	auto* Settings = UTBGameUserSettings::Get();
+	// 途中終了の結果画面は入力がメニュー扱いになるが、ガイドは切り替えられる。
+	const auto* State = TB::GS(GetWorld());
+	const bool bMenu = bLobbyInput && !(State && State->Phase == ETBPhase::Aborted);
+	if (!Settings || bMenu || IsChatOpen() || IsLeaveMenuOpen() || (HUD && HUD->IsChatBlocked())) return;
+	Settings->SetGuideHidden(!Settings->IsGuideHidden());
+	Settings->SaveSettings();
 }
 
 void ATBController::FlushPressedKeys()
@@ -658,6 +721,8 @@ void ATBController::EndPlay(const EEndPlayReason::Type Reason)
 	if (bVoiceInitialized && GetLocalPlayer()) StopTalking();
 	bVoiceInitialized = false;
 	if (GEngine) GEngine->OnTravelFailure().Remove(PreparationTravelFailureHandle);
+
+	if (EntranceCamera.IsValid()) EntranceCamera->Destroy();
 	ClearInputContexts();
 	Super::EndPlay(Reason);
 }
@@ -744,6 +809,10 @@ void ATBController::SetupInputComponent()
 		Enhanced->BindAction(Talk, ETriggerEvent::Started, this, &ATBController::TalkPressed);
 		Enhanced->BindAction(Talk, ETriggerEvent::Completed, this, &ATBController::TalkReleased);
 		Enhanced->BindAction(Talk, ETriggerEvent::Canceled, this, &ATBController::TalkReleased);
+	}
+	if (const UInputAction* Guide = Settings->GuideToggleAction.LoadSynchronous())
+	{
+		Enhanced->BindAction(Guide, ETriggerEvent::Started, this, &ATBController::ToggleGuide);
 	}
 	if (const UInputAction* Menu = Settings->MenuAction.LoadSynchronous())
 	{

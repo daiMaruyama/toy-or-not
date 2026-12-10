@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "Core/TBGameUserSettings.h"
 #include "Audio/TBAudioSubsystem.h"
@@ -22,6 +22,7 @@ void UTBGameUserSettings::SetToDefaults()
 	QualityPreset = MotionBlur = RayTracing = InvertMouseY = -1;
 	Brightness = MouseSensitivity = -1.f;
 	Language.Reset();
+	bGuideHidden = false;
 }
 
 void UTBGameUserSettings::ApplyNonResolutionSettings()

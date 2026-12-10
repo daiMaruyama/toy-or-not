@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBMomArrivalZone.h"
 #include "GamePlay/TBRoundAchievements.h"
 #include "Character/TBCharacter.h"

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBContactReactiveComponent.h"
 #include "Character/TBCharacter.h"
 #include "Core/TBGameHelpers.h"

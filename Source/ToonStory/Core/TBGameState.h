@@ -1,7 +1,9 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #pragma once
 #include "CoreMinimal.h"
+#include "Data/TBCinematicShots.h"
+#include "Data/TBPresentationData.h"
 #include "GameFramework/GameStateBase.h"
 #include "Data/TBTypes.h"
 #include "TBGameState.generated.h"
@@ -47,7 +49,12 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndReason) override;
+	const FTBStageFraming* ResultFraming() const { return StageFraming.GetPtrOrNull(); }
+	const TArray<TWeakObjectPtr<class AStaticMeshActor>>& TidyProps() const { return TidyRoomProps; }
 private:
+	void ReadResultMarks();
+	TOptional<FTBStageFraming> StageFraming;
+	TArray<TWeakObjectPtr<class AStaticMeshActor>> TidyRoomProps;
 	void ConfigureStageActors(ULevel* Level, UWorld* World);
 	TMap<TWeakObjectPtr<UPrimitiveComponent>, double> PropPeakHeights;
 	UFUNCTION()
@@ -107,13 +114,17 @@ public:
 	ETBResultStyle ResultStyle = ETBResultStyle::None;
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	double ResultStartTime = 0;
-	// 車とふたの演出で映すカメラの位置。サーバーが決めて送る。
+	// サーバーが決める撮影基準。車とふたではカメラの姿勢、絵本と全員収納では床の基準位置・向き。
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	FTransform ResultShot;
+	UPROPERTY(Replicated)
+	TObjectPtr<class ATBGardenDrive> ResultGarden;
 	/** 決着からの秒。リザルト以外は0 */
 	double ResultElapsed() const;
 	/** 演出が終わり、結果の画面を出してよい */
 	bool IsResultRevealed() const;
+	static constexpr float TidyRoomSeconds = TB::TidyShot::FreeTimeStart;
+	static float BookSeconds();
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	int32 BoxedCount = 0;
 	UPROPERTY(Replicated, BlueprintReadOnly)

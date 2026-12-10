@@ -1,7 +1,8 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBGameState.h"
 #include "Core/TBPlayerState.h"
+#include "GamePlay/Items/TBGardenDrive.h"
 #include "Audio/TBAudioEvents.h"
 #include "Core/TBLobbySettings.h"
 #include "Data/TBPresentationData.h"
@@ -53,6 +54,7 @@ void ATBGameState::OnPropHit(UPrimitiveComponent* Part, AActor* Other, UPrimitiv
 void ATBGameState::BeginPlay()
 {
 	Super::BeginPlay();
+	ReadResultMarks();
 	for (ULevel* Level : GetWorld()->GetLevels()) ConfigureStageActors(Level, GetWorld());
 	FWorldDelegates::LevelAddedToWorld.AddUObject(this, &ATBGameState::ConfigureStageActors);
 }
@@ -118,6 +120,7 @@ void ATBGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ATBGameState, ResultStyle);
 	DOREPLIFETIME(ATBGameState, ResultStartTime);
 	DOREPLIFETIME(ATBGameState, ResultShot);
+	DOREPLIFETIME(ATBGameState, ResultGarden);
 	DOREPLIFETIME(ATBGameState, BoxedCount);
 	DOREPLIFETIME(ATBGameState, Box);
 	DOREPLIFETIME(ATBGameState, HidePreparation);
@@ -148,10 +151,18 @@ double ATBGameState::ResultElapsed() const
 	return Phase == ETBPhase::Results ? FMath::Max(0.0, GetServerWorldTimeSeconds() - ResultStartTime) : 0.0;
 }
 
+float ATBGameState::BookSeconds()
+{
+	return TB::PresentationData().BookTiming.Duration();
+}
+
 bool ATBGameState::IsResultRevealed() const
 {
+	if (ResultStyle == ETBResultStyle::TidyRoom) return Phase == ETBPhase::Results && ResultElapsed() >= TidyRoomSeconds;
+	if (ResultStyle == ETBResultStyle::PictureBook) return Phase == ETBPhase::Results && ResultElapsed() >= BookSeconds();
 	return Phase == ETBPhase::Results &&
-	    (ResultStyle == ETBResultStyle::None || ResultElapsed() >= TB::PresentationData().Result.CoverSeconds);
+	    (ResultStyle == ETBResultStyle::None || ResultElapsed() >= (ResultStyle == ETBResultStyle::GardenDrive ?
+	        ATBGardenDrive::FreeTime : TB::PresentationData().Result.CoverSeconds));
 }
 
 bool ATBGameState::IsPreparing() const

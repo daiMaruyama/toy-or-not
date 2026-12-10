@@ -1,15 +1,14 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #pragma once
 #include "CoreMinimal.h"
+#include "Data/TBCharacterData.h"
+#include "Data/TBConfigData.h"
+#include "Data/TBPresentationData.h"
+#include "Data/TBRuleData.h"
 #include "Engine/DeveloperSettings.h"
 #include "UObject/StrongObjectPtr.h"
 #include "TBDataSettings.generated.h"
-
-class UTBCharacterData;
-class UTBConfigData;
-class UTBPresentationData;
-class UTBRuleData;
 
 /** どのマスターデータを使うかの参照だけを持つ。値は各DataAssetに置く */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Toon Story Data"))

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "Misc/AutomationTest.h"
 #include "Misc/OutputDeviceNull.h"
 #include "Misc/ScopeExit.h"
@@ -147,7 +149,7 @@ bool FTBKeyPromptTest::RunTest(const FString& Parameters)
 	const FKeyPrompt Multiple = PromptForRemap(Result(ERemapResult::Conflict, {Keys::HumanInteract, Keys::ToyInteract}), EKeys::E);
 	TestTrue(TEXT("Two conflicts are a notice"), Multiple.Kind == EKeyPromptKind::Notice);
 	TestEqual(TEXT("Two conflicts text names both rows"), Multiple.Text,
-	          FString(TEXT("複数の操作と重なるので使えません\n「にんげん：つかむ・収納」「おもちゃ：救助」")));
+	          FString(TEXT("複数の操作と重なるので使えません\n「にんげん：つかむ・しまう」「おもちゃ：救助」")));
 	const FKeyPrompt Failed = PromptForRemap(Result(ERemapResult::Error), EKeys::C);
 	TestTrue(TEXT("Error is a notice"), Failed.Kind == EKeyPromptKind::Notice);
 	TestEqual(TEXT("Error text"), Failed.Text, FString(TEXT("変更できませんでした")));
@@ -279,7 +281,7 @@ bool FTBKeyCaptureSwapTest::RunTest(const FString& Parameters)
 	Menu->ReceiveCapturedKey(EKeys::E);
 	TestTrue(TEXT("Two conflicts show a notice"), Menu->IsCapturing() && !Menu->IsAwaitingSwap());
 	TestEqual(TEXT("The notice names both rows"), Menu->GetKeyPromptText(),
-	          FString(TEXT("複数の操作と重なるので使えません\n「にんげん：つかむ・収納」「おもちゃ：救助」")));
+	          FString(TEXT("複数の操作と重なるので使えません\n「にんげん：つかむ・しまう」「おもちゃ：救助」")));
 	// お知らせを閉じるとキー待ちに戻る。もう一度Escで取り消す。
 	Menu->ReceiveCapturedKey(EKeys::Escape);
 	TestTrue(TEXT("Closing the notice returns to waiting"), Menu->IsCapturing() && !Menu->IsAwaitingSwap());

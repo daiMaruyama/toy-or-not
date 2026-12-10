@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBToyPresentation.h"
 #include "TBCharacter.h"
 #include "TBToyCharacter.h"

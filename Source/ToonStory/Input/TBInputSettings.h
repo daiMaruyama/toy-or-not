@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #pragma once
 #include "CoreMinimal.h"
@@ -66,6 +66,8 @@ public:
 	TSoftObjectPtr<UInputAction> MenuAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "次のプレイヤー"))
 	TSoftObjectPtr<UInputAction> ResultNextAction;
+	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "ガイドの表示切り替え"))
+	TSoftObjectPtr<UInputAction> GuideToggleAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "手ふり"))
 	TSoftObjectPtr<UInputAction> EmoteWaveAction;
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "よろこび"))

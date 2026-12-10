@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #pragma once
 #include "CoreMinimal.h"
@@ -8,6 +8,7 @@
 #include "Engine/EngineBaseTypes.h"
 #include "Core/TBChat.h"
 #include "GamePlay/TBAchievementTypes.h"
+#include "GamePlay/Items/TBGardenDrive.h"
 #include "TBController.generated.h"
 
 class UInputMappingContext;
@@ -154,7 +155,8 @@ private:
 	bool bResultFade = false;
 	bool bResultCut = false;
 	bool bResultRevealed = false;
-	// 車の演出で、降ろして並べた様子が届いたときの経過秒。届くまでは負。
+	FTBGardenView GardenView;
+	// 室内の車演出で降車後の配置が届いたか、待機上限に達した時点の決着からの経過秒。
 	float ResultPlacedAt = -1.f;
 	bool IsCarResultPlacedHere(const class ATBGameState& State) const;
 	friend class FTBResultViewTest;
@@ -165,8 +167,9 @@ private:
 	bool bPreparationStartMask = false;
 	bool bPreparationBlack = false;
 	bool bEntranceApproach = false;
-	TWeakObjectPtr<class ACameraActor> EntranceCamera;
-	double NextEntranceFootstep = 0;
+	TWeakObjectPtr<class ATBHumanEntrance> ApproachEntrance;
+	TWeakObjectPtr<class ATBEntranceCamera> EntranceCamera;
+	void UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents) override;
 	bool bPreparationTravelFailed = false;
 	uint32 PreparationStartRound = 0;
 	FDelegateHandle PreparationTravelFailureHandle;
@@ -198,6 +201,14 @@ private:
 	bool bInputModeInitialized = false;
 	double NoticeExpires = 0;
 	friend class FTBPushToTalkInputTest;
+	friend class FTBGuideToggleTest;
+public:
+	// 声を送っている最中か（UpdateVoiceTransmission の結果）。操作ガイドの「話している」表示に使う。
+	bool IsTransmittingVoice() const { return LastVoiceTransmission.Get(false); }
+	// オープンマイクで送っているか（V を押さなくても送る）。このとき V は何も変えない。サーバーが許していないときは V で話すので false。
+	bool IsOpenMic() const;
+private:
+	void ToggleGuide();
 	void TalkPressed();
 	void TalkReleased();
 	void UpdateVoiceTransmission();

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #pragma once
 #include "CoreMinimal.h"
@@ -19,6 +19,7 @@ class UAnimInstance;
 class UTBVoiceComponent;
 class ATBDummyToy;
 class ATBEscapeVehicle;
+class ATBCarryableItem;
 
 // Presentation of the server's gaze direction, independent of camera effects and root turning lag.
 USTRUCT()
@@ -113,8 +114,12 @@ public:
 	TObjectPtr<ATBCharacter> CarriedToy;
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	TObjectPtr<ATBDummyToy> CarriedDummy;
-	UPROPERTY(Replicated, BlueprintReadOnly, Category="脱出車両")
+	UPROPERTY(Replicated, BlueprintReadOnly)
+	TObjectPtr<ATBCarryableItem> CarriedItem;
+	UPROPERTY(ReplicatedUsing=OnRep_EscapeVehicle, BlueprintReadOnly, Category="脱出車両")
 	TObjectPtr<ATBEscapeVehicle> EscapeVehicle;
+	UFUNCTION()
+	void OnRep_EscapeVehicle();
 	UFUNCTION(Server, Unreliable)
 	void ServerVehicleInput(FVector2D Input);
 	UFUNCTION(Server, Reliable)
@@ -223,6 +228,7 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FTBHumanLookTest;
 	friend class FTBEmoteTest;
+	friend class FTBPictureBookReview;
 	friend class FTBToyFallTest;
 	friend class FTBLobbyExplorationTest;
 #endif

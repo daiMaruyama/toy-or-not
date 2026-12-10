@@ -1,4 +1,7 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "GamePlay/Items/TBEscapeVehicle.h"
+#include "GamePlay/Items/TBGardenDrive.h"
 #include "GamePlay/Items/TBEscapeVehicleMovement.h"
 #include "Character/TBCharacter.h"
 #include "Core/TBGameHelpers.h"
@@ -82,6 +85,7 @@ void ATBEscapeVehicle::BeginPlay()
 	Super::BeginPlay();
 	LoadedData = VehicleData.LoadSynchronous();
 	StartTransform = GetActorTransform();
+	if (bOutdoorScale) OnRep_OutdoorScale();
 	ParkedMeshLocation = Mesh->GetRelativeLocation();
 	ShotCenter = GetActorTransform().InverseTransformPosition(Mesh->Bounds.Origin);
 	BoardingArea->OnComponentBeginOverlap.AddDynamic(this, &ATBEscapeVehicle::OnBoardingOverlap);
@@ -125,6 +129,8 @@ bool ATBEscapeVehicle::Board(ATBCharacter* Toy)
 	Toy->GetCharacterMovement()->StopMovementImmediately();
 	Toy->GetCharacterMovement()->DisableMovement();
 	Toy->SetActorEnableCollision(false);
+	// 屋外で車の大きさが変わっても、乗員の大きさを保つ。
+	Toy->GetRootComponent()->SetUsingAbsoluteScale(true);
 	Toy->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
 	Toy->SetActorRelativeLocation(FVector(0, 0, 25));
 	Toy->SetActorHiddenInGame(true);
@@ -177,15 +183,24 @@ bool ATBEscapeVehicle::Leave(ATBCharacter* Toy)
 {
 	if (!HasAuthority() || !IsValid(Toy) || !Passengers.Contains(Toy)) return false;
 	FVector Destination;
-	if (!FindExitSpot(Toy, Destination)) return false;
+	return FindExitSpot(Toy, Destination) && LeaveAt(Toy, Destination);
+}
+
+bool ATBEscapeVehicle::LeaveAt(ATBCharacter* Toy, const FVector& Destination)
+{
+	if (!HasAuthority() || !IsValid(Toy) || !Passengers.Contains(Toy)) return false;
 	const bool bWasDriver = IsDriver(Toy);
 	Passengers.Remove(Toy);
 	Toy->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	Toy->GetRootComponent()->SetUsingAbsoluteScale(false);
+	Toy->SetBase(static_cast<FMovementBaseInterfaceData*>(nullptr));
+	Toy->GetCharacterMovement()->StopMovementImmediately();
 	Toy->SetActorLocation(Destination, false, nullptr, ETeleportType::TeleportPhysics);
 	Toy->EscapeVehicle = nullptr;
 	Toy->VehicleExitStarted = -1;
 	Toy->SetActorHiddenInGame(false);
 	Toy->SetActorEnableCollision(true);
+	Toy->ApplyState();
 	Toy->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 	if (bWasDriver) DriveInput = FVector2D::ZeroVector;
 	Toy->ForceNetUpdate();
@@ -211,6 +226,11 @@ void ATBEscapeVehicle::Tick(float DeltaSeconds)
 		// 壁を抜けてもカメラの前を通れるよう、当たり判定なしで線の上を進める。
 		// 参加側も同じ式で動かし、届いた位置の同期を毎フレーム上書きしてカメラと暗転の時刻に合わせる。
 		const double Elapsed = Match ? Match->GetServerWorldTimeSeconds() - ResultStart : ResultCover;
+		if (Match && Match->ResultGarden)
+		{
+			ApplyGardenPose(Match->ResultGarden->RoadPose(Elapsed));
+			return;
+		}
 		const float Alpha = TBRuleMath::ResultCarProgress(float(Elapsed), ResultCover);
 		SetActorLocation(FMath::Lerp(ResultFrom, ResultTo, Alpha), false, nullptr, ETeleportType::TeleportPhysics);
 		return;
@@ -239,21 +259,54 @@ void ATBEscapeVehicle::StartResultDrive(const FVector& To, double StartTime, flo
 	VehicleMovement->ResetMotion();
 	ResultFrom = GetActorLocation();
 	ResultTo = FVector(To.X, To.Y, ResultFrom.Z);
-	const FVector Heading = (ResultTo - ResultFrom).GetSafeNormal2D();
-	if (!Heading.IsNearlyZero()) SetActorRotation(Heading.Rotation());
+	if (const auto* State = TB::GS(GetWorld()); State && State->ResultGarden)
+	{
+		EnterOutdoorScale();
+		ApplyGardenPose(State->ResultGarden->RoadPose(0.f));
+	}
+	else
+	{
+		const FVector Heading = (ResultTo - ResultFrom).GetSafeNormal2D();
+		if (!Heading.IsNearlyZero()) SetActorRotation(Heading.Rotation());
+	}
 	ResultStart = StartTime;
 	ResultCover = CoverSeconds;
 	ForceNetUpdate();
 }
 
-void ATBEscapeVehicle::ParkForResults(const FTransform& Where)
+void ATBEscapeVehicle::OnRep_OutdoorScale()
+{
+	if (!HasActorBegunPlay() && !IsActorBeginningPlay()) return;
+	constexpr double OutdoorLengthCm = 27.5;
+	const UStaticMesh* Model = Mesh->GetStaticMesh();
+	const double ModelLength = Model ? (Model->GetBoundingBox().GetSize() * Mesh->GetRelativeScale3D().GetAbs()).GetMax()
+	                                 : 2. * Collision->GetUnscaledBoxExtent().X;
+	SetActorScale3D(bOutdoorScale ? FVector(OutdoorLengthCm / FMath::Max(1., ModelLength)) : StartTransform.GetScale3D());
+}
+
+void ATBEscapeVehicle::EnterOutdoorScale()
+{
+	if (bOutdoorScale) return;
+	bOutdoorScale = true;
+	OnRep_OutdoorScale();
+	ForceNetUpdate();
+}
+
+void ATBEscapeVehicle::ApplyGardenPose(const FTransform& Pose)
+{
+	const FVector Center = Pose.GetLocation() + FVector::UpVector * Collision->GetScaledBoxExtent().Z;
+	SetActorLocationAndRotation(Center, Pose.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+}
+
+void ATBEscapeVehicle::ParkForResults(const FTransform& Where, bool bReleasePassengers)
 {
 	if (!HasAuthority()) return;
 	ResultStart = -1;
-	ReleasePassengers();
+	if (const auto* State = TB::GS(GetWorld()); State && State->ResultGarden) EnterOutdoorScale();
 	// 床の高さに、車の当たり判定の半分だけ浮かせて置く。
 	const FVector Ground = Where.GetLocation() + FVector(0, 0, Collision->GetScaledBoxExtent().Z);
 	SetActorLocationAndRotation(Ground, Where.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+	if (bReleasePassengers) ReleasePassengers();
 	DriveInput = FVector2D::ZeroVector;
 	VehicleMovement->ResetMotion();
 	ForceNetUpdate();
@@ -264,6 +317,7 @@ void ATBEscapeVehicle::ResetRound()
 	if (!HasAuthority()) return;
 	ResultStart = -1;
 	ReleasePassengers();
+	bOutdoorScale = false;
 	SetActorTransform(StartTransform, false, nullptr, ETeleportType::TeleportPhysics);
 	DriveInput = FVector2D::ZeroVector;
 	LastInputAt = 0;
@@ -288,11 +342,13 @@ void ATBEscapeVehicle::ReleasePassengers()
 			{
 				Passengers.Pop();
 				Toy->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+				Toy->GetRootComponent()->SetUsingAbsoluteScale(false);
 				Toy->VehicleExitStarted = -1;
 				Toy->SetActorHiddenInGame(false);
 				Toy->SetActorEnableCollision(true);
-				// Restoring collision inside the boarding area can trigger a synchronous overlap.
+				// 乗車範囲で当たり判定を戻すと、その場で重なり通知が発生することがある。
 				Toy->EscapeVehicle = nullptr;
+				Toy->ApplyState();
 				Toy->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 				Toy->ForceNetUpdate();
 			}
@@ -309,4 +365,5 @@ void ATBEscapeVehicle::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ATBEscapeVehicle, ResultTo);
 	DOREPLIFETIME(ATBEscapeVehicle, ResultStart);
 	DOREPLIFETIME(ATBEscapeVehicle, ResultCover);
+	DOREPLIFETIME(ATBEscapeVehicle, bOutdoorScale);
 }

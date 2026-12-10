@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -48,6 +50,7 @@ bool FTBLobbyCountsTest::RunTest(const FString& Parameters)
 		LobbyView.bHasLocal = true;
 		Lobby->Show(nullptr, LobbyView);
 		CheckShown(Lobby, TEXT("StartButton"), bIsHost);
+		CheckShown(Lobby, TEXT("StartKeyCap"), bIsHost);
 		CheckShown(Lobby, TEXT("SettingsButton"), true);
 		CheckShown(Lobby, TEXT("ReadyButton"), true);
 

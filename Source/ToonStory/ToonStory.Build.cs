@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 using UnrealBuildTool;
 
@@ -9,6 +9,7 @@ public class ToonStory : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PrivateDependencyModuleNames.Add("PhysicsCore");
 		PrivateDependencyModuleNames.Add("CinematicCamera");
+		PrivateDependencyModuleNames.Add("Renderer");
 		// ロード画面（UI/Loading）。マップの読み込み中も絵を出し続ける。
 		PrivateDependencyModuleNames.AddRange(new string[] { "MoviePlayer", "MediaAssets", "EngineSettings", "RHI" });
 
@@ -28,6 +29,8 @@ public class ToonStory : ModuleRules
 			"SignalProcessing",
 			"AudioMixer",
 			"EnhancedInput",
+			// 操作ガイドの「濃くする条件」の札。
+			"GameplayTags",
 			"LevelSequence",
 			"MovieScene",
 			"UMG",

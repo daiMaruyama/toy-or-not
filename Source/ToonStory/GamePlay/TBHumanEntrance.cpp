@@ -1,4 +1,10 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBHumanEntrance.h"
+#include "Audio/TBAudioSubsystem.h"
+#include "Components/AudioComponent.h"
+#include "Data/TBCinematicShots.h"
+#include "Engine/GameInstance.h"
 #include "Components/SceneComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -11,6 +17,25 @@
 #include "GameFramework/PlayerStart.h"
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
+
+void ATBHumanEntrance::HideHumansForEntrance(TSet<FPrimitiveComponentId>& Hidden)
+{
+	// 分割画面の人間同士は、そのフレームで隠す部品の一覧を共有する。
+	if (HiddenHumansFrame != GFrameCounter)
+	{
+		HiddenHumansFrame = GFrameCounter;
+		HiddenHumanParts.Reset();
+		for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsHuman()) continue;
+			It->ForEachComponent<UPrimitiveComponent>(true, [this](UPrimitiveComponent* Part)
+			{
+				HiddenHumanParts.Add(Part->GetPrimitiveSceneId());
+			});
+		}
+	}
+	Hidden.Append(HiddenHumanParts);
+}
 
 ATBHumanEntrance::ATBHumanEntrance()
 {
@@ -33,6 +58,28 @@ ATBHumanEntrance::ATBHumanEntrance()
 	OpenDoorTransform = FTransform(FRotator(0, 90, 0));
 }
 
+void ATBHumanEntrance::PlayLocalPeekSound(uint32 Round, float Seconds, double PreparationSeconds)
+{
+	using namespace TB::EntranceShot;
+	if (LastPeekSoundRound == Round) return;
+	LastPeekSoundRound = Round;
+	if (PeekSound.IsValid()) PeekSound->Stop();
+	const float SourceRate = RecordedPeekSeconds / PeekEnd;
+	const float Pitch = SourceRate * AuthoredSeconds / FMath::Max(.1, PreparationSeconds);
+	if (auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(GetGameInstance()))
+		PeekSound = Audio->PlayTimedCue(ETBSoundEvent::EntrancePeek, Seconds * SourceRate, Pitch);
+}
+
+void ATBHumanEntrance::PlayLocalDoorCloseSound(uint32 Round)
+{
+	// 分割画面のカメラが同じ扉を閉じても、端末のスピーカーでは一度だけ鳴らす。
+	if (LastDoorSoundRound == Round) return;
+	LastDoorSoundRound = Round;
+	// CloseDoor の最初の打音は約0.16秒。戸板が枠に当たるフレームから聞かせる。
+	if (auto* Audio = UGameInstance::GetSubsystem<UTBAudioSubsystem>(GetGameInstance()))
+		Audio->PlayTimedCue(ETBSoundEvent::EntranceDoor, .15f);
+}
+
 void ATBHumanEntrance::SetPreparing(bool Closed)
 {
 	if (bDoorApplied && bDoorClosed == Closed) return;
@@ -46,6 +93,11 @@ void ATBHumanEntrance::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	const auto* State = TB::GS(GetWorld());
 	const bool Preparing = State && State->IsPreparing();
+	if (!Preparing && PeekSound.IsValid())
+	{
+		PeekSound->Stop();
+		PeekSound.Reset();
+	}
 	if (HasAuthority() && StairwellExtent.GetMin() > 0.)
 	{
 		const bool Active = State && State->Phase == ETBPhase::Playing && State->HidePreparation.bValid;

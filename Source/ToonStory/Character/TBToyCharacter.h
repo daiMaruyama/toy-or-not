@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #pragma once
 
@@ -40,6 +40,7 @@ private:
 	FTBGripCache GripCache;
 	FTBFallenSupportCache FallenSupport;
 	float FallenAngle = 0;
+	float DismountBlend = 1.f;
 	TWeakObjectPtr<AActor> AppliedVisual;
 	bool bAppliedOwnerNoSee = false;
 	bool bAppliedPause = false;

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBHUD.h"
 #include "TBPaperStyle.h"
@@ -231,6 +231,8 @@ void ATBHUD::DrawLobby()
 		const bool Teams = State->Settings.Humans + State->Settings.NPCHumans >= 1 && State->Settings.Toys + State->Settings.NPCToys >= 1;
 		const bool AllReady = View.Players > 0 && View.Ready == View.Players && State->Settings.Humans + State->Settings.Toys == View.Players;
 		View.bCanStart = Host && Teams && AllReady;
+		View.ReadyKey = TB::KeyLabel(PC, TB::Keys::LobbyReady);
+		View.StartKey = TB::KeyLabel(PC, TB::Keys::LobbyStart);
 		// 開始の失敗や部屋の操作の結果は、遊ぶ場所を隠さない位置に残す。
 		if (!PC->Notice.IsEmpty()) View.Notice = TBText::TranslateNotice(PC->Notice);
 	}
@@ -660,6 +662,7 @@ UTBHudBlackout* ATBHUD::EnsureBlackoutWidget()
 void ATBHUD::BeginPlay()
 {
 	Super::BeginPlay();
+	LoadGuideTable();
 	PaperFont = TBPaper::Font(this);
 	HeadingFont = TBPaper::Font(this, TBPaper::EFontRole::Heading);
 }

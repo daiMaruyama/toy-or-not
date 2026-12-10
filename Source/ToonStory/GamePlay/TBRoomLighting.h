@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -30,11 +32,13 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Room")
 	void SetLightsOn(bool bOn);
 	void ResetLighting();
-	/** Limit the reach of the reviewed fixtures when their authored stage is loaded. */
+	static void TurnOnAll(UWorld* World);
+	/** 家具のおうちとDemo+の読み込み時に、対象の照明の照射範囲を調整する。 */
 	static void ApplyStageLightRanges(ULevel& Level);
 	bool Contains(const FVector& Position) const;
 	// Overlapping volumes use the most restrictive rule: a lit room always wins.
-	static bool ProtectsFromGaze(const UWorld* World, const FVector& ToyPosition, const FVector& HumanPosition);
+	static bool ProtectsFromGaze(const UWorld* World, const FVector& ToyPosition, const FVector& HumanPosition,
+	    const AActor* IlluminatedActor = nullptr);
 	UFUNCTION()
 	void OnRep_LightsOn();
 };

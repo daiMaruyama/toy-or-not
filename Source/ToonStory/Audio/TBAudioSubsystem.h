@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #pragma once
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
@@ -23,6 +25,8 @@ public:
 	virtual UWorld* GetTickableGameObjectWorld() const override { return GetWorld(); }
 	UFUNCTION(BlueprintCallable, Category = "Toon Story|Audio")
 	void PlaySoundEvent(ETBSoundEvent Event, FVector Location = FVector::ZeroVector, USceneComponent* AttachTo = nullptr);
+	// 演出の進行に合わせて効果音を途中から再生する。開始位置は音源上の秒数。
+	UAudioComponent* PlayTimedCue(ETBSoundEvent Event, float StartSeconds, float PlaybackRate = 1.f);
 	UFUNCTION(BlueprintCallable, Category = "Toon Story|Audio")
 	UAudioComponent* StartLoop(ETBSoundEvent Event, USceneComponent* AttachTo);
 	UFUNCTION(BlueprintCallable, Category = "Toon Story|Audio")

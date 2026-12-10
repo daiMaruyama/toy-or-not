@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "GamePlay/Items/TBEscapeExit.h"
 #include "GamePlay/TBRoundAchievements.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"

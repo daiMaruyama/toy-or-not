@@ -1,10 +1,12 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #pragma once
 #include "CoreMinimal.h"
+#include "PrimitiveComponentId.h"
 #include "GameFramework/Actor.h"
 #include "TBHumanEntrance.generated.h"
 
 class APlayerStart;
-class USoundBase;
 class UStaticMeshComponent;
 struct FCollisionQueryParams;
 
@@ -24,8 +26,6 @@ public:
 	TObjectPtr<USceneComponent> ApproachEnd;
 	UPROPERTY(EditInstanceOnly, Category = "Entrance")
 	TArray<TObjectPtr<APlayerStart>> DoorSlots;
-	UPROPERTY(EditAnywhere, Category = "Entrance")
-	TObjectPtr<USoundBase> DoorSound;
 	UPROPERTY(EditAnywhere, Category = "Entrance", meta = (Units = "s", ClampMin = "0.1"))
 	float FootstepIntervalSeconds = .65f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Entrance")
@@ -39,11 +39,19 @@ public:
 	FVector StairwellExtent = FVector::ZeroVector;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	void SetPreparing(bool Closed);
+	void PlayLocalPeekSound(uint32 Round, float Seconds, double PreparationSeconds);
+	void PlayLocalDoorCloseSound(uint32 Round);
+	void HideHumansForEntrance(TSet<FPrimitiveComponentId>& Hidden);
 	bool Validate(int32 Capacity, FString& Error) const;
 	bool ValidateGroup(int32 Capacity, FString& Error) const;
 	bool CameraPose(float Alpha, FVector& Location, FRotator& Rotation) const;
 	static ATBHumanEntrance* Find(const UWorld* World);
 private:
+	uint64 HiddenHumansFrame = MAX_uint64;
+	TArray<FPrimitiveComponentId> HiddenHumanParts;
+	TOptional<uint32> LastDoorSoundRound;
+	TOptional<uint32> LastPeekSoundRound;
+	TWeakObjectPtr<class UAudioComponent> PeekSound;
 	bool IsStairwellClear() const;
 	UPROPERTY(Replicated)
 	bool bHatchSecured = false;

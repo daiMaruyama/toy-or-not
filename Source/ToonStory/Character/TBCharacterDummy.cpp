@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "TBCharacter.h"
 #include "Core/TBGameHelpers.h"
 #include "Core/TBGameState.h"

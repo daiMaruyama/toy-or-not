@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "GamePlay/Items/TBNoiseRadio.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Character/TBCharacter.h"

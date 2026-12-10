@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #pragma once
 #include "CoreMinimal.h"
@@ -88,6 +88,10 @@ public:
 	// 視点の入力に掛ける倍率。X は左右、Y は上下（上下反転なら負）。
 	FVector2D GetLookScale() const;
 
+	// 操作ガイドを消しているか。
+	bool IsGuideHidden() const { return bGuideHidden; }
+	void SetGuideHidden(bool bHidden) { bGuideHidden = bHidden; }
+
 private:
 	UPROPERTY(Config)
 	FString Language;
@@ -119,4 +123,6 @@ private:
 	float MouseSensitivity = -1.f;
 	UPROPERTY(Config)
 	int32 InvertMouseY = -1;
+	UPROPERTY(Config)
+	bool bGuideHidden = false;
 };

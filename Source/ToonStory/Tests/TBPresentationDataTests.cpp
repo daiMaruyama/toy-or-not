@@ -1,7 +1,11 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Data/TBDataSettings.h"
+#include "Core/TBLobbySettings.h"
+#include "GamePlay/TBBookCamera.h"
 #include "Data/TBPresentationData.h"
 #if WITH_EDITOR
 #include "Misc/DataValidation.h"
@@ -59,7 +63,12 @@ bool FTBPresentationDataTest::RunTest(const FString& Parameters)
 	const auto& Selected = GetDefault<UTBDataSettings>()->PresentationData;
 	if (!Selected.IsNull())
 	{
-		TestTrue(TEXT("Selected presentation asset is used"), &TB::PresentationData() == Selected.LoadSynchronous());
+		const auto& Data = TB::PresentationData();
+		TestTrue(TEXT("Selected presentation asset is used"), &Data == Selected.LoadSynchronous());
+		TestNotNull(TEXT("Result book Blueprint is assigned"), Data.BookCameraClass.Get());
+		for (const int32 Id : {TBLobbySettings::DemoStageId, TBLobbySettings::HouseStageId, TBLobbySettings::MapleHouseStageId,
+		                       TBLobbySettings::CornerFlatStageId, TBLobbySettings::MapleAtticStageId})
+			TestTrue(FString::Printf(TEXT("Stage %d has book and tidy framing"), Id), Data.StageFraming.Contains(Id));
 	}
 	return true;
 }

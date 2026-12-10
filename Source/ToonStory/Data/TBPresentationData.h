@@ -1,9 +1,88 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #pragma once
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "TBPresentationData.generated.h"
+
+USTRUCT(BlueprintType)
+struct FTBBookTiming
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category = "本", meta = (DisplayName = "見開きを見せる時間", Units = "s", ClampMin = "0.65"))
+	float OpenSeconds = 1.65f;
+	UPROPERTY(EditAnywhere, Category = "本", meta = (DisplayName = "表紙を閉じる時間", Units = "s", ClampMin = "0.01"))
+	float TurnSeconds = 1.6f;
+	UPROPERTY(EditAnywhere, Category = "本", meta = (DisplayName = "閉じてから引き始めるまで", Units = "s", ClampMin = "0"))
+	float ClosedHold = .16f;
+	UPROPERTY(EditAnywhere, Category = "本", meta = (DisplayName = "カメラを引く時間", Units = "s", ClampMin = "0.01"))
+	float PullSeconds = 3.6f;
+
+	float TurnEnd() const { return OpenSeconds + TurnSeconds; }
+	float PullStart() const { return TurnEnd() + ClosedHold; }
+	float Duration() const { return PullStart() + PullSeconds; }
+};
+
+USTRUCT(BlueprintType)
+struct FTBBookRoom
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "本を置く天板（ワールド座標）"))
+	FVector Tabletop = FVector::ZeroVector;
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "撮影の基準方向", Units = "Degrees"))
+	float Yaw = 0.f;
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "勝者の足元（ワールド座標）"))
+	FVector Floor = FVector::ZeroVector;
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "自由時間のカメラ（足元からの相対位置）"))
+	FVector FreeEye = FVector(-230, -20, 158);
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "自由時間の注視点（足元からの相対位置）"))
+	FVector FreeTarget = FVector(15, -32, 66);
+
+	FTransform TablePose() const { return FTransform(FRotator(0, Yaw, 0), Tabletop); }
+	FTransform FloorPose() const { return FTransform(FRotator(0, Yaw, 0), Floor); }
+	FVector FreeAim() const { return FloorPose().TransformPosition(FreeTarget); }
+	FTransform FreeView() const
+	{
+		const FVector Eye = FloorPose().TransformPosition(FreeEye);
+		return FTransform((FreeAim() - Eye).Rotation(), Eye);
+	}
+};
+
+USTRUCT(BlueprintType)
+struct FTBTidyRoom
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "勝者の立ち位置（ワールド座標）"))
+	FTransform FloorMark = FTransform(FVector(46, 290, 23));
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "パンのカメラ位置（立ち位置基準）"))
+	FVector PanEye = FVector(280, -402, 237);
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "パンの注視点（立ち位置基準）"))
+	FVector PanTarget = FVector(-51, 95, 71);
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "自由時間のカメラ位置（立ち位置基準）"))
+	FVector FreeEye = FVector(189, -398, 152);
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "自由時間の注視点（立ち位置基準）"))
+	FVector FreeTarget = FVector(-26, -60, 54);
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "自由時間の画角", ClampMin = "5", ClampMax = "170", Units = "Degrees"))
+	float FreeFOV = 68.f;
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "カメラの露出を上書き"))
+	bool bOverrideExposure = false;
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "露出補正", EditCondition = "bOverrideExposure"))
+	float ExposureBias = 14.25f;
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "ブルームの強さ", EditCondition = "bOverrideExposure", ClampMin = "0"))
+	float Bloom = .15f;
+
+	FTransform PanOrigin() const { return FTransform((PanTarget - PanEye).Rotation(), PanEye); }
+};
+
+USTRUCT(BlueprintType)
+struct FTBStageFraming
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "時間切れの本"))
+	FTBBookRoom Book;
+	UPROPERTY(EditAnywhere, Category = "演出", meta = (DisplayName = "全員収納"))
+	FTBTidyRoom Tidy;
+};
 
 USTRUCT(BlueprintType)
 struct FTBLidFeel
@@ -129,6 +208,14 @@ class TOONSTORY_API UTBPresentationData : public UDataAsset
 {
 	GENERATED_BODY()
 public:
+	/** ステージごとの撮影位置の初期値。マップ上に目印がある項目は、その位置を優先する。 */
+	UPROPERTY(EditAnywhere, Category = "リザルト", meta = (DisplayName = "ステージ別の撮影位置"))
+	TMap<int32, FTBStageFraming> StageFraming;
+	UPROPERTY(EditAnywhere, Category = "リザルト", meta = (DisplayName = "時間切れの本"))
+	TSubclassOf<class ATBBookCamera> BookCameraClass;
+	UPROPERTY(EditAnywhere, Category = "リザルト", meta = (DisplayName = "本の進行時間"))
+	FTBBookTiming BookTiming;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "箱のふた", meta = (ShowOnlyInnerProperties))
 	FTBLidFeel Lid;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "テレビ", meta = (ShowOnlyInnerProperties))

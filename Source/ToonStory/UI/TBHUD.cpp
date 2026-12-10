@@ -1,6 +1,9 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBHUD.h"
+#include "Data/TBCinematicShots.h"
+#include "Data/TBPresentationData.h"
+#include "ToonStory.h"
 #include "UI/TBGameViewportClient.h"
 #include "UI/TBHudConfirm.h"
 #include "UI/TBHudPlayers.h"
@@ -9,6 +12,15 @@
 #include "UI/TBHudBlackout.h"
 #include "UI/TBHudGazeShade.h"
 #include "UI/TBHudGuides.h"
+#include "UI/TBHudControls.h"
+#include "UI/TBGuideRow.h"
+#include "Audio/TBMicLevel.h"
+#include "Core/TBGameUserSettings.h"
+#include "Engine/DataTable.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
+#include "InputCoreTypes.h"
+#include "GameplayTagContainer.h"
 #include "UI/TBHudLobby.h"
 #include "UI/TBHudStagePicker.h"
 #include "UI/TBHudMatchCues.h"
@@ -20,6 +32,8 @@
 #include "TBOptionsMenu.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Character/TBCharacter.h"
+#include "GamePlay/Items/TBCarryableItem.h"
+#include "GamePlay/Items/TBInteractionTarget.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
 #include "Core/TBController.h"
@@ -28,6 +42,9 @@
 #include "GamePlay/TBBox.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Canvas.h"
+#include "Engine/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Texture2D.h"
 #include "CanvasTypes.h"
 #include "Math/RotationMatrix.h"
 #include "Math/TranslationMatrix.h"
@@ -161,7 +178,15 @@ void ATBHUD::PostRender()
 	bLobbyWanted = false;
 	bStagePickerWanted = false;
 	bGuidesWanted = false;
+	bControlsWanted = false;
+	bLobbyControlsWanted = false;
 	bGazeShadeWanted = false;
+	const auto* Match = TB::GS(GetWorld());
+	if (const auto* PC = Cast<ATBController>(GetOwningPlayerController()); PC && Match)
+		UpdateMenusForPhase(*Match, *PC);
+	if (Canvas && Match && Match->Phase == ETBPhase::Results && Match->ResultStyle == ETBResultStyle::PictureBook)
+		DrawPictureBook(*Match);
+	else ClearPictureBook();
 	Super::PostRender();
 	if (ConfirmWidget && !bConfirmWanted) ConfirmWidget->Hide();
 	if (PlayersWidget && !bPlayersWanted) PlayersWidget->Hide();
@@ -173,32 +198,78 @@ void ATBHUD::PostRender()
 	if (LobbyWidget && !bLobbyWanted) LobbyWidget->Hide();
 	if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
 	if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
+	if (ControlsWidget && !bControlsWanted) ControlsWidget->Hide();
+	if (LobbyControlsWidget && !bLobbyControlsWanted) LobbyControlsWidget->Hide();
 	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
 }
 
-// HUDは状態の表示だけを行う。勝敗や取得の判定はサーバー側で行う。
-void ATBHUD::DrawHUD()
+void ATBHUD::DrawTidySparkles(const ATBGameState& State)
 {
-	Super::DrawHUD();
-	if (!Canvas || UTBGameViewportClient::IsUIHidden(GetWorld()))
+	// 元の960×540の構図で、家具や床にきらめきを置く位置。
+	// きらめく時刻はパンの進行率で指定し、カメラ時間の調整に追従させる。
+	struct FGlint { float PanProgress, X, Y, Radius; };
+	static constexpr FGlint Glints[] = {
+		{0.073950f, 27, 102, 17}, {0.126050f, 187, 174, 33}, {0.144538f, 225, 361, 22}, {0.164706f, 80, 313, 14},
+		{0.230252f, 269, 98, 22}, {0.255462f, 325, 402, 36}, {0.277311f, 177, 446, 14}, {0.326050f, 355, 119, 19},
+		{0.373109f, 305, 322, 18}, {0.411765f, 371, 442, 29}, {0.448739f, 462, 171, 25}, {0.477311f, 612, 382, 31},
+		{0.500840f, 340, 466, 16}, {0.552941f, 644, 221, 23}, {0.591597f, 553, 430, 23}, {0.626891f, 696, 163, 27},
+		{0.665546f, 658, 307, 15}, {0.709244f, 745, 196, 31}, {0.734454f, 687, 426, 20}, {0.791597f, 814, 140, 22},
+		{0.823529f, 883, 296, 37}, {0.842017f, 750, 354, 18}, {0.895798f, 944, 212, 25}, {0.934454f, 864, 274, 21},
+		{0.963025f, 951, 402, 16},
+	};
+	const float Time = State.ResultElapsed();
+	using namespace TB::TidyShot;
+	if (Time > PanEnd) return;
+	const FTransform Origin = Room(State).PanOrigin();
+	const float Focal = 480.f / FMath::Tan(FMath::DegreesToRadians(41.f));
+	TArray<FCanvasUVTri> Triangles;
+	const auto AddGlint = [&](const FVector& Pixel, float Peak, float Size)
 	{
-		return;
-	}
-	const auto* State = TB::GS(GetWorld());
-	auto* PC = Cast<ATBController>(GetOwningPlayerController());
-	if (!State || !PC)
+		const float Delta = (Time - Peak) / .48f;
+		if (Pixel.Z <= 0 || FMath::Abs(Delta) >= 1.f) return;
+		const float Alpha = .5f + .5f * FMath::Cos(PI * Delta);
+		const float Radius = Size * (.35f + .65f * Alpha) * Canvas->ClipX / 1280.f;
+		const FVector2D Center(Pixel.X, Pixel.Y);
+		FVector2D Points[8];
+		for (int32 I = 0; I < 8; ++I)
+		{
+			const float Angle = I * PI / 4 + Delta * .09f;
+			const float R = Radius * (I % 2 ? .14f : 1.f);
+			Points[I] = Center + FVector2D(.72f * FMath::Cos(Angle), FMath::Sin(Angle)) * R;
+		}
+		for (int32 I = 0; I < 8; ++I)
+		{
+			FCanvasUVTri& Tri = Triangles.AddDefaulted_GetRef();
+			Tri.V0_Pos = Center; Tri.V1_Pos = Points[I]; Tri.V2_Pos = Points[(I+1)%8];
+			Tri.V0_Color = FLinearColor(1, 1, .96f, Alpha);
+			Tri.V1_Color = Tri.V2_Color = FLinearColor(1, .84f, .56f, Alpha * .8f);
+		}
+	};
+	for (const FGlint& Glint : Glints)
 	{
-		return;
+		const float Peak = FMath::Lerp(PanStart, PanEnd, Glint.PanProgress);
+		if (FMath::Abs(Time - Peak) >= .48f) continue;
+		const FVector Ray = Origin.TransformVectorNoScale(FVector(1, (Glint.X - 480) / Focal, (270 - Glint.Y) / Focal));
+		AddGlint(Project(State.ResultShot.TransformPosition(Origin.GetLocation() + Ray * AimDistance)), Peak, Glint.Radius);
 	}
-	if (State->Phase != ETBPhase::Lobby || State->bTravelPending)
+	const auto& Props = State.TidyProps();
+	for (int32 I = 0; I < Props.Num(); ++I)
+		if (const auto* Prop = Props[I].Get(); Prop && FMath::Abs(Time - PropTime(I)) < .48f)
+			AddGlint(Project(Prop->GetStaticMeshComponent()->Bounds.Origin), PropTime(I), 47.f);
+	if (!Triangles.IsEmpty()) Canvas->K2_DrawTriangle(nullptr, Triangles);
+}
+
+void ATBHUD::UpdateMenusForPhase(const ATBGameState& State, const ATBController& Player)
+{
+	if (State.Phase != ETBPhase::Lobby || State.bTravelPending)
 	{
 		bLobbySettingsOpen = false;
 		bStagePickerOpen = false;
 		DraftStage = INDEX_NONE;
 		StageDraftNotice = NAME_None;
 	}
-	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted ||
-	    (State->Phase == ETBPhase::Playing && !PC->IsLeaveMenuOpen()))
+	if (State.Phase == ETBPhase::Results || State.Phase == ETBPhase::Aborted ||
+	    (State.Phase == ETBPhase::Playing && !Player.IsLeaveMenuOpen()))
 	{
 		bConfirmingLeave = false;
 		bPlayersOpen = false;
@@ -208,6 +279,17 @@ void ATBHUD::DrawHUD()
 			Options->Dismiss();
 		}
 	}
+}
+
+// サーバーから届いた試合状態に合わせて、各プレイヤーのHUDを描く。
+void ATBHUD::DrawHUD()
+{
+	Super::DrawHUD();
+	if (!Canvas || UTBGameViewportClient::IsUIHidden(GetWorld())) return;
+	const auto* State = TB::GS(GetWorld());
+	auto* PC = Cast<ATBController>(GetOwningPlayerController());
+	if (!State || !PC || PC->IsShowingEntranceApproach()) return;
+	if (State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::PictureBook && !State->IsResultRevealed()) return;
 	if (State->IsIgniting())
 	{
 		// 上下の黒帯と暗転は WBP_HudBlackout。ここは暗転の濃さを渡すだけ。
@@ -241,15 +323,23 @@ void ATBHUD::DrawHUD()
 	if (State->Phase == ETBPhase::Lobby)
 	{
 		DrawLobby();
+		// ステージ設定の画面を開いている間は、ガイドを出さない。
+		if (!bLobbySettingsOpen && !bStagePickerOpen) DrawControls(*State, *PC);
 		return;
 	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted)
 	{
-		DrawResults(*State);
+		if (State->ResultStyle == ETBResultStyle::TidyRoom && !State->IsResultRevealed())
+			DrawTidySparkles(*State);
+		else
+			DrawResults(*State);
+		// 結果の札が出ているときだけ。
+		if (bResultsWanted) DrawControls(*State, *PC);
 	}
 	else
 	{
 		DrawMatch(*State, *PC);
+		DrawControls(*State, *PC);
 		if (PC->IsLeaveMenuOpen()) DrawPause();
 	}
 }
@@ -324,4 +414,98 @@ void ATBHUD::NotifyHitBoxBeginCursorOver(FName BoxName)
     Super::NotifyHitBoxBeginCursorOver(BoxName);
     if (auto* PC = GetOwningPlayerController())
         if (auto* Audio = PC->GetGameInstance()->GetSubsystem<UTBAudioSubsystem>()) Audio->PlaySoundEvent(ETBSoundEvent::UIHover);
+}
+
+// 今の場面と状態の札を集めて、WBP_HudControls に渡す。どの行を出すかは表（DT_HudGuide）が決める。
+void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Controller)
+{
+	FTBGuideContext Context;
+	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
+	auto* Character = Cast<ATBCharacter>(Controller.GetPawn());
+	if (MatchState.Phase == ETBPhase::Lobby)
+	{
+		Context.Scene = ETBGuideScene::Lobby;
+	}
+	else if (MatchState.Phase == ETBPhase::Results || MatchState.Phase == ETBPhase::Aborted)
+	{
+		Context.Scene = ETBGuideScene::Results;
+	}
+	else if (Player && Player->Team == ETBTeam::Human)
+	{
+		Context.Scene = ETBGuideScene::Human;
+	}
+	else if (Player && Player->Team == ETBTeam::Toy)
+	{
+		Context.Scene = Player->ToyState == ETBToyState::Boxed ? ETBGuideScene::Box : ETBGuideScene::Toy;
+	}
+	if (Context.Scene == ETBGuideScene::None) return;
+
+	if (Controller.HasAuthority()) Context.States.AddTag(TB::Guide::Tags::Host);
+	if (MatchState.BoxedCount > 0) Context.States.AddTag(TB::Guide::Tags::BoxHasToy);
+	if (Character && Context.Scene == ETBGuideScene::Human)
+	{
+		const bool bCarrying = Character->HasCarriedToy();
+		// 道具を持っている間のEは、置く操作だけになる。
+		const bool bItem = IsValid(Character->CarriedItem);
+		if (bItem) Context.States.AddTag(TB::Guide::Tags::CarryingItem);
+		if (bCarrying || bItem) Context.States.AddTag(TB::Guide::Tags::Carrying);
+		if (bCarrying || (!bItem && HasInteractionTarget(*Character))) Context.States.AddTag(TB::Guide::Tags::CanInteract);
+	}
+	if (Context.Scene == ETBGuideScene::Results && Controller.IsResultShown() && Controller.ResultViewCandidates().Num() > 1)
+		Context.States.AddTag(TB::Guide::Tags::CanSwitchView);
+	Context.bTalking = Controller.IsTransmittingVoice();
+	Context.bOpenMic = Controller.IsOpenMic();
+	if (Context.bTalking) Context.VoiceLevel = TB::LocalMicLevel(Controller);
+	if (!Context.bOpenMic) Context.States.AddTag(TB::Guide::Tags::PushToTalk);
+	const auto* Settings = UTBGameUserSettings::Get();
+	Context.bHidden = Settings && Settings->IsGuideHidden();
+
+	// 表の読み込みが終わるまで（または表が無いとき）は出さない。
+	if (!GuideTable) return;
+	const bool bLobby = Context.Scene == ETBGuideScene::Lobby;
+	if (UTBHudControls* Controls = EnsureControlsWidget(bLobby))
+	{
+		Controls->Show(TB::Guide::Build(GuideTable, &Controller, Context));
+		(bLobby ? bLobbyControlsWanted : bControlsWanted) = true;
+	}
+}
+
+bool ATBHUD::HasInteractionTarget(ATBCharacter& Character)
+{
+	constexpr double CheckInterval = 0.1;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now >= NextTargetCheck)
+	{
+		NextTargetCheck = Now + CheckInterval;
+		bHasTarget = TB::FindInteractionTarget(&Character).Actor != nullptr;
+	}
+	return bHasTarget;
+}
+
+UTBHudControls* ATBHUD::EnsureControlsWidget(bool bLobby)
+{
+	TObjectPtr<UTBHudControls>& Widget = bLobby ? LobbyControlsWidget : ControlsWidget;
+	bool& bFailed = bLobby ? bLobbyControlsWidgetFailed : bControlsWidgetFailed;
+	if (Widget) return Widget;
+	if (bFailed) return nullptr;
+	Widget = UTBHudControls::Create(GetOwningPlayerController(), bLobby);
+	if (!Widget)
+	{
+		bFailed = true;
+		return nullptr;
+	}
+	Widget->AddToPlayerScreen();
+	return Widget;
+}
+
+// 操作ガイドの表（DT_HudGuide）。DrawControls で同期に読むとカクつくので、HUD ができたときに非同期で読み始める。
+void ATBHUD::LoadGuideTable()
+{
+	const FSoftObjectPath Path(TEXT("/Game/UI/Guide/DT_HudGuide.DT_HudGuide"));
+	GuideTableHandle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Path,
+	    FStreamableDelegate::CreateWeakLambda(this, [this, Path]()
+	    {
+		    GuideTable = Cast<UDataTable>(Path.ResolveObject());
+		    if (!GuideTable) UE_LOG(LogToonStory, Log, TEXT("%s が読めないので、操作ガイドを出さない"), *Path.ToString());
+	    }));
 }

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
+
 #pragma once
 #include "GamePlay/Events/TBRandomEvent.h"
 #include "GamePlay/Events/TBEventDirector.h"

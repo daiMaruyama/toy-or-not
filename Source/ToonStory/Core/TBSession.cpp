@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBSession.h"
 #include "Core/TBController.h"
@@ -29,7 +29,7 @@ namespace
 {
 	constexpr double OfflineReturnTimeoutSeconds = 30.0;
 	const FName GameKey(TEXT("TOYBOX_BUILD"));
-	const FString BuildTag(TEXT("ToonStory_SteamAchievements_20261207"));
+	const FString BuildTag(TEXT("ToonStory_SteamAchievements_20261210"));
 	const FName LobbyKey(TEXT("LOBBY_OPEN"));
 } // namespace
 void UTBSession::Initialize(FSubsystemCollectionBase& Collection)
@@ -716,6 +716,7 @@ bool FTBSessionBuildCompatibilityTest::RunTest(const FString&)
 	const FString OldTag(TEXT("ToonStory_ResidentialStages_20261028"));
 	TestNotEqual(TEXT("Network schema change separates old build"),BuildTag,OldTag);
 	const auto Current=MakeResult(BuildTag);
+	const auto BeforeMotionSensor=MakeResult(TEXT("ToonStory_EscapeVehicle_20261107"));
 	const auto Old=MakeResult(OldTag);
 	const auto ItemsOnly=MakeResult(TEXT("ToonStory_RandomItemSpawns_20261031"));
 	const auto MomOnly=MakeResult(TEXT("ToonStory_MomEvent_20261101"));
@@ -728,18 +729,19 @@ bool FTBSessionBuildCompatibilityTest::RunTest(const FString&)
 	const auto BeforeTabletop=MakeResult(TEXT("ToonStory_GlassAudio_ItemVisuals_20261104"));
 	const auto MainDecoyGround=MakeResult(TEXT("ToonStory_DecoyToyGround_20261104"));
 	const auto BeforeLobbyReturnRetry=MakeResult(TEXT("ToonStory_Tabletop_GroundedDecoy_20261104"));
-	const auto BeforeAchievements=MakeResult(TEXT("ToonStory_EscapeVehicle_20261107"));
+	const auto BeforeAchievements=MakeResult(TEXT("ToonStory_MotionSensorLight_20261122"));
+	const auto BeforeIntegratedAchievements=MakeResult(TEXT("ToonStory_SteamAchievements_20261207"));
 	auto Missing=Current;
 	Missing.Session.SessionSettings.Remove(GameKey);
 	Session->Search=MakeShared<FOnlineSessionSearch>();
-	Session->Search->SearchResults={Old,ItemsOnly,MomOnly,BeforeLobbyEmotes,BeforeRemoteFeedback,BeforeWalkie,BeforeDecoy,BeforeHumanRoster,BeforeGlassAudio,BeforeTabletop,MainDecoyGround,BeforeLobbyReturnRetry,BeforeAchievements,Missing,Current};
+	Session->Search->SearchResults={Old,ItemsOnly,MomOnly,BeforeLobbyEmotes,BeforeRemoteFeedback,BeforeWalkie,BeforeDecoy,BeforeHumanRoster,BeforeGlassAudio,BeforeTabletop,MainDecoyGround,BeforeLobbyReturnRetry,BeforeAchievements,BeforeMotionSensor,BeforeIntegratedAchievements,Missing,Current};
 	Session->CurrentOperation=UTBSession::ESessionOperation::Finding;
 	Session->Found(true);
 	TestEqual(TEXT("Search exposes only matching build"),Session->Rooms.Num(),1);
 	FString SelectedTag;
 	if (Session->Results.Num()==1) Session->Results[0].Session.SessionSettings.Get(GameKey,SelectedTag);
 	TestEqual(TEXT("Search retained the current build"),SelectedTag,BuildTag);
-	for (const auto& Incompatible:{Old,ItemsOnly,MomOnly,BeforeLobbyEmotes,BeforeRemoteFeedback,BeforeWalkie,BeforeDecoy,BeforeHumanRoster,BeforeGlassAudio,BeforeTabletop,MainDecoyGround,BeforeLobbyReturnRetry,BeforeAchievements,Missing})
+	for (const auto& Incompatible:{Old,ItemsOnly,MomOnly,BeforeLobbyEmotes,BeforeRemoteFeedback,BeforeWalkie,BeforeDecoy,BeforeHumanRoster,BeforeGlassAudio,BeforeTabletop,MainDecoyGround,BeforeLobbyReturnRetry,BeforeAchievements,BeforeMotionSensor,BeforeIntegratedAchievements,Missing})
 	{
 		Session->Status.Reset();
 		Session->BeginJoin(Incompatible);

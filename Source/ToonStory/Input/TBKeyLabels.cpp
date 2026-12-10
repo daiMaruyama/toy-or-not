@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Mamodou. All Rights Reserved.
+// Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "Input/TBKeyLabels.h"
 #include "Input/TBInputSettings.h"
@@ -35,7 +35,7 @@ namespace
 
 const TArray<FName>& TB::Keys::All()
 {
-	static const TArray<FName> Names = {MoveForward, MoveBack, MoveLeft, MoveRight, Jump, PushToTalk, EmoteWave, EmoteCheer, EmoteDance, EmoteSurprise, EmoteHairDisappear, HumanCrouch, HumanInteract,
+	static const TArray<FName> Names = {MoveForward, MoveBack, MoveLeft, MoveRight, Jump, PushToTalk, EmoteWave, EmoteCheer, EmoteDance, EmoteSurprise, EmoteHairDisappear, GuideToggle, HumanCrouch, HumanInteract,
 	                                    HumanDrop, HumanGaze, ToyFall, ToySprint, ToyInteract, ToyPush, ToyTaunt, LobbyReady, LobbyStart, ResultsNext};
 	return Names;
 }
@@ -56,7 +56,8 @@ const TArray<TB::FKeySection>& TB::KeySections()
 	      {Keys::EmoteWave, TBText::String(TEXT("Keys.Action.Common_EmoteWave"))},
 	      {Keys::EmoteCheer, TBText::String(TEXT("Keys.Action.Common_EmoteCheer"))},
 	      {Keys::EmoteDance, TBText::String(TEXT("Keys.Action.Common_EmoteDance"))},
-	      {Keys::EmoteSurprise, TBText::String(TEXT("Keys.Action.Common_EmoteSurprise"))}, {Keys::EmoteHairDisappear, TBText::String(TEXT("Keys.Action.Common_EmoteHairDisappear"))}}},
+	      {Keys::EmoteSurprise, TBText::String(TEXT("Keys.Action.Common_EmoteSurprise"))}, {Keys::EmoteHairDisappear, TBText::String(TEXT("Keys.Action.Common_EmoteHairDisappear"))},
+	      {Keys::GuideToggle, TBText::String(TEXT("Keys.Action.Common_GuideToggle"))}}},
 	    {TBText::String(TEXT("Keys.Human")),
 	     {{Keys::HumanCrouch, TBText::String(TEXT("Keys.Action.Human_Crouch"))},
 	      {Keys::HumanInteract, TBText::String(TEXT("Keys.Action.Human_Interact"))},
@@ -225,19 +226,4 @@ FString TB::ExpandKeyTokens(const APlayerController* PC, const FString& Text)
 		Pos = Close + 1;
 	}
 	return Result + Text.Mid(Pos);
-}
-
-FString TB::MatchHintText(const APlayerController* PC, bool bHuman)
-{
-	const FString Move = MoveKeysLabel(PC), Jump = KeyLabel(PC, Keys::Jump);
-	if (bHuman)
-	{
-		return FText::Format(TBText::Get(TEXT("Keys.HumanHint")), FText::FromString(Move),
-		    FText::FromString(KeyLabel(PC, Keys::HumanCrouch)), FText::FromString(Jump),
-		    FText::FromString(KeyLabel(PC, Keys::HumanInteract)), FText::FromString(KeyLabel(PC, Keys::HumanDrop))).ToString();
-	}
-	return FText::Format(TBText::Get(TEXT("Keys.ToyHint")), FText::FromString(Move),
-	    FText::FromString(KeyLabel(PC, Keys::ToySprint)), FText::FromString(Jump),
-	    FText::FromString(KeyLabel(PC, Keys::ToyInteract)), FText::FromString(KeyLabel(PC, Keys::ToyPush)),
-	    FText::FromString(KeyLabel(PC, Keys::ToyTaunt))).ToString();
 }
