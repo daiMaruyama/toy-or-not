@@ -22,6 +22,8 @@
 .\Scripts\PackageWindows.ps1 -EngineRoot 'C:\Program Files\Epic Games\UE_5.8'
 ```
 
+パッケージは既定でShippingになり、`.pdb`を含めません。コンソール・`TBBench`・`-log`を使う確認には `-Configuration Development` を付けます。出力先の `Builds/Windows` は毎回空にしてから作り直します。
+
 ## マップ
 
 | マップ | 用途 |
@@ -96,7 +98,7 @@ TBPrefer 1
 
 ```powershell
 .\Scripts\SetOnlineMode.ps1 -Mode Steam
-.\Scripts\PackageWindows.ps1 -EngineRoot 'C:\Program Files\Epic Games\UE_5.8'
+.\Scripts\PackageWindows.ps1 -EngineRoot 'C:\Program Files\Epic Games\UE_5.8' -Configuration Development
 .\Scripts\SetOnlineMode.ps1 -Mode LAN
 ```
 
