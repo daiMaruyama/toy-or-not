@@ -49,6 +49,9 @@ public:
 	static UTBHudControls* Create(APlayerController* Owner, bool bLobby);
 	void Show(const FTBGuideView& View);
 	void Hide();
+	// 画面に出ている板（操作ガイド、エモート、マイク表示）の範囲。このウィジェットの左上から測った、ウィジェットの単位。
+	// 案内札をこれに重ねないために使う。
+	TArray<FBox2D> GetShownAreas() const;
 
 protected:
 	virtual void NativeOnInitialized() override;

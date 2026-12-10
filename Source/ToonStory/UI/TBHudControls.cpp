@@ -60,6 +60,31 @@ void UTBHudControls::NativeOnInitialized()
 	SetVisibility(ESlateVisibility::Collapsed);
 }
 
+// 前のフレームに描いた位置を使う。マイク表示は板そのものを部品に持たないので、中身の範囲を少し広げて板とみなす。
+TArray<FBox2D> UTBHudControls::GetShownAreas() const
+{
+	TArray<FBox2D> Areas;
+	if (!bLayoutReady || !IsVisible()) return Areas;
+	const FGeometry& Root = GetCachedGeometry();
+	auto AreaOf = [&Root](const UWidget* Widget)
+	{
+		const FGeometry& Geometry = Widget->GetCachedGeometry();
+		return FBox2D(Root.AbsoluteToLocal(Geometry.LocalToAbsolute(FVector2D::ZeroVector)),
+		              Root.AbsoluteToLocal(Geometry.LocalToAbsolute(Geometry.GetLocalSize())));
+	};
+	for (const UWidget* Panel : {GuidePanel.Get(), HiddenPanel.Get(), EmotePanel.Get()})
+	{
+		if (Panel->IsVisible() && Panel->GetCachedGeometry().GetLocalSize().X > 0) Areas.Add(AreaOf(Panel));
+	}
+	FBox2D Mic(ForceInit);
+	for (const UWidget* Part : {TalkKeyCap.Get(), static_cast<UWidget*>(TalkingText.Get()), static_cast<UWidget*>(WaveBox.Get())})
+	{
+		if (Part->IsVisible() && Part->GetCachedGeometry().GetLocalSize().X > 0) Mic += AreaOf(Part);
+	}
+	if (Mic.bIsValid) Areas.Add(Mic.ExpandBy(FVector2D(40.f, 12.f)));
+	return Areas;
+}
+
 // 行の部品は足りない分だけ作り、使い回す。余った分は隠す。
 void UTBHudControls::Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, TSubclassOf<UTBHudControlsRow> Class)
 {
