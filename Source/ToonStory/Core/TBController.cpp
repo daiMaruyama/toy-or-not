@@ -687,9 +687,8 @@ void ATBController::UpdateVoiceTransmission()
 	{
 		if (!VoiceGateHandle.IsValid())
 		{
-			VoiceGateHandle = Gate->OnReleased.AddWeakLambda(this, [this, Gate]()
+			VoiceGateHandle = Gate->OnReleased.AddWeakLambda(this, [this]()
 			{
-				Gate->OnReleased.Remove(VoiceGateHandle);
 				VoiceGateHandle.Reset();
 				UpdateVoiceTransmission();
 			});

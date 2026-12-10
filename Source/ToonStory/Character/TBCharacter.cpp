@@ -640,9 +640,8 @@ void ATBCharacter::ApplyState()
 				LookLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(LookLoadPath);
 			}
 			if (!ArrivalGateHandle.IsValid())
-				ArrivalGateHandle = Gate->OnReleased.AddWeakLambda(this, [this, Gate]()
+				ArrivalGateHandle = Gate->OnReleased.AddWeakLambda(this, [this]()
 				{
-					Gate->OnReleased.Remove(ArrivalGateHandle);
 					ArrivalGateHandle.Reset();
 					ApplyState();
 				});
