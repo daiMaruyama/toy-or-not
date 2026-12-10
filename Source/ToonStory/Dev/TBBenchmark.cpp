@@ -403,8 +403,11 @@ void UTBBenchmark::Abort(const TCHAR* Reason)
 void UTBBenchmark::Restore()
 {
 	// 記録の途中で止めたときも、Insights の区間を閉じる。
+	// Shipping では TRACE_END_REGION が空になるので、波かっこで囲んで空の if にしない。
 	if (bRegionOpen && Views.IsValidIndex(Current))
+	{
 		TRACE_END_REGION(*RegionName(Views[Current].Spot, Views[Current].Direction, Views[Current].bToy));
+	}
 	bRegionOpen = false;
 	// 準備の前に止めたときは、何も変えていないので何も戻さない。
 	RestorePlayer();

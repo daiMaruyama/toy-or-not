@@ -1,4 +1,8 @@
-param([Parameter(Mandatory=$true)][string]$EngineRoot)
+param(
+    [Parameter(Mandatory=$true)][string]$EngineRoot,
+    # 配布はShipping（LAN・Steamとも）。コンソールやTBBenchを使う確認・Steamの接続テストはDevelopment。
+    [ValidateSet('Shipping','Development')][string]$Configuration = 'Shipping'
+)
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path $PSScriptRoot -Parent
 $Project = Join-Path $ProjectRoot 'ToonStory.uproject'
@@ -17,10 +21,14 @@ foreach ($Map in @('Title', 'TB_Lobby', 'Arena', 'TB_ToyWorldDemoExpanded', 'TB_
         throw "Missing /Game/Maps/$Map. Initialize/update the Content submodule before packaging."
     }
 }
-& $UAT BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development -build -cook -stage -pak -archive "-archivedirectory=$Destination"
+# 前の構成のexeや.pdbが残らないよう、出力先を空にしてから作る。
+if (Test-Path $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force }
+# Shippingでは.pdbを含めない。Developmentは落ちたときに調べられるよう残す。
+[string[]]$DebugInfo = if ($Configuration -eq 'Shipping') { '-nodebuginfo' } else { @() }
+& $UAT BuildCookRun "-project=$Project" -noP4 -platform=Win64 "-clientconfig=$Configuration" -build -cook -stage -pak -archive "-archivedirectory=$Destination" @DebugInfo
 if ($LASTEXITCODE -ne 0) { throw "Packaging failed with code $LASTEXITCODE. Read the first UAT error." }
-if ($IsSteam) {
-    # 開発テスト専用。後々消す予定。Steamで出すときには含めないようにする。
+if ($IsSteam -and $Configuration -eq 'Development') {
+    # 開発テスト専用。Steamで出すShippingには含めない（Steamから起動すればApp IDが渡る）。
     $ExecutableDirectories = Get-ChildItem -LiteralPath $Destination -Filter 'ToonStory*.exe' -File -Recurse |
         Select-Object -ExpandProperty DirectoryName -Unique
     foreach ($Directory in $ExecutableDirectories) {

@@ -8,7 +8,7 @@
 |---|---|---|
 | B01 | Development Editor / Win64をビルド | UHT・C++・リンク成功 |
 | B02 | Arena・照明を作成してPlay | 床・壁・箱・8個の球・HUD表示 |
-| B03 | Windows Developmentをパッケージ化 | Arena同梱、入力有効 |
+| B03 | Windows Developmentをパッケージ化（`PackageWindows.ps1 -Configuration Development`） | Arena同梱、入力有効 |
 | L01 | 2人でTBRules 1 1 600 5、全員R、ホストF5 | 1対1で開始 |
 | L02 | 人数不足／未Ready／非ホスト開始 | 開始しない |
 | L03 | 非ホストが人数変更、定員を超える参加 | 設定変更不可、定員超過拒否 |

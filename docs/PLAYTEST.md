@@ -22,6 +22,8 @@
 .\Scripts\PackageWindows.ps1 -EngineRoot 'C:\Program Files\Epic Games\UE_5.8'
 ```
 
+パッケージは既定でShippingになり、`.pdb`を含めません。コンソール・`TBBench`・`-log`を使う確認には `-Configuration Development` を付けます。出力先の `Builds/Windows` は毎回空にしてから作り直します。
+
 ## マップ
 
 | マップ | 用途 |
@@ -96,14 +98,14 @@ TBPrefer 1
 
 ```powershell
 .\Scripts\SetOnlineMode.ps1 -Mode Steam
-.\Scripts\PackageWindows.ps1 -EngineRoot 'C:\Program Files\Epic Games\UE_5.8'
+.\Scripts\PackageWindows.ps1 -EngineRoot 'C:\Program Files\Epic Games\UE_5.8' -Configuration Development
 .\Scripts\SetOnlineMode.ps1 -Mode LAN
 ```
 
 LANへ戻しても、作成済みのSteamパッケージの設定は変わりません。
 
 4. `Builds/Windows` 以下のパッケージ全体を各PCへコピー。exeだけをコピーしない。
-5. スクリプトはDevelopmentテスト用 `steam_appid.txt` を実行ファイルのフォルダーへ配置する。内容は設定ファイルの `SteamDevAppId` から取得する（現在5582500）。手動パッケージの場合は必要に応じて同じファイルを置く。Steamへの製品アップロードには含めない。
+5. スクリプトはDevelopmentテスト用 `steam_appid.txt` を実行ファイルのフォルダーへ配置する。内容は設定ファイルの `SteamDevAppId` から取得する（現在5582500）。手動パッケージの場合は必要に応じて同じファイルを置く。Steamへの製品アップロードには含めない。Steamへ出す版は `-Configuration` を付けずにShippingで作り、このファイルは置かれない。
 6. 全員がパッケージのToonStory.exeを起動。ホストはF10で `TBHost`、参加者は `TBFind`、結果が表示されたら `TBJoin 0`（目的の部屋の番号）を実行。
 7. 接続後にホストが `TBRules 1 1 60 5`（2人）または `TBRules 1 2 60 5`（3人）を設定。全員R、ホストF5。
 8. 再戦はホストの「Return together to lobby」または `TBLobby`。全員同じ接続のままロビーに戻り、Readyして再開始する。部屋を退出・終了したい場合だけ `TBLeave` を使う。
