@@ -51,7 +51,7 @@ UTBHudControls* UTBHudControls::Create(APlayerController* Owner, bool bLobby)
 void UTBHudControls::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-	bLayoutReady = RowClass && GuideTitleText && RowBox && HintKeyText && HintText && TalkKeyCap && TalkKeyText && TalkingText &&
+	bLayoutReady = RowClass && GuideTitleText && RowBox && HintKeyText && HintText && TalkingPanel && TalkKeyCap && TalkKeyText && TalkingText &&
 	    WaveBox && EmotePanel && EmoteTitleText && EmoteBox && GuidePanel && HiddenPanel && HiddenKeyText && HiddenText;
 	if (!bLayoutReady)
 	{
@@ -60,29 +60,19 @@ void UTBHudControls::NativeOnInitialized()
 	SetVisibility(ESlateVisibility::Collapsed);
 }
 
-// 前のフレームに描いた位置を使う。マイク表示は板そのものを部品に持たないので、中身の範囲を少し広げて板とみなす。
+// 前のフレームに描いた位置を使う。板の大きさは WBP が決めたものを、そのまま読む。
 TArray<FBox2D> UTBHudControls::GetShownAreas() const
 {
 	TArray<FBox2D> Areas;
 	if (!bLayoutReady || !IsVisible()) return Areas;
 	const FGeometry& Root = GetCachedGeometry();
-	auto AreaOf = [&Root](const UWidget* Widget)
+	for (const UWidget* Panel : {TalkingPanel.Get(), GuidePanel.Get(), HiddenPanel.Get()})
 	{
-		const FGeometry& Geometry = Widget->GetCachedGeometry();
-		return FBox2D(Root.AbsoluteToLocal(Geometry.LocalToAbsolute(FVector2D::ZeroVector)),
+		const FGeometry& Geometry = Panel->GetCachedGeometry();
+		if (!Panel->IsVisible() || Geometry.GetLocalSize().X <= 0) continue;
+		Areas.Emplace(Root.AbsoluteToLocal(Geometry.LocalToAbsolute(FVector2D::ZeroVector)),
 		              Root.AbsoluteToLocal(Geometry.LocalToAbsolute(Geometry.GetLocalSize())));
-	};
-	for (const UWidget* Panel : {GuidePanel.Get(), HiddenPanel.Get(), EmotePanel.Get()})
-	{
-		if (Panel->IsVisible() && Panel->GetCachedGeometry().GetLocalSize().X > 0) Areas.Add(AreaOf(Panel));
 	}
-	FBox2D Mic(ForceInit);
-	const UWidget* MicParts[] = {TalkKeyCap, TalkingText, WaveBox};
-	for (const UWidget* Part : MicParts)
-	{
-		if (Part->IsVisible() && Part->GetCachedGeometry().GetLocalSize().X > 0) Mic += AreaOf(Part);
-	}
-	if (Mic.bIsValid) Areas.Add(Mic.ExpandBy(FVector2D(40.f, 12.f)));
 	return Areas;
 }
 
