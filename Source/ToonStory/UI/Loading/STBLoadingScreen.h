@@ -63,7 +63,7 @@ public:
 		bPaintedClosed = false;
 		LastRevealPaint = 0.;
 		FilmReveal.Store(0.f);
-		LastHemPaint = 0.;
+		LastHemPaint = HemSeenAt = 0.;
 	}
 	void HoldDepartureCurtain() { bHoldClosed = true; bPaintedClosed = false; }
 	bool HasPaintedClosed() const { return bPaintedClosed; }
@@ -87,6 +87,7 @@ public:
 		ContinueFilmReveal(Other);
 		ShownAt = Other.ShownAt, Started = Other.Started, Exit = 0.f, ToyEndsAt = -1.0;
 		Loop = Other.Loop, Toy = Other.Toy;
+		ContinueHem(Other);
 	}
 	// 消え具合。0で出ている、0.5で真っ黒、1で消えきる（下のゲーム画面が明けて見える）。
 	void SetExit(float Value);
@@ -97,6 +98,7 @@ public:
 	void ContinueArrivalClose(const STBLoadingScreen& Other)
 	{
 		ArrivalClosed.Store(FMath::Max(GetArrivalClosed(), Other.GetArrivalClosed()));
+		ContinueHem(Other);
 	}
 	float GetExit() const { return Exit; }
 	// おもちゃが箱の陰に隠れきって、次が顔を出す前の間か。ここで消せば、走る途中で切れない。
@@ -112,10 +114,19 @@ public:
 private:
 	// 両開きの幕。Coverは0で開ききり、1で閉じきる。裾はばねで遅れてついてくる。
 	int32 PaintCurtain(FSlateWindowElementList& Out, const FGeometry& Geometry, int32 Layer, float Cover) const;
+	// 描く側が替わっても裾が飛ばないよう、あとから裾を決めた方の位置と速さを引き継ぐ。
+	void ContinueHem(const STBLoadingScreen& Other)
+	{
+		if (Other.HemSeenAt <= HemSeenAt) return;
+		LastHemPaint = Other.LastHemPaint, HemSeenAt = Other.HemSeenAt, Hem = Other.Hem, HemSpeed = Other.HemSpeed;
+	}
+	// 幕を描かない間は、裾の動きを持ち越さない。
+	void DropHem(double Now) const { LastHemPaint = 0., HemSeenAt = Now; }
 	TStrongObjectPtr<UTexture2D> Pile;
 	FSlateBrush PileBrush;
 	mutable FSlateResourceHandle PileHandle, WhiteHandle;
-	mutable double LastHemPaint = 0.;
+	// HemSeenAtは、裾を最後に決めた時刻（捨てたときも含む）。どちらの裾を引き継ぐかに使う。
+	mutable double LastHemPaint = 0., HemSeenAt = 0.;
 	mutable float Hem = 0.f, HemSpeed = 0.f;
 	mutable TArray<FSlateVertex> ShadowVerts, ClothVerts, TrimVerts;
 	mutable TArray<SlateIndex> ShadowIndexes, ClothIndexes, TrimIndexes;

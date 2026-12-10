@@ -71,11 +71,12 @@ namespace Curtain
 	}
 
 	// ある高さでの片側の布。Eは端の位置（1で真ん中まで閉じる）。たたまれるほどひだが細く深くなる。
+	// 裾が真ん中を行き過ぎても（E>1）、外側の端は画面の端から離さない。
 	struct FRow { float Lead, Left, Span, Depth; };
 	FRow Row(float Half, float E)
 	{
 		const float Cloth = Half * (1.f + Overlap), Stack = Half * .075f, Lead = E * Cloth;
-		const float Span = FMath::Max(Lead + Stack * (1.f - E), Stack * .6f);
+		const float Span = FMath::Max(Lead + Stack * FMath::Max(1.f - E, 0.f), Stack * .6f);
 		return {Lead, Lead - Span, Span, FMath::Clamp(.55f + .45f * (Cloth / Span - 1.f) / 3.f, .55f, 1.f)};
 	}
 
@@ -355,7 +356,7 @@ int32 STBLoadingScreen::PaintCurtain(FSlateWindowElementList& Out, const FGeomet
 			Hem += HemSpeed * Dt;
 		}
 	}
-	LastHemPaint = Now;
+	LastHemPaint = HemSeenAt = Now;
 	// 閉じきったときは必ず覆いきり、開ききったときは必ず画面の外に出るよう、両端では裾の遅れを詰める。
 	auto EdgeAt = [&](float Y)
 	{
@@ -478,7 +479,7 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 	const float W = Size.X, H = Size.Y;
 	if (W <= 0 || H <= 0 || ShownExit >= 1.f)
 	{
-		LastHemPaint = 0.;
+		DropHem(Now);
 		return Layer;
 	}
 	const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
@@ -517,8 +518,7 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 		if (ShownExit > 0.f && ShownExit < .5f) return PaintCurtain(Out, Geometry, At, FMath::SmoothStep(0.f, .5f, ShownExit));
 		if (ShownExit >= .5f) return PaintCurtain(Out, Geometry, At, 1.f - FMath::SmoothStep(.5f, 1.f, ShownExit));
 		if (In < 1.f) return PaintCurtain(Out, Geometry, At, 1.f - FMath::SmoothStep(.5f, 1.f, In));
-		// 開ききって描かない間は、裾の動きを持ち越さない。
-		LastHemPaint = 0.;
+		DropHem(Now);
 		return At;
 	};
 	if (ShownExit >= .5f)
