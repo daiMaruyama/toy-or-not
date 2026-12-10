@@ -500,11 +500,11 @@ FString UTBBenchmark::Describe(const UWorld& World) const
 	};
 	return FString::Printf(
 	    TEXT("# Map=%s Date=%s Build=%s RHI=%s GPU=%s\n")
-	    TEXT("# Viewport=%dx%d ScreenPercentage=%s SecondaryScreenPercentage=%s ViewDistance=%d Shadows=%d GI=%d Reflections=%d PostProcess=%d Textures=%d Effects=%d Foliage=%d\n")
+	    TEXT("# Viewport=%dx%d ScreenPercentage=%s SecondaryScreenPercentage=%s AntiAliasingMethod=%s ViewDistance=%d Shadows=%d GI=%d Reflections=%d PostProcess=%d Textures=%d Effects=%d Foliage=%d\n")
 	    TEXT("# 1方向%.1f秒（%.1f秒の暖機のあと）。値はミリ秒の中央値。FrameP95は遅いほうから5%%の値。Hitchesは%.0fmsを超えたフレームの数。\n"),
 	    *MapNameOf(World), *FDateTime::Now().ToString(), LexToString(FApp::GetBuildConfiguration()), GDynamicRHI ? GDynamicRHI->GetName() : TEXT("?"),
 	    *GRHIAdapterName, Size.X, Size.Y, *CVar(TEXT("r.ScreenPercentage.Default")),
-	    *CVar(TEXT("r.SecondaryScreenPercentage.GameViewport")), Quality.ViewDistanceQuality, Quality.ShadowQuality,
+	    *CVar(TEXT("r.SecondaryScreenPercentage.GameViewport")), *CVar(TEXT("r.AntiAliasingMethod")), Quality.ViewDistanceQuality, Quality.ShadowQuality,
 	    Quality.GlobalIlluminationQuality, Quality.ReflectionQuality, Quality.PostProcessQuality, Quality.TextureQuality, Quality.EffectsQuality,
 	    Quality.FoliageQuality, SecondsPerView, WarmupSeconds, HitchMilliseconds);
 }
