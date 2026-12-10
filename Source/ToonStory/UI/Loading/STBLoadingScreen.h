@@ -7,6 +7,7 @@
 #include "Math/RandomStream.h"
 #include "MediaPlayer.h"
 #include "MediaTexture.h"
+#include "Rendering/RenderingCommon.h"
 #include "Styling/SlateBrush.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/SLeafWidget.h"
@@ -62,6 +63,7 @@ public:
 		bPaintedClosed = false;
 		LastRevealPaint = 0.;
 		FilmReveal.Store(0.f);
+		LastHemPaint = 0.;
 	}
 	void HoldDepartureCurtain() { bHoldClosed = true; bPaintedClosed = false; }
 	bool HasPaintedClosed() const { return bPaintedClosed; }
@@ -108,6 +110,15 @@ public:
 	virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(1280, 720); }
 
 private:
+	// 両開きの幕。Coverは0で開ききり、1で閉じきる。裾はばねで遅れてついてくる。
+	int32 PaintCurtain(FSlateWindowElementList& Out, const FGeometry& Geometry, int32 Layer, float Cover) const;
+	TStrongObjectPtr<UTexture2D> Pile;
+	FSlateBrush PileBrush;
+	mutable FSlateResourceHandle PileHandle, WhiteHandle;
+	mutable double LastHemPaint = 0.;
+	mutable float Hem = 0.f, HemSpeed = 0.f;
+	mutable TArray<FSlateVertex> ShadowVerts, ClothVerts, TrimVerts;
+	mutable TArray<SlateIndex> ShadowIndexes, ClothIndexes, TrimIndexes;
 	// MoviePlayerは動画の最初の絵が出るまで黒い下地を見せる。その間は出発時と同じポスターで覆う。
 	bool IsWaitingForNativeFrame() const;
 	mutable TWeakPtr<SViewport> NativeViewport;

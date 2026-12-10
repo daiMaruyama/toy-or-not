@@ -20,47 +20,73 @@
 #include "Styling/CoreStyle.h"
 #include "Widgets/SViewport.h"
 
-namespace
+// 両開きの幕。数値は1280x720の画面で決めた。
+namespace Curtain
 {
-	// Paint one continuous piece of velvet so its folds travel with its stitched edge.
-	int32 PaintStageCurtain(FSlateWindowElementList& Out, const FGeometry& Geometry, int32 Layer, float Offset)
+	// 閉じたとき真ん中で重ねる幅（片側の幅に対する割合）
+	constexpr float Overlap = .04f;
+	// 開ききったときは、たたんだ布ごと少し画面の外まで引く
+	constexpr float OpenAt = -.06f;
+	// 裾の遅れ。0で遅れなし
+	constexpr float Lag = .7f;
+	constexpr float HemHz = 1.9f, HemDamping = .42f;
+	constexpr int32 Folds = 9, FoldSteps = 12, Rows = 40;
+	const FVector3f Deep = FVector3f(34, 7, 13) / 255.f;
+	const FVector3f Wine = FVector3f(88, 19, 29) / 255.f;
+	const FVector3f Velvet = FVector3f(156, 33, 42) / 255.f;
+	const FVector3f Lit = FVector3f(212, 70, 64) / 255.f;
+	const FVector3f Sheen = FVector3f(255, 160, 140) / 255.f;
+	const FVector3f Gold = FVector3f(196, 152, 88) / 255.f;
+	const FVector3f GoldLit = FVector3f(226, 196, 136) / 255.f;
+	const FVector3f GoldDark = FVector3f(100, 70, 38) / 255.f;
+
+	float FoldPhase(float U, float Seed)
 	{
-		const FVector2f Size(Geometry.GetLocalSize());
-		const auto Cloth = Geometry.ToPaintGeometry(Size, FSlateLayoutTransform(FVector2f(Offset, 0)));
-		const auto Wine = FLinearColor::FromSRGBColor(FColor(74, 23, 32));
-		const auto Velvet = FLinearColor::FromSRGBColor(FColor(150, 44, 48));
-		const auto Lit = FLinearColor::FromSRGBColor(FColor(187, 66, 58));
-		const auto Braid = FLinearColor::FromSRGBColor(FColor(224, 172, 96));
-		constexpr int32 Folds = 14;
-		const float Pitch = Size.X / Folds;
-		TArray<FSlateGradientStop> Stops;
-		Stops.Reserve(Folds * 4 + 1);
-		for (int32 Fold = 0; Fold < Folds; ++Fold)
-		{
-			const float Seam = Pitch * Fold;
-			const float Crest = .34f + .06f * FMath::Sin(Fold * 1.7f);
-			Stops.Emplace(FVector2f(Seam, 0), Wine);
-			Stops.Emplace(FVector2f(Seam + Pitch * .12f, 0), Velvet);
-			Stops.Emplace(FVector2f(Seam + Pitch * Crest, 0), Lit);
-			Stops.Emplace(FVector2f(Seam + Pitch * .85f, 0), Wine);
-		}
-		Stops.Emplace(FVector2f(Size.X, 0), Wine);
-		FSlateDrawElement::MakeGradient(Out, Layer++, Cloth, MoveTemp(Stops), Orient_Vertical);
-		const FLinearColor Shade(.025f, .004f, .012f);
-		FSlateDrawElement::MakeGradient(Out, Layer++, Cloth,
-		    {FSlateGradientStop(FVector2f::ZeroVector, Shade.CopyWithNewOpacity(.40f)),
-		     FSlateGradientStop(FVector2f(0, Size.Y * .25f), Shade.CopyWithNewOpacity(0.f)),
-		     FSlateGradientStop(FVector2f(0, Size.Y * .82f), Shade.CopyWithNewOpacity(.04f)),
-		     FSlateGradientStop(Size, Shade.CopyWithNewOpacity(.32f))}, Orient_Horizontal);
-		TArray<FVector2f> Hem;
-		for (int32 Sample = 0; Sample <= Folds * 8; ++Sample)
-		{
-			const float U = float(Sample) / (Folds * 8);
-			Hem.Emplace(U * Size.X, Size.Y * (.959f - .004f * FMath::Cos(U * Folds * 2.f * PI)));
-		}
-		FSlateDrawElement::MakeLines(Out, Layer++, Cloth, MoveTemp(Hem), ESlateDrawEffect::None,
-		    Braid, true, FMath::Max(1.f, Size.Y * .0025f));
-		return Layer;
+		return 2.f * PI * Folds * U + .55f * FMath::Sin(2.f * PI * U * 2.3f + Seed) + .3f * FMath::Sin(2.f * PI * U * 5.7f + Seed * 1.7f);
+	}
+
+	// ひだの山は明るく、谷は暗く。Depthが大きい（たたまれている）ほど陰が深い。
+	FVector3f FoldColor(float U, float Seed, float Depth, float Flutter, float Side)
+	{
+		const float Phase = FoldPhase(U, Seed) + Flutter;
+		const float S = FMath::Sin(Phase), C = FMath::Cos(Phase);
+		const float A = Depth * (.8f + .2f * FMath::Sin(FMath::FloorToFloat(Folds * U + .5f) * 2.1f + Seed));
+		const float Light = FMath::Clamp(.5f + .5f * S * A + .22f * C * A * Side, 0.f, 1.f);
+		FVector3f Color = Light < .6f ? FMath::Lerp(Wine, Velvet, Light / .6f) : FMath::Lerp(Velvet, Lit, (Light - .6f) / .4f);
+		Color = FMath::Lerp(Color, Deep, FMath::Square(FMath::Clamp(.5f - .5f * S, 0.f, 1.f)) * A * .75f);
+		return Color + Sheen * (FMath::Pow(FMath::Max(0.f, FMath::Sin(Phase + .6f * Side)), 12.f) * .3f * A);
+	}
+
+	// 照明は舞台に固定する。布が光の中を通っていくように見える。
+	float Spotlight(FVector2f Pos, FVector2f Size)
+	{
+		const float DX = (Pos.X - Size.X * .5f) / (Size.X * .46f), DY = (Pos.Y - Size.Y * .4f) / (Size.Y * .7f);
+		return .6f + .55f * FMath::Exp(-(DX * DX + DY * DY));
+	}
+
+	FColor ToVertexColor(const FVector3f& Color, float Alpha = 1.f)
+	{
+		auto Byte = [](float Value) { return uint8(FMath::Clamp(FMath::RoundToInt(Value * 255.f), 0, 255)); };
+		return FColor(Byte(Color.X), Byte(Color.Y), Byte(Color.Z), Byte(Alpha));
+	}
+
+	// ある高さでの片側の布。Eは端の位置（1で真ん中まで閉じる）。たたまれるほどひだが細く深くなる。
+	struct FRow { float Lead, Left, Span, Depth; };
+	FRow Row(float Half, float E)
+	{
+		const float Cloth = Half * (1.f + Overlap), Stack = Half * .075f, Lead = E * Cloth;
+		const float Span = FMath::Max(Lead + Stack * (1.f - E), Stack * .6f);
+		return {Lead, Lead - Span, Span, FMath::Clamp(.55f + .45f * (Cloth / Span - 1.f) / 3.f, .55f, 1.f)};
+	}
+
+	void AddGrid(TArray<SlateIndex>& Indexes, int32 Base, int32 Cols, int32 RowCount)
+	{
+		for (int32 J = 0; J + 1 < RowCount; ++J)
+			for (int32 I = 0; I + 1 < Cols; ++I)
+			{
+				const SlateIndex A = SlateIndex(Base + J * Cols + I), B = A + 1, D = SlateIndex(A + Cols), C = D + 1;
+				Indexes.Append({A, B, C, A, C, D});
+			}
 	}
 }
 
@@ -96,6 +122,32 @@ void STBLoadingScreen::Construct(const FArguments& InArgs)
 		SetMovieVisible(true);
 	}
 	Font.Reset(TBPaper::Font(GetTransientPackage(), Backdrop != ETBLoadingBackdrop::Illustrations));
+	// 幕の毛並み。縦に流れる細かいむらを、毎回同じ種から作る。
+	{
+		constexpr int32 N = 256;
+		TArray<float> Raw;
+		Raw.SetNumUninitialized(N * N);
+		uint32 Seed = 12345;
+		for (float& Value : Raw)
+		{
+			Seed = Seed * 1103515245u + 12345u;
+			Value = float(Seed >> 8) / float(1 << 24);
+		}
+		TArray<uint8> Pixels;
+		Pixels.SetNumUninitialized(N * N * 4);
+		for (int32 Y = 0; Y < N; ++Y)
+			for (int32 X = 0; X < N; ++X)
+			{
+				float Streak = 0.f;
+				for (int32 K = -4; K <= 4; ++K) Streak += Raw[((Y + K + N) % N) * N + X] / 9.f;
+				const float Value = .84f + .16f * FMath::Clamp((Streak - .5f) * 3.f + .5f, 0.f, 1.f) + .04f * (Raw[Y * N + X] - .5f);
+				const uint8 Byte = uint8(FMath::Clamp(FMath::RoundToInt(Value * 255.f), 0, 255));
+				FMemory::Memset(&Pixels[(Y * N + X) * 4], Byte, 3);
+				Pixels[(Y * N + X) * 4 + 3] = 255;
+			}
+		Pile.Reset(UTexture2D::CreateTransient(N, N, PF_B8G8R8A8, NAME_None, Pixels));
+		PileBrush.SetResourceObject(Pile.Get());
+	}
 	Restart();
 	SetClipping(EWidgetClipping::ClipToBounds);
 	SetVisibility(EVisibility::HitTestInvisible);
@@ -280,6 +332,131 @@ double STBLoadingScreen::ToyStopElapsed(double Elapsed, double Peek, double Run,
 	return FMath::Min(CycleStart + FMath::Max(Elapsed - CycleStart, Peek + Run), CycleStart + Period - KINDA_SMALL_NUMBER);
 }
 
+int32 STBLoadingScreen::PaintCurtain(FSlateWindowElementList& Out, const FGeometry& Geometry, int32 Layer, float Cover) const
+{
+	using namespace Curtain;
+	const FVector2f Size(Geometry.GetLocalSize());
+	const float W = Size.X, H = Size.Y, Half = W * .5f, S = H / 720.f, Cloth = Half * (1.f + Overlap);
+	const float Target = OpenAt + (1.f - OpenAt) * Cover;
+	// 裾はばねで上のレールを追う。止まった画面が明けたときに暴れないよう、1回に進める時間には上限を付ける。
+	const double Now = FPlatformTime::Seconds();
+	if (LastHemPaint <= 0.)
+	{
+		Hem = Target;
+		HemSpeed = 0.f;
+	}
+	else
+	{
+		constexpr float Omega = 2.f * PI * HemHz, Step = 1.f / 240.f;
+		for (float Left = float(FMath::Min(Now - LastHemPaint, 1. / 30.)); Left > 0.f; Left -= Step)
+		{
+			const float Dt = FMath::Min(Step, Left);
+			HemSpeed += (Omega * Omega * (Target - Hem) - 2.f * HemDamping * Omega * HemSpeed) * Dt;
+			Hem += HemSpeed * Dt;
+		}
+	}
+	LastHemPaint = Now;
+	// 閉じきったときは必ず覆いきり、開ききったときは必ず画面の外に出るよう、両端では裾の遅れを詰める。
+	auto EdgeAt = [&](float Y)
+	{
+		const float Delay = (Hem - Target) * Lag * FMath::Pow(Y / H, 1.5f);
+		return Target + FMath::Clamp(Delay, Cover - 1.03f, Cover + .05f);
+	};
+	const float Flutter = FMath::Clamp(FMath::Abs(Hem - Target) * 3.f, 0.f, 1.f) * .8f * FMath::Min(Lag, 1.f);
+	const float Ripple = float(FMath::Fmod(Now * 7., 2. * PI));
+	const FSlateRenderTransform& Transform = Geometry.GetAccumulatedRenderTransform();
+	auto Vertex = [&](FVector2f Pos, const FVector3f& Color, float Alpha = 1.f, FVector2f UV = FVector2f::ZeroVector)
+	{
+		return FSlateVertex::Make(Transform, Pos, UV, ToVertexColor(Color, Alpha));
+	};
+	FSlateRenderer* Renderer = FSlateApplication::Get().GetRenderer();
+	if (!WhiteHandle.IsValid()) WhiteHandle = Renderer->GetResourceHandle(*FCoreStyle::Get().GetBrush("WhiteBrush"));
+	if (!PileHandle.IsValid()) PileHandle = Renderer->GetResourceHandle(PileBrush);
+	auto Flush = [&](TArray<FSlateVertex>& Verts, TArray<SlateIndex>& Indexes, const FSlateResourceHandle& Handle, ESlateBatchDrawFlag Flags)
+	{
+		FSlateDrawElement::MakeCustomVerts(Out, Layer++, Handle, Verts, Indexes, nullptr, 0, 0, ESlateDrawEffect::None, Flags);
+		Verts.Reset();
+		Indexes.Reset();
+	};
+	// 右の布は左の布を裏返して置く。ひだの並びは種を変えて、左右で同じ形にしない。
+	const float Sides[] = {1.f, -1.f}, Seeds[] = {.7f, 2.3f};
+	// 端が後ろの画面に落とす影。両方の布より下に描く。
+	for (const float Side : Sides)
+	{
+		const int32 Base = ShadowVerts.Num();
+		for (int32 J = 0; J <= Rows; ++J)
+		{
+			const float Y = H * J / Rows, Lead = Row(Half, EdgeAt(Y)).Lead, X = Side > 0.f ? Lead : W - Lead;
+			ShadowVerts.Add(Vertex({X, Y}, FVector3f::ZeroVector, .45f));
+			ShadowVerts.Add(Vertex({X + Side * 22.f * S, Y}, FVector3f::ZeroVector, .15f));
+			ShadowVerts.Add(Vertex({X + Side * 70.f * S, Y}, FVector3f::ZeroVector, 0.f));
+		}
+		AddGrid(ShadowIndexes, Base, 3, Rows + 1);
+	}
+	Flush(ShadowVerts, ShadowIndexes, WhiteHandle, ESlateBatchDrawFlag::None);
+	for (int32 Panel = 0; Panel < 2; ++Panel)
+	{
+		const float Side = Sides[Panel], Seed = Seeds[Panel];
+		auto ScreenX = [&](float X) { return Side > 0.f ? X : W - X; };
+		// 布。毛並みの模様は布と一緒に動き、照明は画面に固定する。
+		constexpr int32 Cols = Folds * FoldSteps;
+		for (int32 J = 0; J <= Rows; ++J)
+		{
+			const float Y = H * J / Rows, YN = Y / H, Wave = Flutter * FMath::Pow(YN, 1.5f);
+			const FRow R = Row(Half, EdgeAt(Y));
+			const float Shade = (.62f + .38f * FMath::SmoothStep(0.f, .1f, YN)) * (1.f - .2f * FMath::SmoothStep(.84f, 1.f, YN));
+			for (int32 I = 0; I <= Cols; ++I)
+			{
+				const float U = float(I) / Cols;
+				const FVector2f Pos(ScreenX(R.Left + U * R.Span), Y);
+				const FVector3f Color = FoldColor(U, Seed, R.Depth, Wave * FMath::Sin(2.f * PI * U * 2.5f - Ripple), Side);
+				ClothVerts.Add(Vertex(Pos, Color * (Shade * Spotlight(Pos, Size)), 1.f, FVector2f((U * Cloth / S + Seed * 300.f) / 256.f, Y / S / 256.f)));
+			}
+			// 布の端の厚み
+			const float X = ScreenX(R.Lead);
+			const FVector3f Dark = Deep * Spotlight({X, Y}, Size);
+			TrimVerts.Add(Vertex({X - Side * 1.5f * S, Y}, Dark));
+			TrimVerts.Add(Vertex({X + Side * 2.5f * S, Y}, Dark));
+		}
+		AddGrid(ClothIndexes, 0, Cols + 1, Rows + 1);
+		AddGrid(TrimIndexes, 0, 2, Rows + 1);
+		// 裾の金の縁取りと房。房は裾の遅れに合わせて斜めになる。
+		const float BraidY = H * .958f, BraidH = H * .011f;
+		const FRow Braid = Row(Half, EdgeAt(BraidY));
+		constexpr int32 BraidCols = Folds * 8;
+		int32 Base = TrimVerts.Num();
+		for (int32 K = 0; K <= 1; ++K)
+			for (int32 I = 0; I <= BraidCols; ++I)
+			{
+				const float U = float(I) / BraidCols, Crest = FMath::Sin(FoldPhase(U, Seed));
+				const FVector2f Pos(ScreenX(Braid.Left + U * Braid.Span), BraidY + 3.f * S * Crest * Braid.Depth + K * BraidH);
+				const FVector3f Color = FMath::Lerp(GoldDark, GoldLit, FMath::Clamp(.45f + .5f * Crest, 0.f, 1.f));
+				TrimVerts.Add(Vertex(Pos, Color * (Spotlight(Pos, Size) * (K ? .8f : 1.f))));
+			}
+		AddGrid(TrimIndexes, Base, BraidCols + 1, 2);
+		const FRow Top = Row(Half, EdgeAt(BraidY + BraidH)), Bottom = Row(Half, EdgeAt(H));
+		const int32 Strands = FMath::RoundToInt(Cloth / S / 5.5f);
+		const float Width = 2.2f * S * FMath::Clamp(Top.Span / Cloth * 1.5f, .4f, 1.f);
+		for (int32 K = 0; K < Strands; ++K)
+		{
+			const float U = (K + .5f) / Strands, Crest = FMath::Sin(FoldPhase(U, Seed));
+			const float Y = BraidY + BraidH + 3.f * S * Crest * Top.Depth;
+			const float X0 = ScreenX(Top.Left + U * Top.Span), X1 = ScreenX(Bottom.Left + U * Bottom.Span);
+			const FVector3f Color = FMath::Lerp(GoldDark, Gold, .7f + .3f * FMath::Sin(K * 2.7f)) * Spotlight({X0, Y}, Size);
+			Base = TrimVerts.Num();
+			TrimVerts.Add(Vertex({X0 - Width * .5f, Y}, Color));
+			TrimVerts.Add(Vertex({X0 + Width * .5f, Y}, Color));
+			TrimVerts.Add(Vertex({X1 - Width * .5f, H + 4.f * S}, Color * .65f));
+			TrimVerts.Add(Vertex({X1 + Width * .5f, H + 4.f * S}, Color * .65f));
+			AddGrid(TrimIndexes, Base, 2, 2);
+		}
+		// 真ん中で重なるとき、右の布が左の布と縁取りの上に来る。
+		Flush(ClothVerts, ClothIndexes, PileHandle, ESlateBatchDrawFlag::TileU | ESlateBatchDrawFlag::TileV);
+		Flush(TrimVerts, TrimIndexes, WhiteHandle, ESlateBatchDrawFlag::None);
+	}
+	return Layer;
+}
+
 int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, const FSlateRect&,
                                 FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle&, bool) const
 {
@@ -299,7 +476,11 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 	}
 	const FVector2f Size = FVector2f(Geometry.GetLocalSize());
 	const float W = Size.X, H = Size.Y;
-	if (W <= 0 || H <= 0 || ShownExit >= 1.f) return Layer;
+	if (W <= 0 || H <= 0 || ShownExit >= 1.f)
+	{
+		LastHemPaint = 0.;
+		return Layer;
+	}
 	const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
 	// Full coverage at the midpoint hides the switch between the film and the world.
 	float In = Settings->FadeInSeconds > 0.f
@@ -308,7 +489,7 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 	if (bHoldClosed && In >= .5f)
 	{
 		bPaintedClosed = true;
-		return PaintStageCurtain(Out, Geometry, Layer, 0.f);
+		return PaintCurtain(Out, Geometry, Layer, 1.f);
 	}
 	if (In >= .5f && ShownExit <= 0.f && Backdrop != ETBLoadingBackdrop::Illustrations)
 	{
@@ -329,17 +510,15 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 	};
 	if (Backdrop == ETBLoadingBackdrop::ViewportMovie && ShownExit <= 0.f && In < .5f)
 	{
-		return PaintStageCurtain(Out, Geometry, Layer, W * (FMath::SmoothStep(0.f, .5f, In) - 1.f));
+		return PaintCurtain(Out, Geometry, Layer, FMath::SmoothStep(0.f, .5f, In));
 	}
-	// 幕は左から右へ閉じ、開くときは来た左へ戻る。
 	auto Curtain = [&](int32 At) -> int32
 	{
-		if (ShownExit > 0.f && ShownExit < .5f)
-			return PaintStageCurtain(Out, Geometry, At, W * (FMath::SmoothStep(0.f, .5f, ShownExit) - 1.f));
-		if (ShownExit >= .5f)
-			return PaintStageCurtain(Out, Geometry, At, -W * FMath::SmoothStep(.5f, 1.f, ShownExit));
-		if (In < 1.f)
-			return PaintStageCurtain(Out, Geometry, At, -W * FMath::SmoothStep(.5f, 1.f, In));
+		if (ShownExit > 0.f && ShownExit < .5f) return PaintCurtain(Out, Geometry, At, FMath::SmoothStep(0.f, .5f, ShownExit));
+		if (ShownExit >= .5f) return PaintCurtain(Out, Geometry, At, 1.f - FMath::SmoothStep(.5f, 1.f, ShownExit));
+		if (In < 1.f) return PaintCurtain(Out, Geometry, At, 1.f - FMath::SmoothStep(.5f, 1.f, In));
+		// 開ききって描かない間は、裾の動きを持ち越さない。
+		LastHemPaint = 0.;
 		return At;
 	};
 	if (ShownExit >= .5f)
