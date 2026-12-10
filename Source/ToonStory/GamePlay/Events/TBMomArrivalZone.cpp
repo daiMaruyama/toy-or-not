@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBMomArrivalZone.h"
+#include "GamePlay/TBRoundAchievements.h"
 #include "Character/TBCharacter.h"
 #include "Core/TBGameHelpers.h"
 #include "Core/TBGameMode.h"
@@ -204,6 +205,7 @@ void ATBMomArrivalZone::Advance(float DeltaSeconds)
 		if (State.Remaining<=0)
 		{
 			ResetEvent();
+			if (auto* Achievements = UTBRoundAchievements::Find(GetWorld())) Achievements->OnMomArrived(*Match);
 			if (auto* Mode=GetWorld()->GetAuthGameMode<ATBGameMode>())
 				Mode->Finish(ETBWinner::Toys,TEXT("ママが来た！ 説得が間に合わなかったため人間の負け！"));
 		}

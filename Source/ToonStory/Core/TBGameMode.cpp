@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBGameMode.h"
-#include "GamePlay/Items/TBMirror.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
 #include "GamePlay/Items/TBEscapeExit.h"
 #include "GamePlay/Items/TBGardenDrive.h"
@@ -9,6 +8,8 @@
 #include "GamePlay/Events/TBMomArrivalZone.h"
 #include "GamePlay/Items/TBItemSpawnDirector.h"
 #include "GamePlay/TBRoomLighting.h"
+#include "GamePlay/TBRoundAchievements.h"
+#include "GamePlay/TBToyObservation.h"
 #include "GamePlay/Items/TBItemBase.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -89,6 +90,7 @@ ATBGameMode::ATBGameMode()
 {
 	EventDirector = CreateDefaultSubobject<UTBEventDirector>(TEXT("EventDirector"));
 	ItemSpawns = CreateDefaultSubobject<UTBItemSpawnDirector>(TEXT("ItemSpawns"));
+	RoundAchievements = CreateDefaultSubobject<UTBRoundAchievements>(TEXT("RoundAchievements"));
 	PrimaryActorTick.bCanEverTick = true;
 	PlayerStateClass = ATBPlayerState::StaticClass();
 	GameStateClass = ATBGameState::StaticClass();
@@ -884,6 +886,7 @@ void ATBGameMode::StartRound(APlayerController* PlayerController, float StageRev
 	MatchInfo->HidePreparation.bValid = true;
 	MatchInfo->HidePreparation.bHiding = true;
 	PreparationRound = PreparationViewAttempt;
+	RoundAchievements->BeginRound();
 	MatchInfo->HidePreparation.Round = PreparationRound;
 	MatchInfo->HidePreparation.StartsAt = MatchInfo->GetServerWorldTimeSeconds() + StageRevealSeconds;
 	MatchInfo->HidePreparation.EndsAt = MatchInfo->HidePreparation.StartsAt + TB::Rules().Match.HidePreparationSeconds;
@@ -1153,68 +1156,8 @@ void ATBGameMode::ResetStageInteractions()
 bool ATBGameMode::Watched(ATBCharacter* Toy, ATBCharacter* Human) const
 {
 	bool bSeen = false, bGazed = false;
-	Observe(Toy, Human, bSeen, bGazed);
+	TB::ObserveToy(Toy, Human, bSeen, bGazed);
 	return bSeen;
-}
-
-// 頭・胴・足の3点について、視野の範囲と壁による遮蔽を確認する。凝視中なら、画面の中心の円に入っているかも見る。
-void ATBGameMode::Observe(ATBCharacter* Toy, ATBCharacter* Human, bool& bSeen, bool& bGazed) const
-{
-	bSeen = bGazed = false;
-	if (!Toy || !Human || !Human->GetController())
-	{
-		return;
-	}
-	// An NPC that has not noticed this toy must not freeze it just by facing it.
-	const auto* NPC = Cast<ATBNPCController>(Human->GetController());
-	if (NPC && !NPC->IsTracking(Toy)) return;
-	const FVector Eye = Human->GetPawnViewLocation();
-	const FRotationMatrix Basis(Human->GetControlRotation());
-	const FVector View = Basis.GetUnitAxis(EAxis::X);
-	const FVector Right = Basis.GetUnitAxis(EAxis::Y);
-	const FVector Up = Basis.GetUnitAxis(EAxis::Z);
-	// 視野角と画面比率から、画面の端より少し内側を判定範囲にする。
-	const auto& Vision = TB::Rules().Vision;
-	// 画面が基準より狭い人は、映っている範囲まで判定を狭める。画面比は本人のPCから届いた値（届く前は基準の画面比）で、
-	// 嘘で得をできないよう基準より広げる方向には使わない。
-	const auto* HumanController = Cast<ATBController>(Human->GetController());
-	// 凝視中はカメラが寄るので、寄った後の視野で判定する。寄るまでの短いずれは許す。
-	const auto& GazeRules = TB::Rules().Gaze;
-	const float FieldOfView = !NPC && Human->IsGazing() ? GazeRules.FieldOfView : Vision.FieldOfView;
-	const auto Half = TBRuleMath::JudgeHalfAngles(FieldOfView, Vision.AspectWidth, Vision.AspectHeight,
-	                                              Vision.EdgeMargin, HumanController ? HumanController->ViewAspect : 0.f);
-	const float TanH = FMath::Tan(FMath::DegreesToRadians(Half.Horizontal));
-	const float TanV = FMath::Tan(FMath::DegreesToRadians(Half.Vertical));
-	// NPCは見つめているおもちゃを凝視しているとみなすので、円は見ない。
-	const float GazeAngle = GazeRules.HalfAngle;
-	const bool bGazing = !NPC && Human->IsGazing() && GazeAngle > 0.f;
-	const float TanG = FMath::Tan(FMath::DegreesToRadians(FMath::Min(GazeAngle, 89.f)));
-	const float SampleHeight = Toy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() * Vision.BodySampleRatio;
-	for (float HeightOffset : {SampleHeight, 0.f, -SampleHeight})
-	{
-		const FVector SamplePosition = Toy->GetActorLocation() + FVector(0, 0, HeightOffset);
-		const FVector Delta = SamplePosition - Eye;
-		const float Depth = FVector::DotProduct(View, Delta);
-		const float Side = FVector::DotProduct(Right, Delta);
-		const float Rise = FVector::DotProduct(Up, Delta);
-		// 画面外のおもちゃを凍結させないよう、縦横の視野を判定する。
-		const bool bOnScreen = Depth > 0 && FMath::Abs(Side) <= Depth * TanH && FMath::Abs(Rise) <= Depth * TanV;
-		// 凝視は画面に映っているときだけ。円を広げても画面の外は止めない。
-		const bool bInCone = bOnScreen && bGazing && TBRuleMath::InGazeCone(Depth, Side, Rise, GazeAngle);
-		if (((bOnScreen && !bSeen) || (bInCone && !bGazed)) && TB::ClearPath(Human, Toy, Eye, SamplePosition))
-		{
-			bSeen = true;
-			bGazed |= bInCone;
-		}
-		FVector MirrorHit;
-		if (!bSeen && ATBMirror::FindView(Human,Toy,Eye,Human->GetControlRotation(),SamplePosition,TanH,TanV,MirrorHit)) bSeen = true;
-		// 鏡は凝視の範囲も四角で見る。画面からはみ出す分は削る。
-		if (bGazing && !bGazed && ATBMirror::FindView(Human,Toy,Eye,Human->GetControlRotation(),SamplePosition,
-		                                              FMath::Min(TanG,TanH),FMath::Min(TanG,TanV),MirrorHit))
-			bSeen = bGazed = true;
-		if (bSeen && (bGazed || !bGazing)) break;
-	}
-	if (NPC) bGazed = bSeen;
 }
 
 // 視界に入るだけでは止めない。誰か1人にでも凝視され続けたら止める。
@@ -1261,7 +1204,7 @@ void ATBGameMode::EvaluateGaze(float DeltaSeconds)
 		{
 			if (!Toy->CanBeFrozenBy(Human)) continue;
 			bool bHumanSeen = false, bHumanGazed = false;
-			Observe(Toy, Human, bHumanSeen, bHumanGazed);
+			TB::ObserveToy(Toy, Human, bHumanSeen, bHumanGazed);
 			bSeen |= bHumanSeen;
 			bGazed |= bHumanGazed;
 			if (bGazed) break;
@@ -1273,6 +1216,8 @@ void ATBGameMode::EvaluateGaze(float DeltaSeconds)
 		const auto Next = TBRuleMath::AdvanceGaze(Current, bSeen, bGazed, DeltaSeconds, Gaze.FreezeDelaySeconds,
 		                                          Gaze.bReleaseWhenGazeEnds);
 		Info->SetGaze(static_cast<ETBGazeState>(Next.State), Next.GazedSeconds);
+		if (!Info->bFrozen && Next.State == EGazeState::Frozen && bGazed)
+			RoundAchievements->OnMirrorFreeze(Toy, Humans);
 		Toy->SetFrozen(Next.State == EGazeState::Frozen);
 	}
 }
@@ -1328,6 +1273,7 @@ void ATBGameMode::Tick(float DeltaSeconds)
 		{
 			Match->EndTime += Elapsed;
 			Match->bEscapePhase = true;
+			RoundAchievements->OnVehicleUnlocked();
 			Match->ForceNetUpdate();
 		}
 		return;
@@ -1464,6 +1410,7 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort, ETBRe
 	MatchInfo->HidePreparation = FTBHidePreparation();
 	MatchInfo->Reason = Why;
 	MatchInfo->Phase = Abort ? ETBPhase::Aborted : ETBPhase::Results;
+	RoundAchievements->FinishRound(*MatchInfo, Abort);
 	if (!Abort)
 	{
 		if (Winner != ETBWinner::None) ATBRoomLighting::TurnOnAll(GetWorld());

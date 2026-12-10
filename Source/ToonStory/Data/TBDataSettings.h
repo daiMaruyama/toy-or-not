@@ -3,6 +3,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Data/TBCharacterData.h"
+#include "Data/TBAchievementData.h"
 #include "Data/TBConfigData.h"
 #include "Data/TBPresentationData.h"
 #include "Data/TBRuleData.h"
@@ -25,6 +26,8 @@ public:
 	static const UTBCharacterData& GetCharacterData();
 	static const UTBPresentationData& GetPresentationData();
 	static const UTBConfigData& GetConfigData();
+	/** 設定された実績アセットが読み込めない場合は nullptr を返す。 */
+	static const UTBAchievementData* GetAchievementData();
 	/** パッケージ版に含めるため、アセットは DirectoriesToAlwaysCook のフォルダに置く */
 	UPROPERTY(Config, EditAnywhere, Category = "マスターデータ", meta = (DisplayName = "ルール"))
 	TSoftObjectPtr<UTBRuleData> RuleData;
@@ -35,6 +38,8 @@ public:
 	/** プレイヤーが変えられる設定の、初期値と範囲 */
 	UPROPERTY(Config, EditAnywhere, Category = "マスターデータ", meta = (DisplayName = "コンフィグ"))
 	TSoftObjectPtr<UTBConfigData> ConfigData;
+	UPROPERTY(Config, EditAnywhere, Category = "マスターデータ", meta = (DisplayName = "Steam実績"))
+	TSoftObjectPtr<UTBAchievementData> AchievementData;
 	/** Additional assembled MetaHuman blueprints. The existing child is also in the draw. */
 	UPROPERTY(Config, EditAnywhere, Category = "人間")
 	TArray<TSoftClassPtr<AActor>> HumanAppearances;
@@ -50,8 +55,10 @@ private:
 	TStrongObjectPtr<UTBCharacterData> LoadedCharacterData;
 	TStrongObjectPtr<UTBPresentationData> LoadedPresentationData;
 	TStrongObjectPtr<UTBConfigData> LoadedConfigData;
+	TStrongObjectPtr<UTBAchievementData> LoadedAchievementData;
 	bool bTriedRuleData = false;
 	bool bTriedCharacterData = false;
 	bool bTriedPresentationData = false;
 	bool bTriedConfigData = false;
+	bool bTriedAchievementData = false;
 };

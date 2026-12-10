@@ -7,6 +7,7 @@
 #include "TBToyCarVisual.h"
 #include "TBToyPresentation.h"
 #include "GamePlay/TBRoomLighting.h"
+#include "GamePlay/TBRoundAchievements.h"
 #include "Audio/TBAudioEvents.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
@@ -551,10 +552,7 @@ bool ATBCharacter::IsCelebrating() const
 	const auto* Info = TBPS();
 	if (State && (State->ResultStyle == ETBResultStyle::GardenDrive ||
 	    State->ResultStyle == ETBResultStyle::PictureBook || State->ResultStyle == ETBResultStyle::TidyRoom) && !State->IsResultRevealed()) return false;
-	return State && Info && State->Phase == ETBPhase::Results &&
-	    ((State->Winner == ETBWinner::Humans && Info->Team == ETBTeam::Human) ||
-	     (State->Winner == ETBWinner::Toys && Info->Team == ETBTeam::Toy &&
-	      (!State->bVehicleEscapeResult || State->EscapedInVehicle(Info))));
+	return State && State->DidPlayerWin(Info);
 }
 
 bool ATBCharacter::IsGazeFrozen() const
@@ -802,6 +800,8 @@ void ATBCharacter::SetFrozen(bool bFrozen)
 		return;
 	}
 	TBPS()->bFrozen = bFrozen;
+	if (bFrozen)
+		if (auto* Achievements = UTBRoundAchievements::Find(GetWorld())) Achievements->OnFrozen(TBPS());
 	TBPS()->ForceNetUpdate();
 	ApplyState();
 	StateVisualChanged();
@@ -1462,6 +1462,7 @@ bool ATBCharacter::TryTaunt()
 	if (Now - LastTauntTime < Cooldown) return false;
 	LastTauntTime = Now;
 	UTBAudioEvents::Emit(this, ETBSoundEvent::ToyTaunt, TBPS(), GetActorLocation());
+	if (auto* Achievements = UTBRoundAchievements::Find(GetWorld())) Achievements->OnTaunt(TBPS());
 	return true;
 }
 
