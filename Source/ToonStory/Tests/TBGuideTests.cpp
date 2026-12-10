@@ -367,6 +367,12 @@ bool FTBGuideHiddenWidgetTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("The list is hidden"), Shows(TEXT("GuidePanel")));
 		TestTrue(TEXT("The tag stays"), Shows(TEXT("HiddenPanel")));
 		Check(TEXT("Push to talk, released"), TEXT("Guide.PushToTalk"), false);
+		View.bMicMuted = true;
+		Widget->Show(View);
+		Check(TEXT("待機中にミュート"), TEXT("Guide.MicMuted"), false);
+		View.bMicMuted = false;
+		Widget->Show(View);
+		Check(TEXT("待機中にミュート解除"), TEXT("Guide.PushToTalk"), false);
 		View.bTalking = true;
 		Widget->Show(View);
 		Check(TEXT("Push to talk, held"), TEXT("Guide.Talking"), true);

@@ -162,10 +162,7 @@ bool ATBHUD::HandleLobbyPanelClick(FName Name)
 			}
 			else
 			{
-				const int32 FreeSlots = State->PlayerLimit - DraftPlayerCount;
-				const FIntPoint Counts = LastDraftNPCCounts == FIntPoint::ZeroValue
-				    ? FIntPoint(FreeSlots >= 2 ? 1 : 0, FreeSlots >= 1 ? 1 : 0)
-				    : LastDraftNPCCounts;
+				const FIntPoint Counts = LastDraftNPCCounts == FIntPoint::ZeroValue ? FIntPoint(1, 1) : LastDraftNPCCounts;
 				StageDraft.NPCHumans = Counts.X;
 				StageDraft.NPCToys = Counts.Y;
 			}

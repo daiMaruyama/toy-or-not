@@ -84,7 +84,10 @@ bool FTBConfigDataTest::RunTest(const FString& Parameters)
 	Config.Audio.Music.Max = .2f;
 	TestEqual(TEXT("Saved volume is clamped by the current data"), Settings->GetVolume(ETBVolume::Music), .2f);
 	Config.Audio.Music.Max = 1.f;
+	Settings->SetMicMuted(true);
 	Settings->ResetVolumes();
+	TestTrue(TEXT("音量をリセットしてもマイクのミュートを維持する"), Settings->IsMicMuted());
+	TestFalse(TEXT("音量リセット直後もトークキーで送信されない"), Settings->ShouldTransmitVoice(true, true));
 	TestEqual(TEXT("Reset goes back to the data default"), Settings->GetVolume(ETBVolume::Music), .65f);
 
 	// 画面。低にしても下限は残り、表示は「低」のまま。

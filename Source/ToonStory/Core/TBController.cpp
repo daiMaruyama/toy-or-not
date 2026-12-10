@@ -16,6 +16,7 @@
 #include "GamePlay/TBBookCamera.h"
 #include "GamePlay/TBBoxLid.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
+#include "GamePlay/Items/TBInteractionTarget.h"
 #include "GamePlay/Items/TBGardenDrive.h"
 #include "Data/TBPresentationData.h"
 #include "Camera/PlayerCameraManager.h"
@@ -135,15 +136,10 @@ void ATBController::PlayerTick(float DeltaTime)
 	UpdateResultView();
 	UpdateViewAspect();
 	SyncInputContexts();
-	if (NoticeExpires > 0)
+	if (NoticeExpires > 0 && (GetWorld()->GetTimeSeconds() > NoticeExpires || TB::IsWrongToyNoticeObsolete(Notice, GetPawn())))
 	{
-		const auto* LocalBody = GetPawn<ATBCharacter>();
-		if (GetWorld()->GetTimeSeconds() > NoticeExpires ||
-		    (Notice == TB::Notices::WrongToy && LocalBody && LocalBody->HasCarriedToy()))
-		{
-			Notice.Reset();
-			NoticeExpires = 0;
-		}
+		Notice.Reset();
+		NoticeExpires = 0;
 	}
 }
 

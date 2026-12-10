@@ -68,11 +68,18 @@ void ATBDecoyToy::OnRep_Visual()
 }
 bool ATBDecoyToy::CanPerformAction_Implementation(const FTBInteractionContext& Context) const
 {
+	// 停止中でも、人間が拾おうとしたときに本物ではないと知らせる。
 	return TB::Playing(GetWorld()) && ((Context.ActionId==TEXT("Start") && !bWalking) || Context.ActionId==TEXT("Stop"));
 }
 bool ATBDecoyToy::PerformAction_Implementation(const FTBInteractionContext& Context)
 {
-	bWalking=Context.ActionId==TEXT("Start"); ForceNetUpdate(); return true;
+	const bool bShouldWalk = Context.ActionId == TEXT("Start");
+	if (bWalking != bShouldWalk)
+	{
+		bWalking = bShouldWalk;
+		ForceNetUpdate();
+	}
+	return true;
 }
 void ATBDecoyToy::Tick(float DeltaSeconds)
 {

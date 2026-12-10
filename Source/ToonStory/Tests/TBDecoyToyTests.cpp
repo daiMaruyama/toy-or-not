@@ -15,6 +15,7 @@
 #include "Data/TBCharacterData.h"
 #include "Data/TBDecoyToyData.h"
 #include "Tests/TBTestMatch.h"
+#include "Tests/TBItemTestActor.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -22,6 +23,43 @@
 #include "Components/BoxComponent.h"
 #include "Components/ChildActorComponent.h"
 #include "Misc/ScopeExit.h"
+
+static void PressGrab(ATBCharacter& Human)
+{
+	Human.GetWorld()->Tick(LEVELTICK_TimeOnly, .2f);
+	Human.RequestInteract();
+	Human.ReleaseInteract();
+}
+
+static void CheckDecorationActions(FAutomationTestBase& Test, ATBCharacter& Human, ATBController& PC, FVector Center)
+{
+	UWorld* World = Human.GetWorld();
+	AActor* Prop = World->SpawnActor<AActor>();
+	if (!Test.TestNotNull(TEXT("人形の近くの小物"), Prop)) return;
+	ON_SCOPE_EXIT { Prop->Destroy(); };
+	auto* Part = NewObject<UBoxComponent>(Prop);
+	Prop->SetRootComponent(Part);
+	Part->SetBoxExtent(FVector(4));
+	Part->SetWorldLocation(Human.GetActorLocation() + FVector(55, 8, 0));
+	Part->SetCollisionProfileName(TEXT("PhysicsActor"));
+	Part->ComponentTags.Add(TEXT("TBPushable"));
+	Part->ComponentTags.Add(TEXT("TBHandPushProp"));
+	Part->RegisterComponent();
+	Part->SetEnableGravity(false);
+	Part->SetSimulatePhysics(true);
+	PC.Notice.Reset();
+	PressGrab(Human);
+	Test.TestEqual(TEXT("飾りを調べた人に通知が届く"), TBText::TranslateNotice(PC.Notice), TBText::String(TEXT("Notice.DummyToy")));
+	Test.TestTrue(TEXT("飾りを調べても家具押しのクールダウンは始まらない"), Human.TryPush());
+
+	auto* Item = World->SpawnActor<ATBItemTestActor>(Center + FVector(20, 20, 0), FRotator::ZeroRotator);
+	if (!Test.TestNotNull(TEXT("人形の隣のアイテム"), Item)) return;
+	ON_SCOPE_EXIT { Item->Destroy(); };
+	PC.Notice.Reset();
+	PressGrab(Human);
+	Test.TestEqual(TEXT("正面の飾り越しに範囲内のアイテムを使える"), Item->Executions, 1);
+	Test.TestTrue(TEXT("アイテムを使ったときは誤認通知を出さない"), PC.Notice.IsEmpty());
+}
 
 static void CheckPlacedDoll(FAutomationTestBase& Test, ATBController& PC, ATBCharacter& Human)
 {
@@ -40,10 +78,8 @@ static void CheckPlacedDoll(FAutomationTestBase& Test, ATBController& PC, ATBCha
 			Human.SetActorLocation(Center + Offset - EyeOffset);
 			PC.SetControlRotation((Center - Human.GetPawnViewLocation()).Rotation());
 			if (TB::FindInteractionTarget(&Human).Actor != *It) continue;
-			World->Tick(LEVELTICK_TimeOnly, .2f);
 			PC.Notice.Reset();
-			Human.RequestInteract();
-			Human.ReleaseInteract();
+			PressGrab(Human);
 			Test.TestEqual(TEXT("Trying to grab a doll placed in the shipped map gives feedback"),
 			    TBText::TranslateNotice(PC.Notice), TBText::String(TEXT("Notice.DummyToy")));
 			return;
@@ -92,15 +128,8 @@ bool FTBDummyGrabNoticeTest::RunTest(const FString&)
 	Decoration->SetActorLocation(Center);
 	Decoration->Tags.Add(TB::DecorativeToyTag);
 	ON_SCOPE_EXIT { Decoration->Destroy(); };
-	auto PressInteract = [&] {
-		World->Tick(LEVELTICK_TimeOnly, .2f);
-		Human->RequestInteract();
-		Human->ReleaseInteract();
-	};
 	const FString Expected = TBText::String(TEXT("Notice.DummyToy"));
-	PC->Notice.Reset();
-	PressInteract();
-	TestEqual(TEXT("Trying to grab a decorative doll gives feedback"), TBText::TranslateNotice(PC->Notice), Expected);
+	CheckDecorationActions(*this, *Human, *PC, Center);
 	Decoration->SetActorLocation(Eye + FVector(-200, 0, 0));
 
 	auto* Decoy = World->SpawnActor<ATBDecoyToy>(Center - FVector(0, 0, 12), FRotator::ZeroRotator);
@@ -110,7 +139,7 @@ bool FTBDummyGrabNoticeTest::RunTest(const FString&)
 	{
 		PC->Notice.Reset();
 		Decoy->bWalking = bWalking;
-		PressInteract();
+		PressGrab(*Human);
 		TestEqual(TEXT("A decoy gives feedback whether moving or at rest"), TBText::TranslateNotice(PC->Notice), Expected);
 		TestFalse(TEXT("The human leaves the decoy stopped"), Decoy->bWalking);
 	}
@@ -121,7 +150,7 @@ bool FTBDummyGrabNoticeTest::RunTest(const FString&)
 	TestTrue(TEXT("Off-axis carryable dummy beats the centered walking decoy"), TB::FindInteractionTarget(Human).Actor == Dummy);
 	Decoration->SetActorLocation(Center);
 	Decoy->SetActorLocation(Eye + FVector(-200, 0, 0));
-	PressInteract();
+	PressGrab(*Human);
 	TestTrue(TEXT("Off-axis carryable dummy beats the centered decoration"), Human->CarriedDummy == Dummy);
 	PC->PlayerTick(0.f);
 	TestTrue(TEXT("A successful grab clears the previous wrong-toy notice"), PC->Notice.IsEmpty());
