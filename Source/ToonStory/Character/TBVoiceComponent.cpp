@@ -177,7 +177,8 @@ void UTBVoiceComponent::UpdateVoice()
 	// 収納部屋は箱から離れた別室なので、中と外の間の声は箱越しに聞かせる。
 	const bool bSpeakerBoxed = Speaker->ToyState == ETBToyState::Boxed;
 	const bool bListenerBoxed = Listener && Listener->ToyState == ETBToyState::Boxed;
-	const ATBBox* WallBox = bSpeakerBoxed != bListenerBoxed ? FindBox() : nullptr;
+	// 結果画面では箱に入ったままでも、こもらせずに全員へ届ける。
+	const ATBBox* WallBox = !bEveryone && bSpeakerBoxed != bListenerBoxed ? FindBox() : nullptr;
 	const bool bIntoBox = WallBox && bListenerBoxed;
 	if (bIntoBox && !Mirror)
 	{
