@@ -3,11 +3,20 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Containers/ArrayView.h"
 #include "GamePlay/TBAchievementTypes.h"
 #include "TBRoundAchievements.generated.h"
 
 class ATBGameState;
+class ATBCharacter;
 class ATBPlayerState;
+
+namespace TBAchievementRules
+{
+	bool IsUnlockBatteryPickup(bool bVehicleUnlocked, int32 TeamTotal, int32 PersonalTotal, int32 Required);
+	TArray<ETBAchievement> WinSpecials(ETBTeam Team, int32 TeamBatteries, int32 PersonalBatteries,
+	                                  bool bEscapePhase, bool bFroze, int32 Taunts, bool bCollectedAllUnlockBatteries);
+}
 
 UCLASS()
 class UTBRoundAchievements : public UActorComponent
@@ -22,6 +31,7 @@ public:
 	void OnBatteryPickedUp(ATBPlayerState* Player, int32 TeamTotal, int32 Required);
 	void OnVehicleUnlocked();
 	void OnMomArrived(const ATBGameState& Match);
+	void OnMirrorFreeze(ATBCharacter* Toy, TArrayView<ATBCharacter* const> Humans);
 	void Award(ATBPlayerState* Player, ETBAchievement Achievement);
 	void FinishRound(const ATBGameState& Match, bool bAborted);
 

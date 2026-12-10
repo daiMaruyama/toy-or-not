@@ -12,7 +12,7 @@ struct FTBWinMilestone
 {
 	GENERATED_BODY()
 
-	// None = both teams combined.
+	// None は両陣営の勝利数の合計。
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Achievements")
 	ETBTeam Team = ETBTeam::None;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Achievements", meta=(ClampMin="1"))
@@ -44,11 +44,7 @@ class TOONSTORY_API UTBAchievementSettings : public UDeveloperSettings
 	GENERATED_BODY()
 
 public:
-	// Gate Steam writes until the achievement and stat API names have been published.
+	// Steamworks に実績と統計を公開してから書き込みを有効にする。
 	UPROPERTY(Config, EditAnywhere, Category="Steam")
 	bool bEnableSteamWrites = false;
-	UPROPERTY(Config, EditAnywhere, Category="Steam", meta=(ClampMin="1"))
-	int32 SteamAppId = 5582500;
-	UPROPERTY(Config, EditAnywhere, Category="Steam")
-	TSoftObjectPtr<UTBAchievementData> Data;
 };

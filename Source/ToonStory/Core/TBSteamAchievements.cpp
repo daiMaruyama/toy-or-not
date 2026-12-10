@@ -2,8 +2,10 @@
 
 #include "Core/TBSteamAchievements.h"
 #include "Data/TBAchievementData.h"
+#include "Data/TBDataSettings.h"
 #include "Async/Async.h"
 #include "Containers/Ticker.h"
+#include "Misc/ConfigCacheIni.h"
 #include "OnlineSubsystem.h"
 
 #if WITH_TB_STEAM
@@ -13,15 +15,14 @@ THIRD_PARTY_INCLUDES_END
 
 struct FTBSteamStatsListener
 {
-	explicit FTBSteamStatsListener(UTBSteamAchievements* InOwner) : Owner(InOwner)
+	explicit FTBSteamStatsListener(UTBSteamAchievements* InOwner, AppId_t InAppId) : Owner(InOwner), AppId(InAppId)
 	{
 		Stored.Register(this, &FTBSteamStatsListener::OnStored);
 	}
 
 	void OnStored(UserStatsStored_t* Result)
 	{
-		const auto* Settings = GetDefault<UTBAchievementSettings>();
-		if (!Result || CGameID(Result->m_nGameID).AppID() != static_cast<AppId_t>(Settings->SteamAppId)) return;
+		if (!Result || CGameID(Result->m_nGameID).AppID() != AppId) return;
 		const bool bSuccess = Result->m_eResult == k_EResultOK;
 		AsyncTask(ENamedThreads::GameThread, [Subsystem = Owner, bSuccess]
 		{
@@ -30,6 +31,7 @@ struct FTBSteamStatsListener
 	}
 
 	TWeakObjectPtr<UTBSteamAchievements> Owner;
+	const AppId_t AppId;
 	CCallbackManual<FTBSteamStatsListener, UserStatsStored_t> Stored;
 };
 #endif
@@ -38,21 +40,14 @@ void UTBSteamAchievements::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 #if WITH_TB_STEAM
-	const auto* Settings = GetDefault<UTBAchievementSettings>();
-	if (Settings->bEnableSteamWrites)
+	if (!GetDefault<UTBAchievementSettings>()->bEnableSteamWrites || !UTBDataSettings::GetAchievementData()) return;
+	if (!GConfig->GetInt(TEXT("OnlineSubsystemSteam"), TEXT("SteamDevAppId"), ConfiguredAppId, GEngineIni) ||
+	    ConfiguredAppId <= 0)
 	{
-		Data = Settings->Data.LoadSynchronous();
-		if (!Data)
-		{
-			if (!Settings->Data.IsNull())
-			{
-				UE_LOG(LogTemp, Warning, TEXT("Steam achievement DataAsset could not be loaded."));
-				return;
-			}
-			Data = NewObject<UTBAchievementData>(this);
-		}
-		TickHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UTBSteamAchievements::Tick), 15.f);
+		UE_LOG(LogTemp, Warning, TEXT("SteamDevAppId が未設定または無効のため、Steam実績の書き込みを無効にしました。"));
+		return;
 	}
+	TickHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UTBSteamAchievements::Tick), 15.f);
 #endif
 }
 
@@ -66,7 +61,9 @@ void UTBSteamAchievements::Deinitialize()
 void UTBSteamAchievements::Enqueue(const FTBAchievementGrant& Grant)
 {
 #if WITH_TB_STEAM
-	if (!Data || !Grant.Id.IsValid() || Received.Contains(Grant.Id)) return;
+	if (!TickHandle.IsValid() || !Grant.Id.IsValid() || Received.Contains(Grant.Id)) return;
+	const auto* Data = UTBDataSettings::GetAchievementData();
+	if (!Data) return;
 	const auto* Online = IOnlineSubsystem::Get();
 	if (!Online || Online->GetSubsystemName() != FName(TEXT("STEAM")) || !SteamUser()) return;
 	const CSteamID User = SteamUser()->GetSteamID();
@@ -86,12 +83,13 @@ void UTBSteamAchievements::Enqueue(const FTBAchievementGrant& Grant)
 bool UTBSteamAchievements::Tick(float DeltaSeconds)
 {
 #if WITH_TB_STEAM
-	if (bInFlight || !Data) return true;
+	if (bInFlight) return true;
+	const auto* Data = UTBDataSettings::GetAchievementData();
+	if (!Data) return true;
 	const auto* Online = IOnlineSubsystem::Get();
-	const auto* Settings = GetDefault<UTBAchievementSettings>();
 	if (!Online || Online->GetSubsystemName() != FName(TEXT("STEAM")) || !SteamUser() ||
 	    SteamUser()->GetSteamID().ConvertToUint64() != AccountId || !SteamUser()->BLoggedOn() ||
-	    !SteamUtils() || SteamUtils()->GetAppID() != static_cast<AppId_t>(Settings->SteamAppId))
+	    !SteamUtils() || SteamUtils()->GetAppID() != static_cast<AppId_t>(ConfiguredAppId))
 		return true;
 	auto* Stats = SteamUserStats();
 	if (!Stats) return true;
@@ -122,7 +120,7 @@ bool UTBSteamAchievements::Tick(float DeltaSeconds)
 			}
 		}
 	}
-	// Validate the whole batch before touching Steam's in-memory state.
+	// Steamのメモリ内の記録を更新する前に、送信する実績がすべて利用できるか確かめる。
 	for (const FString& Name : Sending.Unlocks)
 	{
 		bool bUnlocked = false;
@@ -140,7 +138,7 @@ bool UTBSteamAchievements::Tick(float DeltaSeconds)
 	{
 		if (!Stats->SetAchievement(TCHAR_TO_UTF8(*Name))) return true;
 	}
-	if (!Listener) Listener = MakeShared<FTBSteamStatsListener>(this);
+	if (!Listener) Listener = MakeShared<FTBSteamStatsListener>(this, static_cast<AppId_t>(ConfiguredAppId));
 	bInFlight = Stats->StoreStats();
 #endif
 	return true;

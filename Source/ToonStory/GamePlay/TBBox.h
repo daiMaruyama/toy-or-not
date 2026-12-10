@@ -37,11 +37,11 @@ public:
 	// 見える木箱とは独立した、従来の収納先の部屋。
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	TObjectPtr<USceneComponent> StorageRoom;
-	// Collision geometry owns the room bounds; escape validation must not duplicate its dimensions.
+	// 部屋の範囲はコリジョンで決まる。脱出判定側に同じ寸法を持たせない。
 	FBox StorageRoomBounds() const;
-	// Number of player-controlled or NPC toys freed; dummy items are excluded.
+	// 救出したプレイヤーとNPCのおもちゃの数。ダミーは含めない。
 	int32 ReleasePrisoners();
-	// Generation zero is reserved for the existing server-side team rescue path.
+	// 世代番号0は、既存のサーバー側のチーム救助で使う。
 	bool ReleasePrisoner(ATBCharacter* Toy, uint32 Generation, const TArray<FTransform>& Exits, bool bNotify = true);
 	uint32 CaptureGeneration(const ATBCharacter* Toy) const;
 	void ResetCaptivity();

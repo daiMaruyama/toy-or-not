@@ -49,7 +49,6 @@ public:
 	void Finish(ETBWinner Winner, const FString& Why, bool bAbort = false, ETBResultStyle Style = ETBResultStyle::None);
 	bool Watched(ATBCharacter* Toy, ATBCharacter* Human) const;
 	// Seenは視界に入っている、Gazedは凝視の範囲に入っている。
-	void Observe(ATBCharacter* Toy, ATBCharacter* Human, bool& bSeen, bool& bGazed, bool* bMirrorOnlyGaze = nullptr) const;
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UTBRoundAchievements> RoundAchievements;
 	UPROPERTY()

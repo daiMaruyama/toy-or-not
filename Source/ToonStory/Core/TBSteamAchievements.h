@@ -7,10 +7,9 @@
 #include "GamePlay/TBAchievementTypes.h"
 #include "TBSteamAchievements.generated.h"
 
-class UTBAchievementData;
 struct FTBSteamStatsListener;
 
-/** Local account only. Keep pending progress across map travel. */
+/** この端末のSteamアカウントにだけ記録する。マップを移動しても送信待ちの記録を保持する。 */
 UCLASS()
 class UTBSteamAchievements : public UGameInstanceSubsystem
 {
@@ -40,8 +39,7 @@ private:
 	bool bInFlight = false;
 	bool bHasBatch = false;
 	uint64 AccountId = 0;
-	UPROPERTY(Transient)
-	TObjectPtr<UTBAchievementData> Data;
+	int32 ConfiguredAppId = 0;
 	TSharedPtr<FTBSteamStatsListener> Listener;
 	FTSTicker::FDelegateHandle TickHandle;
 };

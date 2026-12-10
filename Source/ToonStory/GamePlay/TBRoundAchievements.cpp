@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "GamePlay/TBRoundAchievements.h"
+#include "Character/TBCharacter.h"
 #include "Core/TBController.h"
 #include "Core/TBGameMode.h"
 #include "Core/TBGameState.h"
 #include "Core/TBPlayerState.h"
 #include "Engine/World.h"
+#include "GamePlay/TBToyObservation.h"
 
 namespace
 {
@@ -15,6 +17,30 @@ namespace
 		    (Player->Team == ETBTeam::Human || Player->Team == ETBTeam::Toy)
 		    ? Cast<ATBController>(Player->GetOwner()) : nullptr;
 	}
+}
+
+bool TBAchievementRules::IsUnlockBatteryPickup(bool bVehicleUnlocked, int32 TeamTotal, int32 PersonalTotal, int32 Required)
+{
+	return !bVehicleUnlocked && Required > 0 && TeamTotal == Required && PersonalTotal == Required;
+}
+
+TArray<ETBAchievement> TBAchievementRules::WinSpecials(ETBTeam Team, int32 TeamBatteries, int32 PersonalBatteries,
+                                                    bool bEscapePhase, bool bFroze, int32 Taunts, bool bCollectedAllUnlockBatteries)
+{
+	TArray<ETBAchievement> Specials;
+	if (Team == ETBTeam::Human)
+	{
+		if (TeamBatteries == 0) Specials.Add(ETBAchievement::NoBatteryHumanWin);
+		if (bEscapePhase) Specials.Add(ETBAchievement::HumanWonAfterEscapePhase);
+	}
+	else if (Team == ETBTeam::Toy)
+	{
+		if (!bFroze) Specials.Add(ETBAchievement::NoFreezeWin);
+		if (Taunts >= 100) Specials.Add(ETBAchievement::Taunt100Win);
+		if (PersonalBatteries == 0) Specials.Add(ETBAchievement::NoPersonalBatteryWin);
+		if (bCollectedAllUnlockBatteries) Specials.Add(ETBAchievement::AllUnlockBatteriesWin);
+	}
+	return Specials;
 }
 
 UTBRoundAchievements* UTBRoundAchievements::Find(const UWorld* World)
@@ -40,16 +66,16 @@ void UTBRoundAchievements::OnTaunt(ATBPlayerState* Player)
 {
 	if (!bRoundActive || !Recipient(Player)) return;
 	auto& Facts = Players.FindOrAdd(Player);
-	// The threshold is the only use of the count.
+	// 100回に達したかだけを使うので、それ以上は数えない。
 	Facts.Taunts = FMath::Min(Facts.Taunts + 1, 100);
 	Award(Player, ETBAchievement::Taunted);
 }
 
 void UTBRoundAchievements::OnBatteryPickedUp(ATBPlayerState* Player, int32 TeamTotal, int32 Required)
 {
-	// Snapshot the actual threshold pickup, even if more batteries are picked up before the next GameMode tick.
-	if (bRoundActive && !bVehicleUnlocked && Required > 0 && TeamTotal == Required && Recipient(Player) &&
-	    Player->Items == Required)
+	// 次のフレームまでに追加で拾われても、必要数に達した瞬間の回収者を記録する。
+	if (bRoundActive && Recipient(Player) &&
+	    TBAchievementRules::IsUnlockBatteryPickup(bVehicleUnlocked, TeamTotal, Player->Items, Required))
 	{
 		AllUnlockBatteriesPlayer = Player;
 	}
@@ -64,6 +90,20 @@ void UTBRoundAchievements::OnMomArrived(const ATBGameState& Match)
 {
 	for (APlayerState* Player : Match.PlayerArray)
 		Award(Cast<ATBPlayerState>(Player), ETBAchievement::MomArrived);
+}
+
+void UTBRoundAchievements::OnMirrorFreeze(ATBCharacter* Toy, TArrayView<ATBCharacter* const> Humans)
+{
+	if (!bRoundActive) return;
+	TArray<ATBPlayerState*, TInlineAllocator<4>> MirrorObservers;
+	for (auto* Human : Humans)
+	{
+		if (!Toy->CanBeFrozenBy(Human)) continue;
+		const auto Source = TB::ClassifyToyGaze(Toy, Human);
+		if (Source == TB::EToyGazeSource::Direct) return;
+		if (Source == TB::EToyGazeSource::Mirror) MirrorObservers.Add(Human->TBPS());
+	}
+	for (auto* Observer : MirrorObservers) Award(Observer, ETBAchievement::MirrorFreeze);
 }
 
 void UTBRoundAchievements::Award(ATBPlayerState* Player, ETBAchievement Achievement)
@@ -93,19 +133,9 @@ void UTBRoundAchievements::FinishRound(const ATBGameState& Match, bool bAborted)
 		FTBAchievementGrant Grant;
 		Grant.Id = FGuid::NewGuid();
 		Grant.WinningTeam = Player->Team;
-		if (Player->Team == ETBTeam::Human)
-		{
-			if (Match.Collected == 0) Grant.Specials.Add(ETBAchievement::NoBatteryHumanWin);
-			if (Match.bEscapePhase) Grant.Specials.Add(ETBAchievement::HumanWonAfterEscapePhase);
-		}
-		else
-		{
-			if (!Facts || !Facts->bFroze) Grant.Specials.Add(ETBAchievement::NoFreezeWin);
-			if (Facts && Facts->Taunts >= 100) Grant.Specials.Add(ETBAchievement::Taunt100Win);
-			if (Player->Items == 0) Grant.Specials.Add(ETBAchievement::NoPersonalBatteryWin);
-			if (bVehicleUnlocked && AllUnlockBatteriesPlayer.Get() == Player)
-				Grant.Specials.Add(ETBAchievement::AllUnlockBatteriesWin);
-		}
+		Grant.Specials = TBAchievementRules::WinSpecials(Player->Team, Match.Collected, Player->Items,
+		    Match.bEscapePhase, Facts && Facts->bFroze, Facts ? Facts->Taunts : 0,
+		    bVehicleUnlocked && AllUnlockBatteriesPlayer.Get() == Player);
 		Controller->ClientRecordAchievements(Grant);
 	}
 }

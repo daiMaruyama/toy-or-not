@@ -1,14 +1,13 @@
 # Steam実績
 
-[実績一覧（Notion）](https://app.notion.com/p/419c02ee3d45800e9c99ef2f6ab0d1e6?v=419c02ee3d45805e9927000c415e4f9b)
-
 試合中の条件はホストが判定し、対象のプレイヤー本人に結果を送ります。受け取ったクライアントは、そのSteamアカウントの実績と統計だけを書き込みます。NPCを含む試合も対象です。NPCと観戦者には送りません。中止試合は勝利に加算しません。
 
 ## Steamworks側の準備
 
 1. アプリに INT 型の `human_wins` と `toy_wins` を登録します。初期値は0、クライアントが更新できる設定にします。
 2. 次のAPI名で実績を登録し、Steamworksの変更を公開します。事前検証では開発者専用セットを使います。すでに別名で登録している場合は、`Content/Data/DA_TBAchievements` を `TBAchievementData` 型で作り、統計名と実績名を実名に置き換えます。
-3. Project Settingsの **Steam Achievements** で必要ならDataAssetを指定し、App IDを確認して **Enable Steam Writes** をオンにします。既定はオフです。DataAssetを指定しなければ下記の名前を使います。
+3. DataAssetを使う場合は、Project Settingsの **Toon Story Data** にある **Steam実績** から指定します。未指定の場合は下記の名前を使います。
+4. `DefaultEngine.ini` の `[OnlineSubsystemSteam]` で `SteamDevAppId` を確認し、Project Settingsの **Steam Achievements** で **Enable Steam Writes** をオンにします。既定はオフです。
 
 勝利系は `ACH_WIN_1`、`ACH_HUMAN_WIN_1`、`ACH_TOY_WIN_1` をそれぞれ1／10／50／100回分登録します。通算は両陣営の勝利数を合算します。Steamworks側の自動解除設定は不要です。
 
