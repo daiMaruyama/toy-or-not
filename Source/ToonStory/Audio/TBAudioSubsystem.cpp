@@ -207,9 +207,7 @@ void UTBAudioSubsystem::Tick(float DeltaTime)
 		if (Next == ETBMusicState::Results && bSawPlaying && !bResultCuePlayed && Player &&
 		    Player->Team != ETBTeam::None && State->Winner != ETBWinner::None)
 		{
-			const bool Won = (Player->Team == ETBTeam::Human && State->Winner == ETBWinner::Humans) ||
-			                 (Player->Team == ETBTeam::Toy && State->Winner == ETBWinner::Toys &&
-			                  (!State->bVehicleEscapeResult || State->EscapedInVehicle(Player)));
+			const bool Won = State->DidPlayerWin(Player);
 			const ETBSoundEvent ResultEvent = Won ? ETBSoundEvent::Victory : ETBSoundEvent::Defeat;
 			PlaySoundEvent(ResultEvent);
 			const FTBAudioClip* ResultClip = SoundClips.Find(ResultEvent);

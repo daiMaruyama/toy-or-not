@@ -108,6 +108,7 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	TArray<TObjectPtr<APlayerState>> EscapedPlayers;
 	bool EscapedInVehicle(const APlayerState* Player) const;
+	bool DidPlayerWin(const class ATBPlayerState* Player) const;
 	// リザルトへの切り替え演出。決着の時刻から各PCが同じ流れを再生する。
 	UPROPERTY(Replicated, BlueprintReadOnly)
 	ETBResultStyle ResultStyle = ETBResultStyle::None;

@@ -51,6 +51,20 @@ const UTBConfigData& UTBDataSettings::GetConfigData()
 	return LoadOrDefault(Settings->ConfigData, Settings->LoadedConfigData, Settings->bTriedConfigData);
 }
 
+const UTBAchievementData* UTBDataSettings::GetAchievementData()
+{
+	auto* Settings = GetMutableDefault<UTBDataSettings>();
+	if (Settings->AchievementData.IsNull()) return GetDefault<UTBAchievementData>();
+	if (!Settings->bTriedAchievementData)
+	{
+		Settings->bTriedAchievementData = true;
+		Settings->LoadedAchievementData.Reset(Settings->AchievementData.LoadSynchronous());
+		if (!Settings->LoadedAchievementData)
+			UE_LOG(LogTemp, Warning, TEXT("[ToonStoryData] Steam実績データを読み込めません: %s"), *Settings->AchievementData.ToString());
+	}
+	return Settings->LoadedAchievementData.Get();
+}
+
 const UTBRuleData& TB::Rules()
 {
 	return UTBDataSettings::GetRuleData();
@@ -80,6 +94,8 @@ void UTBDataSettings::PostEditChangeProperty(FPropertyChangedEvent& Event)
 	LoadedCharacterData.Reset();
 	LoadedPresentationData.Reset();
 	LoadedConfigData.Reset();
+	LoadedAchievementData.Reset();
 	bTriedRuleData = bTriedCharacterData = bTriedPresentationData = bTriedConfigData = false;
+	bTriedAchievementData = false;
 }
 #endif

@@ -80,6 +80,7 @@ private:
 	{
 		FSavedCVar MaxFPS;
 		FSavedCVar VSync;
+		FSavedCVar SecondaryScreenPercentage;
 		bool bSmoothFrameRate = false;
 		FIntPoint Resolution = FIntPoint::ZeroValue;
 		int32 WindowMode = 0;

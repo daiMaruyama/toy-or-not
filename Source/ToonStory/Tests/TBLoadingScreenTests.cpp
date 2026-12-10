@@ -236,7 +236,8 @@ namespace
 				if (!Test->TestTrue(TEXT("The transition curtain renders"), FSlateApplication::Get().TakeScreenshot(Screen.ToSharedRef(), Pixels, Size) && !Pixels.IsEmpty())) return true;
 				if (bCheckDeparture)
 				{
-					for (const int32 Y : {2, Size.Y / 2, Size.Y - 3})
+					// 裾は金の房なので、その少し上の布で確かめる。
+					for (const int32 Y : {2, Size.Y / 2, Size.Y * 9 / 10})
 						for (const int32 X : {2, Size.X / 2, Size.X - 3})
 						{
 							const FColor Cloth = Pixels[Y * Size.X + X];
@@ -261,9 +262,9 @@ namespace
 						}
 						return float(Red) / Count;
 					};
-					// 幕は来た左へ戻って開くので、右から先に映像が見える。
-					Test->TestTrue(TEXT("The film is visible on the right while the opening cloth still covers the left"),
-						ClothFraction(Size.X * 19 / 20) < .9f && ClothFraction(Size.X / 10) > .95f);
+					// 幕は両側へ開くので、真ん中から先に映像が見える。
+					Test->TestTrue(TEXT("The film is visible in the center while the opening cloth still covers both sides"),
+						ClothFraction(Size.X / 2) < .9f && ClothFraction(Size.X / 10) > .95f && ClothFraction(Size.X * 9 / 10) > .95f);
 					TArray64<uint8> PNG;
 					FImageUtils::PNGCompressImageArray(Size.X, Size.Y, Pixels, PNG);
 					const FString Folder = FPaths::ProjectSavedDir() / TEXT("UIRefresh/LoadingFilm") / TBText::GetLanguage();
@@ -273,7 +274,8 @@ namespace
 					return false;
 				}
 				int32 RedSamples = 0, Samples = 0, Lightest = 0, Darkest = 255;
-				for (int32 X = Size.X / 8; X < Size.X / 2; X += 4)
+				// 閉じかけの左の布。裾が遅れても覆っている、左の端寄りで確かめる。
+				for (int32 X = Size.X / 16; X < Size.X / 5; X += 4)
 				{
 					const FColor Color = Pixels[Size.Y / 2 * Size.X + X];
 					RedSamples += Color.R > 1.7f * Color.G && Color.R > 1.4f * Color.B;

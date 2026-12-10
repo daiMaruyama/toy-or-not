@@ -10,6 +10,10 @@ Build/*
 Build/*/**
 !Build/*/PakBlacklist*.txt
 !Build/**/*.ico
+# Mac版のRetina対応とマイクの許可
+!Build/Mac/Resources/
+!Build/Mac/Resources/Info.Template.plist
+!Build/Mac/Resources/Sandbox.Server.entitlements
 
 # Plugin content
 Plugins/**/Content/

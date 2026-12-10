@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "GamePlay/Items/TBMirror.h"
+#include "GamePlay/TBToyObservation.h"
 #include "GamePlay/TBRoomLighting.h"
 #include "Data/TBMirrorData.h"
 #include "Data/TBRuleData.h"
@@ -96,6 +97,8 @@ bool FTBMirrorGazeTest::RunTest(const FString&)
 	Mode->EvaluateGaze(.3f); TestFalse(TEXT("Reflection alone does not freeze"),Toy->TBPS()->bFrozen);
 	TestEqual(TEXT("Reflected toy is seen"),Toy->TBPS()->GazeState,ETBGazeState::Seen);
 	Human->SetGazeRequested(true);
+	TestEqual(TEXT("Visible reflection is classified as mirror gaze"),
+	    TB::ClassifyToyGaze(Toy,Human),TB::EToyGazeSource::Mirror);
 	Mode->EvaluateGaze(.3f); TestTrue(TEXT("Server freezes gazed reflected toy"),Toy->TBPS()->bFrozen);
 	Blocker->SetActorLocation(FVector(100,-40,10000));
 	TestFalse(TEXT("Observer to mirror obstruction"),Mode->Watched(Toy,Human));
@@ -103,6 +106,9 @@ bool FTBMirrorGazeTest::RunTest(const FString&)
 	Blocker->SetActorLocation(FVector(100,40,10000));
 	TestFalse(TEXT("Mirror to toy obstruction"),Mode->Watched(Toy,Human));
 	Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HumanPC->SetControlRotation((Toy->GetActorLocation()-Human->GetPawnViewLocation()).Rotation());
+	TestEqual(TEXT("Clear sight aimed at the toy is classified as direct gaze"),
+	    TB::ClassifyToyGaze(Toy,Human),TB::EToyGazeSource::Direct);
 	HumanPC->SetControlRotation(FRotator::ZeroRotator);
 	TestFalse(TEXT("Mirror behind observer does not freeze"),Mode->Watched(Toy,Human));
 	HumanPC->SetControlRotation((Mirror->GetActorLocation()-Human->GetPawnViewLocation()).Rotation());
@@ -150,7 +156,7 @@ bool FTBMirrorGazeTest::RunTest(const FString&)
 		AI->OverlookChance=0; AI->RecognitionSeconds=0; AI->Tick(.4f); AI->UpdateControlRotation(.016f);
 		TestTrue(TEXT("NPC tracks the discovered reflected toy"),AI->IsTracking(Toy));
 		TestTrue(TEXT("NPC looks at reflection and freezes toy"),Mode->Watched(Toy,Human));
-		bool bSeen=false,bGazed=false; Mode->Observe(Toy,Human,bSeen,bGazed);
+		bool bSeen=false,bGazed=false; TB::ObserveToy(Toy,Human,bSeen,bGazed);
 		TestTrue(TEXT("NPC tracking the reflection counts as gazing"),bSeen && bGazed);
 		// 中心は鏡面の外、上半身だけが映る小さな鏡でも追跡を維持する。
 		FVector BoundsOrigin,BoundsExtent; Toy->GetActorBounds(true,BoundsOrigin,BoundsExtent);

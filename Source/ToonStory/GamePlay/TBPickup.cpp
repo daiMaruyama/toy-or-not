@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBPickup.h"
+#include "GamePlay/TBRoundAchievements.h"
 #include "Audio/TBAudioEvents.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameState.h"
@@ -176,6 +177,8 @@ bool ATBPickup::Take(ATBCharacter* ToyCharacter)
 	ForceNetUpdate();
 	++MatchInfo->Collected;
 	++ToyCharacter->TBPS()->Items;
+	if (auto* Achievements = UTBRoundAchievements::Find(GetWorld()))
+		Achievements->OnBatteryPickedUp(ToyCharacter->TBPS(), MatchInfo->Collected, MatchInfo->Settings.RequiredItems);
 	if (MatchInfo->Settings.RequiredItems - MatchInfo->Collected == 1)
 		UTBAudioEvents::Emit(this, ETBSoundEvent::BatteryLast, ToyCharacter->TBPS(), GetActorLocation());
 	UTBAudioEvents::Emit(this, ETBSoundEvent::Pickup, ToyCharacter->TBPS(), GetActorLocation());

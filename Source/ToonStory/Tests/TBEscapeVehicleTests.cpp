@@ -194,6 +194,8 @@ bool FTBEscapeVehicleTest::RunTest(const FString& ExitType)
 	TestFalse(TEXT("Toy left behind is not recorded as escaped"), Match->EscapedInVehicle(Info));
 	TestTrue(TEXT("Vehicle escape result is recorded"), Match->bVehicleEscapeResult);
 	TestEqual(TEXT("Reaching exit ends the match for toys"), Match->Winner, ETBWinner::Toys);
+	TestTrue(TEXT("Escaped toy has a personal win"), Match->DidPlayerWin(Passenger->TBPS()));
+	TestFalse(TEXT("Toy left behind has no personal win"), Match->DidPlayerWin(Info));
 	// 同じマップで次の試合をするときは、置いた位置に戻って空になる。
 	Car->ResetRound();
 	TestTrue(TEXT("Vehicle returns to where it was placed"), Car->GetActorLocation().Equals(FVector(10000, 10000, 10000), 1.f));
