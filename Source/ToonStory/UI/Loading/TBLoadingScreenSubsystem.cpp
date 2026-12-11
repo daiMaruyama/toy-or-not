@@ -158,6 +158,46 @@ void UTBLoadingScreenSubsystem::ReleaseArrivalPreload()
 	LightFrames = 0;
 }
 
+// 描かない間も、見ている場所はテクスチャの読み込みに伝わる。
+void UTBLoadingScreenSubsystem::HideWorld()
+{
+	UGameViewportClient* Viewport = GetGameInstance()->GetGameViewportClient();
+	if (!Viewport) return;
+	Viewport->bDisableWorldRendering = true;
+	HiddenWorldViewport = Viewport;
+	WorldClosedFrame = 0;
+	bWorldHolding = false;
+}
+
+void UTBLoadingScreenSubsystem::ShowWorld()
+{
+	if (HiddenWorldViewport.IsValid()) HiddenWorldViewport->bDisableWorldRendering = false;
+	HiddenWorldViewport.Reset();
+}
+
+// 閉じた幕の裏でワールドを描きはじめる。最初の重い描画が済むまで、出口の幕は開かない。
+void UTBLoadingScreenSubsystem::BeginWorldBehindCurtain()
+{
+	if (!HiddenWorldViewport.IsValid()) return;
+	ShowWorld();
+	bWorldHolding = true;
+	WorldHeavyEndedAt = 0.;
+	WorldLightFrames = 0;
+}
+
+bool UTBLoadingScreenSubsystem::UpdateWorldHold(double Now, float DeltaTime)
+{
+	if (HiddenWorldViewport.IsValid()) return true;
+	if (!bWorldHolding) return false;
+	// 重くないフレームが3回続いたら開く。重いフレームが来たら、最初の1回が終わってから最長1秒（あとの重いフレームでは延ばさない）。
+	// 長いフレームのあとでも飛ばないよう、やめるフレームも閉じきった位置に置く。
+	const bool bHeavy = DeltaTime >= .1f;
+	WorldLightFrames = bHeavy ? 0 : WorldLightFrames + 1;
+	if (bHeavy && WorldHeavyEndedAt <= 0.) WorldHeavyEndedAt = Now;
+	if (WorldLightFrames >= 3 || (WorldHeavyEndedAt > 0. && Now - WorldHeavyEndedAt >= 1.)) bWorldHolding = false;
+	return true;
+}
+
 bool UTBLoadingScreenSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
 	return !CastChecked<UGameInstance>(Outer)->IsDedicatedServerInstance() && GetDefault<UTBLoadingScreenSettings>()->bEnabled;
@@ -259,6 +299,7 @@ void UTBLoadingScreenSubsystem::PreLoadMap(const FWorldContext& Context, const F
 		}
 		return;
 	}
+	HideWorld();
 	MovieScreen = SNew(STBLoadingScreen).Backdrop(ETBLoadingBackdrop::NativeMovie).Edition(FilmEdition).Poster(FilmPosters[FilmEdition]);
 	if (Screen) MovieScreen->ContinueFrom(*Screen);
 	MovieScreen->FinishDeparture(GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds);
@@ -313,11 +354,11 @@ void UTBLoadingScreenSubsystem::PostLoadMap(UWorld* World)
 		if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>()) Gate->Hold();
 		ClosedSeenFrame = 0;
 		LightFrames = 0;
-		// 準備が早く終わっても、動画が見えはじめてから2秒は流す。
+		// 準備が早く終わっても、出発の幕が開いてアヒルが見えはじめてから2秒は流す。
 		constexpr double JoinFilmSeconds = 2.;
-		ArrivalCloseAt = FMath::Max(LoadedAt, (NativeFilmStartedAt > 0. ? NativeFilmStartedAt : LoadedAt) + JoinFilmSeconds);
-		MovieScreen->BeginArrivalClose(ArrivalCloseAt);
-		if (Screen) Screen->BeginArrivalClose(ArrivalCloseAt);
+		ArrivalCloseAt = LoadedAt;
+		MovieScreen->BeginArrivalClose(ArrivalCloseAt, JoinFilmSeconds);
+		if (Screen) Screen->BeginArrivalClose(ArrivalCloseAt, JoinFilmSeconds);
 	}
 }
 
@@ -387,6 +428,8 @@ void UTBLoadingScreenSubsystem::RemoveOverlay()
 	// Keep this game's decoder and render resource alive across world teardown, and pause while hidden.
 	if (Screen) Screen->SetMovieVisible(false);
 	ReleaseArrivalPreload();
+	ShowWorld();
+	bWorldHolding = false;
 	ArrivalCloseAt = 0.;
 	LabelReturning = -1;
 }
@@ -448,14 +491,17 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	if (PendingDeparture.IsBound())
 	{
 		ShowOverlay();
+		// マップを読み直す移動は、閉じた幕を出したまま出発し、裏で動画を起動してから開く。起動の止まりを幕で隠す。
+		const bool bNativeTravel = !bTravelSeamless && bHadWorld && !GIsEditor && IsMoviePlayerEnabled();
 		if (Screen && Screen->IsHoldingDeparture())
 		{
 			if (!Screen->HasPaintedClosed() && Now - TravelShownAt < Settings->FadeInSeconds * .5 + .25) return;
 			Screen->FinishDeparture(Settings->FadeInSeconds);
+			if (bNativeTravel) Screen->HoldUntilSteady();
 		}
-		// Reveal the film in the old viewport before a blocking load can interrupt the motion.
+		// それ以外は、読み込みで動きが止まる前に、今の画面で開いておく。
 		// An invisible window may stop painting, but must still be able to join or leave a room.
-		if (Screen && Screen->GetFilmReveal() < 1.f &&
+		if (!bNativeTravel && Screen && Screen->GetFilmReveal() < 1.f &&
 		    Now - FMath::Max(TravelShownAt, Screen->GetLastRevealPaint()) < Settings->FadeInSeconds + 1.) return;
 		FSimpleDelegate Travel = MoveTemp(PendingDeparture);
 		if (TravelFromWorld.Get() == World) Travel.ExecuteIfBound();
@@ -498,6 +544,7 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 		{
 			Screen->ContinueFilmReveal(*MovieScreen);
 			Screen->ContinueArrivalClose(*MovieScreen);
+			Screen->ContinueSteadyHold(*MovieScreen);
 			Screen->SetMovieVisible(true, NativeFilmStartedAt);
 			NativeFilmStartedAt = 0.;
 			MovieScreen.Reset();
@@ -514,14 +561,17 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	// 試合中は隠れる時間や入口の演出が進んでいるので、待たずに明ける。
 	// マップを読み直して着いたときは、部屋にいる全員のキャラがそろい、その最初の重い描画が閉じた幕の裏で
 	// 済むまで待ち、幕は一度だけ開く（開きはじめたら、キャラが遅れて届いても閉じ直さない）。
-	// 着いたときの幕が閉じきって画面に出たら（描いた次のフレーム）、止めていた見た目とマイクを始めてよい。
+	// 着いたときの幕が閉じきって画面に出たら（描いた次のフレーム）、裏でワールドを描きはじめ、止めていた見た目とマイクを始めてよい。
 	// 部屋に入るとき以外（試合への移動など）は止めない。
+	// 描きはじめたフレームの長さは、次のフレームから数える。
+	const bool bWorldHeld = UpdateWorldHold(Now, DeltaTime);
+	if (ClosedSeenFrame == 0 && Screen && !MovieScreen.IsValid() && Screen->GetArrivalClosed() >= .5f) ClosedSeenFrame = GFrameCounter;
+	const bool bClosedShown = ClosedSeenFrame > 0 && GFrameCounter > ClosedSeenFrame;
+	if (bClosedShown) BeginWorldBehindCurtain();
 	if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>(); Gate && Gate->IsHeld())
 	{
 		const bool bJoinLobby = !Match || (Match->Phase == ETBPhase::Lobby && !Match->bTravelPending);
-		if (ClosedSeenFrame == 0 && Screen && !MovieScreen.IsValid() && Screen->GetArrivalClosed() >= .5f) ClosedSeenFrame = GFrameCounter;
-		const bool bShown = ClosedSeenFrame > 0 && GFrameCounter > ClosedSeenFrame;
-		if (!bJoinLobby || bShown || ArrivalCloseAt <= 0. || Now - LoadedAt > Settings->SettleWaitSeconds) Gate->Release();
+		if (!bJoinLobby || bClosedShown || ArrivalCloseAt <= 0. || Now - LoadedAt > Settings->SettleWaitSeconds) Gate->Release();
 	}
 	const bool bArrival = ArrivalCloseAt > 0.;
 	const bool bOpening = Screen && Screen->GetExit() > 0.f;
@@ -556,17 +606,37 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 		Screen->SetExit(0.f);
 		return;
 	}
-	if (!Overlay || !Screen) return;
+	if (!Overlay || !Screen)
+	{
+		ShowWorld();
+		return;
+	}
 	ShowOverlay();
 	// Start on the first ready frame. The same wall-time duration is used by the server
 	// to reserve the full toy hiding countdown after the last curtain pass.
-	if (ExitBeganAt <= 0.)
+	const bool bExitStarted = ExitBeganAt > 0.;
+	if (!bExitStarted)
 	{
 		// 着いたときに閉じはじめた幕は、閉じている途中の位置から続けて開く（閉じ直さない）。
 		ExitBeganAt = ArrivalCloseAt > 0. ? Now - Screen->GetArrivalClosed() * Settings->FadeOutSeconds : Now;
 		ReleaseArrivalPreload();
 	}
-	const float Exit = Settings->FadeOutSeconds > 0.f ? float(Now - ExitBeganAt) / Settings->FadeOutSeconds : 1.f;
+	float Exit = Settings->FadeOutSeconds > 0.f ? float(Now - ExitBeganAt) / Settings->FadeOutSeconds : 1.f;
+	// 重いフレームのあとでも、1回に進めるのは閉じる・開く動き（0.5ぶん）の1/6まで。飛ばずに続きから動かす。
+	if (bExitStarted && Exit > Screen->GetExit() + 1.f / 12.f)
+	{
+		Exit = Screen->GetExit() + 1.f / 12.f;
+		ExitBeganAt = Now - Exit * Settings->FadeOutSeconds;
+	}
+	// 閉じきったところで、ワールドの最初の描画が済むまで止め、今の時刻から開く。
+	if (Exit >= .5f && bWorldHeld)
+	{
+		// 閉じきった幕を描いた次のフレームから、裏で描く。
+		if (WorldClosedFrame == 0) WorldClosedFrame = GFrameCounter;
+		else if (GFrameCounter > WorldClosedFrame) BeginWorldBehindCurtain();
+		Exit = .5f;
+		ExitBeganAt = Now - Settings->FadeOutSeconds * .5;
+	}
 	Screen->SetExit(Exit);
 	if (Exit >= 1.f)
 	{

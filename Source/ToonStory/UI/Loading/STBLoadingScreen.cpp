@@ -304,6 +304,27 @@ bool STBLoadingScreen::IsWaitingForNativeFrame() const
 	return !bNativeFrameShown;
 }
 
+// 動画の絵を出せるか。MoviePlayerは最初の絵が届いたか、ゲーム側は先にSeekした位置の絵が出せるか。
+// ゲーム側で動画を出す前（出発して読み込みが始まるまで）は出せないとみなし、ポスターの上では開かない。
+bool STBLoadingScreen::IsFilmReady() const
+{
+	if (Backdrop == ETBLoadingBackdrop::NativeMovie) return bShowNativePoster.Load() || !IsWaitingForNativeFrame();
+	if (Backdrop == ETBLoadingBackdrop::ViewportMovie)
+		return bViewportMovieVisible && PreparedResumeAt < 0. && Film.IsValid() && Film->GetWidth() > 2 && Film->GetHeight() > 2;
+	return true;
+}
+
+bool STBLoadingScreen::ShouldStayClosed(double Now) const
+{
+	const double Since = SteadyHoldSince.Load();
+	if (Since <= 0.) return false;
+	if (LastSteadyPaint <= 0. || Now - LastSteadyPaint > .05) SteadySince = Now;
+	LastSteadyPaint = Now;
+	if ((Now - SteadySince < .2 || !IsFilmReady()) && Now - Since < 1.5) return true;
+	SteadyHoldSince.Store(0.);
+	return false;
+}
+
 bool STBLoadingScreen::IsToyHidden() const
 {
 	const auto* Settings = GetDefault<UTBLoadingScreenSettings>();
@@ -464,9 +485,10 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 	const auto* Settings = GetDefault<UTBLoadingScreenSettings>();
 	const double Now = FPlatformTime::Seconds();
 	// 着いたときの幕は、閉じはじめる時刻が来たら、最後に描いた位置から進める。画面が止まっても、明けたときに閉じきった位置へ飛ばない。
-	const double Closing = ArrivalCloseAt.Load();
+	// 動画を見せる時間が決まっていれば、出発の幕が開きはじめてから数える。
+	const double Closing = ArrivalCloseAt.Load(), FilmSeconds = ArrivalFilmSeconds.Load(), Revealed = RevealStartedAt.Load();
 	float ShownExit = Exit;
-	if (Closing > 0. && Now >= Closing)
+	if (Closing > 0. && Now >= Closing && (FilmSeconds <= 0. || (Revealed > 0. && Now >= Revealed + FilmSeconds)))
 	{
 		const double Duration = Settings->FadeOutSeconds * .5;
 		const double Step = LastClosePaint > 0. ? FMath::Clamp(Now - LastClosePaint, 0., Duration / 6.) : 0.;
@@ -492,8 +514,10 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 		bPaintedClosed = true;
 		return PaintCurtain(Out, Geometry, Layer, 1.f);
 	}
+	if (In >= .5f && ShownExit <= 0.f && ShouldStayClosed(Now)) return PaintCurtain(Out, Geometry, Layer, 1.f);
 	if (In >= .5f && ShownExit <= 0.f && Backdrop != ETBLoadingBackdrop::Illustrations)
 	{
+		if (RevealStartedAt.Load() <= 0.) RevealStartedAt.Store(Now);
 		const double Duration = Settings->FadeInSeconds * .5;
 		// The game thread can stall for a whole opening during travel. Resume at the last
 		// visible position and limit long frame steps so the cloth still moves on screen.

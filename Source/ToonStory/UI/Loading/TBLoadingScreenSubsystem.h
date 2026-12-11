@@ -76,6 +76,19 @@ private:
 	void BeginArrivalPreload();
 	void ReleaseArrivalPreload();
 	TSharedPtr<FStreamableHandle> ArrivalPreload;
+	// マップを読み直す間はワールドを描かず、最初の重い描画を閉じた幕の裏で済ませる。
+	void HideWorld();
+	void ShowWorld();
+	void BeginWorldBehindCurtain();
+	// 毎フレーム呼ぶ。出口の幕を閉じきった位置に置くか。描かない間と、描きはじめてから重いフレームが過ぎるまで止める。
+	bool UpdateWorldHold(double Now, float DeltaTime);
+	TWeakObjectPtr<UGameViewportClient> HiddenWorldViewport;
+	// 出口の幕が閉じきって描かれたフレーム。0はまだ。
+	uint64 WorldClosedFrame = 0;
+	// 閉じた幕の裏で描きはじめてから開くまでの間か。最初の重いフレームが終わった時刻と、重くないフレームが続いた数。
+	bool bWorldHolding = false;
+	double WorldHeavyEndedAt = 0;
+	int32 WorldLightFrames = 0;
 
 	// MoviePlayer に渡す絵と、ゲーム画面にかぶせる絵。同じ部品を2か所に付けないよう分ける。
 	TSharedPtr<STBLoadingScreen> MovieScreen;
