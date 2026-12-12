@@ -7,6 +7,9 @@
 #include "Blueprint/WidgetTree.h"
 #include "Character/TBNPCController.h"
 #include "Components/Button.h"
+#include "Components/EditableText.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Input/TBKeyLabels.h"
 #include "Components/HorizontalBox.h"
 #include "Components/PanelWidget.h"
 #include "Components/RichTextBlock.h"
@@ -15,6 +18,8 @@
 #include "UI/TBChatBox.h"
 #include "UI/TBChatLine.h"
 #include "UI/TBHUD.h"
+#include "UI/TBOptionsMenu.h"
+#include "Misc/App.h"
 #include "UI/TBUIText.h"
 #include "Core/TBChat.h"
 #include "Core/TBController.h"
@@ -395,6 +400,71 @@ bool FTBChatLobbyRecoveryTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Closing chat restores the opener"), Entry->GetVisibility(), ESlateVisibility::Visible);
 	}
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPadChatTest, "ToonStory.Chat.Gamepad",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBPadChatTest::RunTest(const FString&)
+{
+	UWorld* World = nullptr;
+	for (const auto& Context : GEngine->GetWorldContexts())
+		if (Context.WorldType == EWorldType::Game) World = Context.World();
+	auto* PC = World ? Cast<ATBController>(World->GetFirstPlayerController()) : nullptr;
+	if (!PC || !PC->CanUseChat() || !FSlateApplication::IsInitialized()) return false;
+	auto& Slate = FSlateApplication::Get();
+	const bool bPad = TB::UsingGamepad();
+	ON_SCOPE_EXIT
+	{
+		PC->CloseChat();
+		TB::NoteInputDevice(bPad, INPUTDEVICEID_NONE);
+	};
+	auto Press = [&](FKey Key)
+	{
+		const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
+		Slate.ProcessKeyDownEvent(Event);
+		Slate.ProcessKeyUpEvent(Event);
+	};
+	Slate.SetAllUserFocusToGameViewport();
+	Press(EKeys::Gamepad_DPad_Left);
+	if (FApp::CanEverRender() && World->GetMapName().EndsWith(TEXT("TB_Lobby")))
+	{
+		const auto Start = Slate.GetKeyboardFocusedWidget();
+		const bool bReady = PC->GetPlayerState<ATBPlayerState>()->bReady;
+		for (FKey Key : {EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Left})
+		{
+			Press(Key);
+			if (Slate.GetKeyboardFocusedWidget() != Start) break;
+		}
+		TestEqual(TEXT("選択移動で準備状態を変えない"), PC->GetPlayerState<ATBPlayerState>()->bReady, bReady);
+		TestTrue(TEXT("十字キーでロビーの選択が移る"), Slate.GetKeyboardFocusedWidget() != Start);
+		Press(EKeys::Gamepad_FaceButton_Right);
+		Press(EKeys::Gamepad_DPad_Left);
+		Press(EKeys::Gamepad_FaceButton_Bottom);
+		TArray<UUserWidget*> Options;
+		UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Options, UTBOptionsMenu::StaticClass(), true);
+		if (!TestTrue(TEXT("決定で設定を開く"), Options.Num() == 1)) return false;
+		Press(EKeys::Gamepad_FaceButton_Right);
+		TestFalse(TEXT("戻るでロビーに戻る"), Options[0]->IsInViewport());
+		Press(EKeys::Gamepad_DPad_Left);
+	}
+	Press(EKeys::Gamepad_FaceButton_Left);
+	if (!TestTrue(TEXT("十字キー左からチャットを開く"), PC->IsChatOpen())) return false;
+	TArray<UUserWidget*> Widgets;
+	UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Widgets, UTBChatBox::StaticClass(), true);
+	if (Widgets.IsEmpty()) return false;
+	const auto* Input = Cast<UEditableText>(Widgets[0]->WidgetTree->FindWidget(TEXT("Input")));
+	if (!TestNotNull(TEXT("チャット入力欄"), Input)) return false;
+	Press(EKeys::Gamepad_DPad_Down);
+	Press(EKeys::Gamepad_FaceButton_Bottom);
+	TestEqual(TEXT("文字を追加"), Input->GetText().ToString(), FString(TEXT("a")));
+	Press(EKeys::Gamepad_FaceButton_Left);
+	TestTrue(TEXT("末尾を削除"), Input->GetText().IsEmpty());
+	Press(EKeys::Gamepad_DPad_Up);
+	Press(EKeys::Gamepad_FaceButton_Bottom);
+	TestFalse(TEXT("定型文を下書きに入れる"), Input->GetText().IsEmpty());
+	Press(EKeys::Gamepad_FaceButton_Right);
+	TestFalse(TEXT("送らずに閉じる"), PC->IsChatOpen());
+	return !HasAnyErrors();
 }
 
 // 抜けたお知らせは本物のプレイヤーだけ。NPCのコントローラーを壊しても（RemoveNPCsと同じ）出さない。

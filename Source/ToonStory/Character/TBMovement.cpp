@@ -13,6 +13,37 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
+#include "Core/TBGameUserSettings.h"
+#include "Input/TBKeyLabels.h"
+#include "GameFramework/PlayerController.h"
+
+void UTBMovement::Pulse(const APawn* Pawn, const FTBPadPulse& Feedback)
+{
+	auto* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	if (!PC || !PC->IsLocalController() || !TB::UsingGamepad()) return;
+	const auto* Settings = UTBGameUserSettings::Get();
+	const float Strength = Settings ? Settings->GetRumble() * Feedback.Strength : 0.f;
+	if (Strength > 0.f && Feedback.Duration > 0.f)
+		PC->PlayDynamicForceFeedback(Strength, Feedback.Duration, true, true, true, true);
+}
+
+bool UTBMovement::DoJump(bool bReplayingMoves, float DeltaTime)
+{
+	const bool bGrounded = IsMovingOnGround();
+	if (!Super::DoJump(bReplayingMoves, DeltaTime)) return false;
+	if (bGrounded && !bReplayingMoves) Pulse(CharacterOwner, TB::ConfigData().Controls.JumpPulse);
+	return true;
+}
+
+void UTBMovement::HandleImpact(const FHitResult& Hit, float TimeSlice, const FVector& MoveDelta)
+{
+	if (-FVector::DotProduct(Velocity, Hit.ImpactNormal) > 250. && GetWorld()->GetTimeSeconds() >= NextImpactPulse)
+	{
+		NextImpactPulse = GetWorld()->GetTimeSeconds() + .25;
+		Pulse(CharacterOwner, TB::ConfigData().Controls.ImpactPulse);
+	}
+	Super::HandleImpact(Hit, TimeSlice, MoveDelta);
+}
 
 void UTBMovement::ApplyImpactPhysicsForces(const FHitResult& Impact, const FVector& ImpactAcceleration,
     const FVector& ImpactVelocity)

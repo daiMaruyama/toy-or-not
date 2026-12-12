@@ -745,7 +745,7 @@ void ATBController::SyncInputContexts()
 	TArray<TWeakObjectPtr<const UInputMappingContext>> Wanted;
 	for (const auto* Soft : {&Settings->CommonContext, &LobbyContext, &RoleContext})
 	{
-		if (const auto* Context = Soft->IsNull() ? nullptr : Soft->LoadSynchronous())
+		if (const auto* Context = Settings->ResolveContext(*Soft))
 		{
 			Wanted.Add(Context);
 		}

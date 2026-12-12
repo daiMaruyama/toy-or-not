@@ -3,18 +3,37 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
+#include "InputModifiers.h"
 #include "TBInputSettings.generated.h"
 
 class UInputAction;
 class UInputMappingContext;
 class ULocalPlayer;
 
-/** 入力の参照だけを持つ。IMCは空なら何も付けない */
+/** 移動・視点の入力が合流する前に、機器ごとの個人設定を反映する。 */
+UCLASS()
+class UTBDeviceModifier : public UInputModifier
+{
+	GENERATED_BODY()
+public:
+	static void Install(UInputMappingContext& Context);
+private:
+	UPROPERTY(Instanced)
+	TObjectPtr<UInputModifierDeadZone> Zone;
+	UPROPERTY()
+	bool bLook = false;
+	virtual FInputActionValue ModifyRaw_Implementation(const UEnhancedPlayerInput* Input, FInputActionValue Value, float Delta) override;
+};
+
+/** 入力の参照とパッドの初期設定。IMC は空なら何も付けない。 */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Toon Story Input"))
 class TOONSTORY_API UTBInputSettings : public UDeveloperSettings
 {
 	GENERATED_BODY()
 public:
+#if WITH_EDITOR
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
+#endif
 	virtual FName GetCategoryName() const override
 	{
 		return TEXT("Game");
@@ -79,6 +98,15 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "入力", meta = (DisplayName = "髪かくし"))
 	TSoftObjectPtr<UInputAction> EmoteHairDisappearAction;
 
+	/** IMC のボタンを実行時に補う。キーは Player Mappable 名。 */
+	UPROPERTY(Config, EditAnywhere, Category = "ゲームパッド")
+	TMap<FName, FKey> GamepadDefaults;
+
+	UPROPERTY(Config, EditAnywhere, Category = "ゲームパッド", meta = (ClampMin = "0.1"))
+	float EmoteHoldSeconds = 0.4f;
+
+	const UInputMappingContext* ResolveContext(const TSoftObjectPtr<UInputMappingContext>& Soft) const;
+
 	/** IMCの並び。共通、人間、人形、ロビー、リザルト。キー設定の見出しも同じ順 */
 	TArray<const TSoftObjectPtr<UInputMappingContext>*> ContextSlots() const
 	{
@@ -90,4 +118,7 @@ public:
 
 	/** 設定のIMCをUserSettingsに登録する。登録したIMCは強参照で持たれ、IAもIMCから持たれる。何度呼んでも安全。 */
 	static void RegisterContexts(const ULocalPlayer* LocalPlayer);
+private:
+	UPROPERTY(Transient)
+	TMap<TObjectPtr<UInputMappingContext>, TObjectPtr<UInputMappingContext>> RuntimeContexts;
 };

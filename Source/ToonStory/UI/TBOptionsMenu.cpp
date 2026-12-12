@@ -49,7 +49,7 @@ UTBOptionsMenu* UTBOptionsMenu::Open(APlayerController* Player, TFunction<void()
 	}
 	Menu->Closed = MoveTemp(OnClosed);
 	Menu->AddToViewport(50);
-	Menu->SetKeyboardFocus();
+	Menu->Tabs[0]->SetKeyboardFocus();
 	return Menu;
 }
 
@@ -140,6 +140,8 @@ bool UTBOptionsMenu::Build(UTBGameUserSettings& Settings)
 
 	TBOptionsPages::BuildAudio(*this, Settings);
 	TBOptionsPages::BuildDisplay(*this, Settings);
+	bPadAttached = TB::GamepadConnected();
+	bGamepadControls = TB::UsingGamepad();
 	TBOptionsPages::BuildControls(*this, Settings);
 	return true;
 }
@@ -262,6 +264,13 @@ void UTBOptionsMenu::RefreshLocalizedText()
 	ShowPage(Page);
 }
 
+void UTBOptionsMenu::SelectGamepadControls(bool bGamepad)
+{
+	if (IsCapturing()) CancelKeyCapture(false);
+	bGamepadControls = bGamepad;
+	RefreshRows();
+}
+
 void UTBOptionsMenu::RefreshRows()
 {
 	for (UTBOptionRow* Row : Rows)
@@ -270,7 +279,7 @@ void UTBOptionsMenu::RefreshRows()
 	}
 	for (UTBKeyRow* Row : KeyRows)
 	{
-		Row->Refresh();
+		Row->Refresh(bGamepadControls);
 	}
 }
 
@@ -298,9 +307,10 @@ void UTBOptionsMenu::ResetPage()
 	}
 	else
 	{
-		Settings->ResetControls();
+		if (bGamepadControls) Settings->ResetGamepad();
+		else Settings->ResetControls();
 		Settings->SaveSettings();
-		if (TB::ResetAll(GetOwningPlayer()).Result == TB::ERemapResult::OK)
+		if (TB::ResetAll(GetOwningPlayer(), bGamepadControls).Result == TB::ERemapResult::OK)
 		{
 			SaveKeys();
 		}
@@ -342,7 +352,7 @@ void UTBOptionsMenu::KeepVideoMode()
 	SetBackgroundEnabled(true);
 	PlayClick();
 	RefreshRows();
-	SetKeyboardFocus();
+	Tabs[Page]->SetKeyboardFocus();
 }
 
 void UTBOptionsMenu::RestoreVideoMode(UTBGameUserSettings& Settings) const
@@ -363,12 +373,17 @@ void UTBOptionsMenu::RevertVideoMode()
 	SetBackgroundEnabled(true);
 	PlayClick(true);
 	RefreshRows();
-	SetKeyboardFocus();
+	Tabs[Page]->SetKeyboardFocus();
 }
 
 void UTBOptionsMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
+	if (bBuilt && bPadAttached != TB::GamepadConnected())
+	{
+		bPadAttached = !bPadAttached;
+		SelectGamepadControls(bPadAttached);
+	}
 	if (bBuilt && Page == TBOptionsPage::Audio)
 	{
 		SpeakerRefreshElapsed += DeltaTime;
@@ -391,6 +406,13 @@ void UTBOptionsMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	ConfirmText->SetText(FText::Format(TBText::Get(TEXT("Options.ConfirmCountdown")), FMath::CeilToInt(Left)));
 }
 
+FString UTBOptionsMenu::CaptureHint() const
+{
+	if (!bGamepadControls) return TB::WaitingText(CaptureRow);
+	const TCHAR* Pattern = TBText::GetLanguage() == TEXT("en") ? TEXT("{0}: press a button ({1} to cancel)") : TEXT("「{0}」にするボタンを押してください（{1}で取り消し）");
+	return FString::Format(Pattern, {TB::KeyRowName(CaptureRow), TB::FormatKey(EKeys::Gamepad_Special_Right)});
+}
+
 void UTBOptionsMenu::BeginKeyCapture(FName MappingName)
 {
 	if (IsConfirming() || IsCapturing())
@@ -400,7 +422,7 @@ void UTBOptionsMenu::BeginKeyCapture(FName MappingName)
 	CaptureRow = MappingName;
 	PendingKey = EKeys::Invalid;
 	PlayClick();
-	SetKeyOverlay(EKeyCapture::Waiting, TB::WaitingText(MappingName));
+	SetKeyOverlay(EKeyCapture::Waiting, CaptureHint());
 	// 後ろを押せなくしてから、待っている間のキーを受けるメニューにフォーカスを移す。
 	SetBackgroundEnabled(false);
 	SetKeyboardFocus();
@@ -430,11 +452,11 @@ void UTBOptionsMenu::BeginKeyReset(FName MappingName)
 		return;
 	}
 	TB::FKeyboardKey Row;
-	if (!TB::FindKeyboardKey(GetOwningPlayer(), MappingName, Row))
+	if (!TB::FindDeviceKey(GetOwningPlayer(), MappingName, Row, bGamepadControls))
 	{
 		return;
 	}
-	const TB::FKeyPrompt Prompt = TB::PromptForReset(TB::ResetToDefault(GetOwningPlayer(), MappingName), Row.DefaultKey);
+	const TB::FKeyPrompt Prompt = TB::PromptForReset(TB::ResetToDefault(GetOwningPlayer(), MappingName, bGamepadControls), Row.DefaultKey);
 	PlayClick();
 	if (Prompt.Kind == TB::EKeyPromptKind::Done)
 	{
@@ -463,8 +485,8 @@ void UTBOptionsMenu::ReceiveCapturedKey(const FKey& Key)
 	{
 		HeldTriggerKey = Key;
 	}
-	// Escとパッドの下のボタン（B）。お知らせは閉じてキー待ちに戻り、それ以外は取り消す。
-	if (Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right)
+	// パッドの割り当て待ちだけは B / ○ 自体も登録できる。
+	if (Key == EKeys::Escape || Key == EKeys::Gamepad_Special_Right || (Key == EKeys::Gamepad_FaceButton_Right && (!bGamepadControls || KeyCapture != EKeyCapture::Waiting)))
 	{
 		if (KeyCapture == EKeyCapture::Notice)
 		{
@@ -480,7 +502,7 @@ void UTBOptionsMenu::ReceiveCapturedKey(const FKey& Key)
 	{
 		return;
 	}
-	ApplyKeyPrompt(TB::PromptForRemap(TB::Remap(GetOwningPlayer(), CaptureRow, Key), Key), Key);
+	ApplyKeyPrompt(TB::PromptForRemap(TB::Remap(GetOwningPlayer(), CaptureRow, Key, bGamepadControls), Key), Key);
 }
 
 void UTBOptionsMenu::ConfirmKeySwap()
@@ -489,11 +511,11 @@ void UTBOptionsMenu::ConfirmKeySwap()
 	{
 		return;
 	}
-	const TB::FKeyPrompt Prompt = TB::PromptForSwap(TB::SwapRemap(GetOwningPlayer(), CaptureRow, PendingKey));
+	const TB::FKeyPrompt Prompt = TB::PromptForSwap(TB::SwapRemap(GetOwningPlayer(), CaptureRow, PendingKey, bGamepadControls));
 	if (Prompt.Kind == TB::EKeyPromptKind::Redo)
 	{
 		// 相手がいなくなっていた。普通の付け替えをやり直す。
-		ApplyKeyPrompt(TB::PromptForRemap(TB::Remap(GetOwningPlayer(), CaptureRow, PendingKey), PendingKey), PendingKey);
+		ApplyKeyPrompt(TB::PromptForRemap(TB::Remap(GetOwningPlayer(), CaptureRow, PendingKey, bGamepadControls), PendingKey), PendingKey);
 		return;
 	}
 	ApplyKeyPrompt(Prompt, PendingKey);
@@ -509,7 +531,7 @@ void UTBOptionsMenu::ApplyKeyPrompt(const TB::FKeyPrompt& Prompt, const FKey& Ke
 		RefreshRows();
 		break;
 	case TB::EKeyPromptKind::Retry:
-		SetKeyOverlay(EKeyCapture::Waiting, TB::WaitingText(CaptureRow), Prompt.Text);
+		SetKeyOverlay(EKeyCapture::Waiting, CaptureHint(), Prompt.Text);
 		break;
 	case TB::EKeyPromptKind::AskSwap:
 		PendingKey = Key;
@@ -558,7 +580,7 @@ void UTBOptionsMenu::ReturnToWaiting()
 		return;
 	}
 	PlayClick(true);
-	SetKeyOverlay(EKeyCapture::Waiting, TB::WaitingText(CaptureRow));
+	SetKeyOverlay(EKeyCapture::Waiting, CaptureHint());
 	SetKeyboardFocus();
 }
 
@@ -679,12 +701,23 @@ FReply UTBOptionsMenu::NativeOnPreviewKeyDown(const FGeometry& Geometry, const F
 		}
 		return FReply::Handled();
 	}
-	if (KeyEvent.GetKey() == EKeys::Escape)
+	const bool bBack = Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right;
+	const bool bTab = Key == EKeys::Gamepad_LeftShoulder || Key == EKeys::Gamepad_RightShoulder;
+	if ((bBack || bTab) && Rows.ContainsByPredicate([](const UTBOptionRow* Row) { return Row->IsChoiceOpen(); }))
+		return Super::NativeOnPreviewKeyDown(Geometry, KeyEvent);
+	if (bTab)
 	{
-		if (Rows.ContainsByPredicate([](const UTBOptionRow* Row) { return Row->IsChoiceOpen(); }))
+		if (!KeyEvent.IsRepeat() && !IsConfirming())
 		{
-			return Super::NativeOnPreviewKeyDown(Geometry, KeyEvent);
+			PlayClick();
+			ShowPage((Page + (Key == EKeys::Gamepad_RightShoulder ? 1 : -1) + Tabs.Num()) % Tabs.Num());
+			Tabs[Page]->SetKeyboardFocus();
 		}
+		return FReply::Handled();
+	}
+	if (bBack)
+	{
+		if (KeyEvent.IsRepeat()) return FReply::Handled();
 		if (IsConfirming())
 		{
 			RevertVideoMode();

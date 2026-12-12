@@ -22,6 +22,7 @@ void UTBGameUserSettings::SetToDefaults()
 	SetMicMuted(false);
 	QualityPreset = MotionBlur = TSR = RayTracing = InvertMouseY = -1;
 	Brightness = MouseSensitivity = -1.f;
+	ResetGamepad();
 	Language.Reset();
 	bGuideHidden = false;
 }
@@ -344,4 +345,49 @@ FVector2D UTBGameUserSettings::GetLookScale() const
 {
 	const float Scale = GetMouseSensitivity();
 	return FVector2D(Scale, IsMouseYInverted() ? -Scale : Scale);
+}
+
+void UTBGameUserSettings::ResetGamepad()
+{
+	StickSensitivity = StickDeadZone = Rumble = -1.f;
+	InvertStickY = -1;
+	ButtonStyle = 0;
+}
+
+bool UTBGameUserSettings::IsStickYInverted() const
+{
+	return InvertStickY < 0 ? TB::ConfigData().Controls.bDefaultInvertStickY : InvertStickY != 0;
+}
+
+float UTBGameUserSettings::GetStickSensitivity() const
+{
+	const auto& Setting = TB::ConfigData().Controls.StickSensitivity;
+	return Setting.Clamp(StickSensitivity < 0.f ? Setting.Default : StickSensitivity);
+}
+
+void UTBGameUserSettings::SetStickSensitivity(float Value)
+{
+	StickSensitivity = TB::ConfigData().Controls.StickSensitivity.Snap(Value);
+}
+
+float UTBGameUserSettings::GetStickDeadZone() const
+{
+	const auto& Setting = TB::ConfigData().Controls.StickDeadZone;
+	return FMath::Clamp(Setting.Clamp(StickDeadZone < 0.f ? Setting.Default : StickDeadZone), 0.f, .95f);
+}
+
+void UTBGameUserSettings::SetStickDeadZone(float Value)
+{
+	StickDeadZone = TB::ConfigData().Controls.StickDeadZone.Snap(Value);
+}
+
+float UTBGameUserSettings::GetRumble() const
+{
+	const auto& Setting = TB::ConfigData().Controls.Rumble;
+	return FMath::Clamp(Setting.Clamp(Rumble < 0.f ? Setting.Default : Rumble), 0.f, 1.f);
+}
+
+void UTBGameUserSettings::SetRumble(float Value)
+{
+	Rumble = TB::ConfigData().Controls.Rumble.Snap(Value);
 }

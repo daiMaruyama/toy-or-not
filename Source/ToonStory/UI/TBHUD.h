@@ -22,12 +22,16 @@ public:
 	bool IsStagePickerOpen() const { return bStagePickerOpen; }
 	// 設定・参加者一覧・オプションを開いている間は、チャットを出さない。
 	bool IsChatBlocked() const;
+	bool IsChoosingEmote() const { return SelectedEmote != INDEX_NONE; }
+	bool HandleGamepadShortcut(const FKey& Key);
+	void FocusMenu(bool bLobby);
 	bool DismissConfirmation();
 	virtual void NotifyHitBoxBeginCursorOver(FName BoxName) override;
 
 private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FTBPictureBookReview;
+	friend struct FTBGamepadEmoteCheck;
 #endif
 	bool bConfirmingLeave = false;
 	void UpdateMenusForPhase(const class ATBGameState& State, const class ATBController& Player);
@@ -136,6 +140,11 @@ private:
 	bool bGuidesWidgetFailed = false;
 	TWeakObjectPtr<class ATBEscapeExit> EscapeGuideExit;
 	// 操作ガイド。ロビーと試合で WBP（見た目と位置）が違うので、別々に持つ。行は表（DT_HudGuide）から選ぶ。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
+	int32 SelectedEmote = INDEX_NONE;
+	bool bEmoteCanceled = false;
+	bool bEmoteStickTilted = false;
+	void UpdateGamepadEmotes(struct FTBGuideView& View, class ATBController& Controller, class ATBCharacter* Character,
+	                         float HeldSeconds, float StickY, bool bReleased);
 	void DrawControls(const class ATBGameState& MatchState, class ATBController& Controller);
 	class UTBHudControls* EnsureControlsWidget(bool bLobby);
 	UPROPERTY(Transient)

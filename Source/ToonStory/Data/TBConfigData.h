@@ -176,6 +176,16 @@ struct FTBDisplayConfig
 };
 
 USTRUCT(BlueprintType)
+struct FTBPadPulse
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (DisplayName = "強さ", ClampMin = "0", ClampMax = "1"))
+	float Strength = 0.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (DisplayName = "長さ（秒）", ClampMin = "0", Units = "s"))
+	float Duration = 0.f;
+};
+
+USTRUCT(BlueprintType)
 struct FTBControlConfig
 {
 	GENERATED_BODY()
@@ -184,6 +194,22 @@ struct FTBControlConfig
 	FTBNumberSetting MouseSensitivity = FTBNumberSetting(1.f, .2f, 3.f, .1f);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "操作", meta = (DisplayName = "上下反転の初期値"))
 	bool bDefaultInvertY = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "操作", meta = (DisplayName = "右スティック感度"))
+	FTBNumberSetting StickSensitivity = FTBNumberSetting(1.f, .2f, 3.f, .1f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "操作", meta = (DisplayName = "左右スティックのデッドゾーン"))
+	FTBNumberSetting StickDeadZone = FTBNumberSetting(.25f, 0.f, .5f, .01f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "操作", meta = (DisplayName = "右スティックの上下反転"))
+	bool bDefaultInvertStickY = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "操作", meta = (DisplayName = "振動の強さ"))
+	FTBNumberSetting Rumble = FTBNumberSetting(.7f, 0.f, 1.f, .05f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "振動", meta = (DisplayName = "ジャンプ"))
+	FTBPadPulse JumpPulse = {.3f, .07f};
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "振動", meta = (DisplayName = "衝突"))
+	FTBPadPulse ImpactPulse = {.45f, .09f};
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "振動", meta = (DisplayName = "捕まえたとき"))
+	FTBPadPulse CatchPulse = {.75f, .15f};
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "振動", meta = (DisplayName = "捕まったとき"))
+	FTBPadPulse CaughtPulse = {1.f, .22f};
 };
 
 /** プレイヤーが変えられる設定の、初期値と範囲。プレイヤーが選んだ値は UTBGameUserSettings に保存する */

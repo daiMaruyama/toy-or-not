@@ -836,6 +836,8 @@ void ATBCharacter::OnRep_Carrier()
 	GripTickCarrier = Carrier;
 	if (Carrier)
 	{
+		UTBMovement::Pulse(this, TB::ConfigData().Controls.CaughtPulse);
+		UTBMovement::Pulse(Carrier, TB::ConfigData().Controls.CatchPulse);
 		AddTickPrerequisiteComponent(Carrier->GetMesh());
 	}
 	if (Carrier)
@@ -1480,6 +1482,8 @@ void ATBCharacter::Move(const FInputActionValue& Value)
 
 void ATBCharacter::Look(const FInputActionValue& Value)
 {
+	const auto* PC = Cast<APlayerController>(GetController());
+	if (const auto* HUD = PC ? Cast<ATBHUD>(PC->GetHUD()) : nullptr; HUD && HUD->IsChoosingEmote()) return;
 	const FVector2D Axis = Value.Get<FVector2D>();
 	Yaw(Axis.X);
 	Pitch(Axis.Y);
@@ -1499,23 +1503,16 @@ void ATBCharacter::Yaw(float InputValue)
 {
 	if (!IsMovementLocked() || Carrier)
 	{
-		AddControllerYawInput(InputValue * LookScale().X);
+		AddControllerYawInput(InputValue);
 	}
 }
 
 // オプションで選んだ感度と上下反転。設定がないとき（専用サーバーなど）はそのまま。
-FVector2D ATBCharacter::LookScale()
-{
-	const auto* Settings = UTBGameUserSettings::Get();
-	return Settings ? Settings->GetLookScale() : FVector2D(1.f);
-}
-
-// 運ばれている間の見下ろし角は掴まれた時点の値で固定する。
 void ATBCharacter::Pitch(float InputValue)
 {
 	if (!IsMovementLocked())
 	{
-		AddControllerPitchInput(InputValue * LookScale().Y);
+		AddControllerPitchInput(InputValue);
 	}
 }
 

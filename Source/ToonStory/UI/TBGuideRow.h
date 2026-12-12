@@ -115,6 +115,7 @@ struct TOONSTORY_API FTBGuideLine
 	FString Text;
 	bool bHold = false;
 	bool bDim = false;
+	FName Action;
 
 	bool operator==(const FTBGuideLine& Other) const
 	{

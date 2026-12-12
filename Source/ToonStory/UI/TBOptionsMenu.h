@@ -57,6 +57,8 @@ public:
 	void ShowPage(int32 Index);
 
 	// キーの付け替え。「変える」で待ちに入り、次のキー（マウスのボタンも）を受け取る。テストからも使う。
+	bool UsesGamepadControls() const { return bGamepadControls; }
+	void SelectGamepadControls(bool bGamepad);
 	void BeginKeyCapture(FName MappingName);
 	void ReceiveCapturedKey(const FKey& Key);
 	void ConfirmKeySwap();
@@ -157,6 +159,9 @@ private:
 	int32 Page = 0;
 	double ConfirmUntil = 0;
 	EKeyCapture KeyCapture = EKeyCapture::None;
+	bool bGamepadControls = false;
+	bool bPadAttached = false;
+	FString CaptureHint() const;
 	FName CaptureRow;
 	FKey PendingKey;
 	// 状態を変えたキー。そのキーを押したままのリピートと、離したときのKeyUpは、ここで止める。

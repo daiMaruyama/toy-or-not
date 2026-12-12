@@ -16,6 +16,9 @@ public:
 	bool bWantsToSprint = false;
 	// 凝視の入力も同じく移動パケットのフラグで送る。人間のときだけ効く。
 	bool bWantsToGaze = false;
+	static void Pulse(const APawn* Pawn, const struct FTBPadPulse& Feedback);
+	virtual bool DoJump(bool bReplayingMoves, float DeltaTime) override;
+	virtual void HandleImpact(const FHitResult& Hit, float TimeSlice, const FVector& MoveDelta) override;
 	virtual float GetMaxSpeed() const override;
 	virtual float GetMaxAcceleration() const override;
 	virtual float GetMaxBrakingDeceleration() const override;
@@ -31,6 +34,7 @@ public:
 	virtual void MoveAutonomous(float ClientTimeStamp, float DeltaTime, uint8 CompressedFlags,
 	                            const FVector& NewAccel) override;
 private:
+	double NextImpactPulse = 0.;
 	bool bBrushingProp = false;
 	uint64 PropPushFrame = MAX_uint64;
 	TSet<TWeakObjectPtr<UPrimitiveComponent>> PushedPropsThisFrame;

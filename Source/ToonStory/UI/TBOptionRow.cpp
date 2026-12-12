@@ -66,6 +66,7 @@ void UTBOptionRow::SelectChoice(FString Choice, ESelectInfo::Type)
 
 void UTBOptionRow::Refresh()
 {
+	if (VisibleFor) SetVisibility(VisibleFor() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	TGuardValue<bool> Guard(bRefreshing, true);
 	if (Picker && Choices && Value)
 	{

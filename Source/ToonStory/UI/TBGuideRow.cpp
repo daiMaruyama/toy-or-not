@@ -100,18 +100,27 @@ FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* 
 		// 濃さではなく有無で切り替える行。条件の札が無ければ、並べずに飛ばす。
 		if (Row->bHideUnlessCondition && Row->Condition.IsValid() && !Context.States.HasTag(Row->Condition)) continue;
 		FTBGuideLine Line;
-		if (!Row->Action.IsNone())
+		Line.Action = Row->Action;
+		if (Row->Group == ETBGuideGroup::Emote && PC && TB::UsingGamepad()) Line.Key.Reset();
+		else if (!Row->Action.IsNone())
 		{
 			Line.Key = Row->Action == TB::Keys::MoveForward ? TB::MoveKeysLabel(PC) : TB::KeyLabel(PC, Row->Action);
 		}
 		else
 		{
 			Line.Key = Row->FixedKey;
+			if (PC && TB::UsingGamepad())
+			{
+				if (Line.Key == TEXT("Enter")) Line.Key = TB::PadChatKey(Context.Scene == ETBGuideScene::Lobby);
+				else if (Line.Key == TEXT("Esc")) Line.Key = TB::FormatKey(EKeys::Gamepad_Special_Right);
+			}
 		}
 		Line.Text = Row->Text.IsNone() ? FString() : TBText::String(*Row->Text.ToString());
 		Line.bHold = Row->bHold;
 		Line.bDim = Row->Condition.IsValid() && !Context.States.HasTag(Row->Condition);
 		(Row->Group == ETBGuideGroup::Emote ? View.Emotes : View.Lines).Add(MoveTemp(Line));
 	}
+	if (PC && TB::UsingGamepad() && Context.Scene == ETBGuideScene::Lobby)
+		View.Lines.Add({TEXT("← / ") + TB::FormatKey(EKeys::Gamepad_FaceButton_Right), TBText::GetLanguage() == TEXT("en") ? TEXT("Menu / Back") : TEXT("メニュー操作 / 戻る")});
 	return View;
 }

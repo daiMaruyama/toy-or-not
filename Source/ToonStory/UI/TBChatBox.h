@@ -56,6 +56,18 @@ private:
 	UFUNCTION()
 	void OpenClicked();
 	void ApplyTexts();
+	void UpdatePadHint();
+	bool EditWithPad(const FKeyEvent& Event);
+	FString PadChoice() const;
+	int32 PadRow = 0;
+	int32 PadColumn = 0;
+	bool bPadHint = false;
+	UPROPERTY(Transient)
+	TObjectPtr<UTBChatLine> PadHint;
+	UPROPERTY(EditDefaultsOnly, Category = "Chat", meta = (DisplayName = "定型文（日本語）"))
+	TArray<FString> QuickJa = {TEXT("よろしく！"), TEXT("準備OK！"), TEXT("ちょっと待って"), TEXT("ありがとう！"), TEXT("もう一回！"), TEXT("お疲れさま！")};
+	UPROPERTY(EditDefaultsOnly, Category = "Chat", meta = (DisplayName = "定型文（英語）"))
+	TArray<FString> QuickEn = {TEXT("Hi!"), TEXT("Ready!"), TEXT("One moment"), TEXT("Thanks!"), TEXT("One more?"), TEXT("Good game!")};
 	void Sync(const UTBChatLog& Log);
 	void AddLine(const FTBChatLine& Line);
 	void RequestScrollToEnd();

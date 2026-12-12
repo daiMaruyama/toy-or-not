@@ -122,7 +122,12 @@ bool FTBTitleStoryTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("Help has a comic image"), Comic))
 	{
 		TestNull(TEXT("The closed guide does not load a page at startup"), Comic->GetBrush().GetResourceObject());
-		PressStoryButton(Menu, TEXT("HelpButton"));
+		auto* Help = Cast<UTBTitleChoice>(Menu->WidgetTree->FindWidget(TEXT("HelpButton")));
+		if (!TestNotNull(TEXT("遊び方の選択肢"), Help)) return false;
+		Help->GetButton()->SetKeyboardFocus();
+		const FKeyEvent Accept(EKeys::Gamepad_FaceButton_Bottom, FModifierKeysState(), 0, false, 0, 0);
+		FSlateApplication::Get().ProcessKeyDownEvent(Accept);
+		FSlateApplication::Get().ProcessKeyUpEvent(Accept);
 		TestNotNull(TEXT("Opening the guide supplies its first page"), Comic->GetBrush().GetResourceObject());
 		TestTrue(TEXT("Gamepad Back closes the guide"), Menu->SendKeyDownForTest(PadBack).IsEventHandled());
 		TestFalse(TEXT("Back returns control to the title"), Menu->SendKeyDownForTest(PadBack).IsEventHandled());

@@ -40,11 +40,15 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual void NativeOnAddedToFocusPath(const FFocusEvent& Event) override;
+	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& Event) override;
 
 private:
 	UFUNCTION()
 	void ButtonStateChanged();
 	void ShowFace();
+	bool bFocused = false;
 	EFace Face = EFace::Normal;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UButton> Button;

@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBHUD.h"
+#include "UI/TBTitleChoice.h"
+#include "Components/Button.h"
+#include "Input/TBInputSettings.h"
+#include "Input/TBKeyLabels.h"
 #include "Data/TBCinematicShots.h"
 #include "Data/TBPresentationData.h"
 #include "ToonStory.h"
@@ -156,6 +160,43 @@ bool ATBHUD::DismissConfirmation()
 	return false;
 }
 
+bool ATBHUD::HandleGamepadShortcut(const FKey& Key)
+{
+	// 0 キーの隠しダンス。候補を開いた間だけ受け取り、手放す・挑発には渡さない。
+	const bool bSecretDance = IsChoosingEmote() && Key == EKeys::Gamepad_FaceButton_Top;
+	if (!bSecretDance && Key != EKeys::Gamepad_FaceButton_Right) return false;
+	if (IsChoosingEmote())
+	{
+		SelectedEmote = INDEX_NONE;
+		bEmoteCanceled = true;
+		if (bSecretDance)
+			if (auto* Pawn = Cast<ATBCharacter>(GetOwningPawn())) Pawn->RequestEmote(ETBEmoteKind::WildDance);
+		return true;
+	}
+	if (Options.IsValid() && Options->IsInViewport()) return false;
+	auto* PC = Cast<ATBController>(GetOwningPlayerController());
+	if (!PC || (!IsChatBlocked() && !IsStagePickerOpen() && !PC->IsLeaveMenuOpen())) return false;
+	PC->ToggleLeaveMenu();
+	return true;
+}
+
+void ATBHUD::FocusMenu(bool bLobby)
+{
+	if (Options.IsValid() && Options->IsInViewport()) return;
+	auto Focus = [](UUserWidget* Root, UButton* Button)
+	{
+		if (!Button || !Button->GetIsEnabled() || Root->HasFocusedDescendants()) return;
+		if (Button->GetIsFocusable()) Button->SetKeyboardFocus();
+		else if (auto* Choice = Button->GetTypedOuter<UTBTitleChoice>()) Choice->SetKeyboardFocus();
+	};
+	if (bConfirmWanted) Focus(ConfirmWidget, ConfirmWidget->GetCancelButton());
+	else if (bPlayersWanted) Focus(PlayersWidget, PlayersWidget->GetBackButton());
+	else if (bStagePickerWanted) Focus(StagePickerWidget, StagePickerWidget->GetSaveButton()->GetButton());
+	else if (bPauseWanted) Focus(PauseWidget, PauseWidget->GetResumeCard()->GetButton());
+	else if (bResultsWanted && ResultsWidget->GetRetryButton()->IsVisible()) Focus(ResultsWidget, ResultsWidget->GetRetryButton()->GetButton());
+	else if (bLobby && bLobbyWanted) Focus(LobbyWidget, LobbyWidget->GetOptionsButton()->GetButton());
+}
+
 bool ATBHUD::IsChatBlocked() const
 {
 	// 設定の開閉はロビーを離れても残るので、ロビーの間だけ見る。
@@ -198,6 +239,7 @@ void ATBHUD::PostRender()
 	if (LobbyWidget && !bLobbyWanted) LobbyWidget->Hide();
 	if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
 	if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
+	if (!bControlsWanted && !bLobbyControlsWanted) SelectedEmote = INDEX_NONE;
 	if (ControlsWidget && !bControlsWanted) ControlsWidget->Hide();
 	if (LobbyControlsWidget && !bLobbyControlsWanted) LobbyControlsWidget->Hide();
 	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
@@ -466,9 +508,62 @@ void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Control
 	const bool bLobby = Context.Scene == ETBGuideScene::Lobby;
 	if (UTBHudControls* Controls = EnsureControlsWidget(bLobby))
 	{
-		Controls->Show(TB::Guide::Build(GuideTable, &Controller, Context));
+		auto View = TB::Guide::Build(GuideTable, &Controller, Context);
+		if (TB::UsingGamepad())
+		{
+			const FKey Hold = EKeys::Gamepad_DPad_Up;
+			UpdateGamepadEmotes(View, Controller, Character, Controller.GetInputKeyTimeDown(Hold),
+			                    Controller.GetInputAnalogKeyState(EKeys::Gamepad_RightY), Controller.WasInputKeyJustReleased(Hold));
+		}
+		else { SelectedEmote = INDEX_NONE; bEmoteCanceled = false; }
+		Controls->Show(View);
 		(bLobby ? bLobbyControlsWanted : bControlsWanted) = true;
 	}
+}
+
+void ATBHUD::UpdateGamepadEmotes(FTBGuideView& View, ATBController& Controller, ATBCharacter* Character,
+                                float HeldSeconds, float StickY, bool bReleased)
+{
+	static const TMap<FName, ETBEmoteKind> Kinds = {{TB::Keys::EmoteWave, ETBEmoteKind::Wave}, {TB::Keys::EmoteCheer, ETBEmoteKind::Cheer},
+	    {TB::Keys::EmoteDance, ETBEmoteKind::Dance}, {TB::Keys::EmoteSurprise, ETBEmoteKind::Surprise}, {TB::Keys::EmoteHairDisappear, ETBEmoteKind::HairDisappear}};
+	View.Emotes.RemoveAll([Character](const FTBGuideLine& Line)
+	{
+		const auto* Kind = Kinds.Find(Line.Action);
+		return !Character || !Kind || !Character->SupportsEmoteKind(*Kind);
+	});
+	if (View.Emotes.IsEmpty() || Controller.IsChatOpen() || Controller.IsLeaveMenuOpen() || IsChatBlocked() || !Character->CanRequestEmote())
+	{
+		SelectedEmote = INDEX_NONE;
+		View.Emotes.Reset();
+		return;
+	}
+	const FKey Hold = EKeys::Gamepad_DPad_Up;
+	if (HeldSeconds <= 0.f || bReleased) bEmoteCanceled = false;
+	if (!bEmoteCanceled && HeldSeconds >= FMath::Max(.1f, GetDefault<UTBInputSettings>()->EmoteHoldSeconds))
+	{
+		if (!View.Emotes.IsValidIndex(SelectedEmote))
+		{
+			SelectedEmote = 0;
+			bEmoteStickTilted = false;
+		}
+		if (!bEmoteStickTilted && FMath::Abs(StickY) > .6f)
+		{
+			const int32 Count = View.Emotes.Num();
+			SelectedEmote = (SelectedEmote + (StickY > 0 ? -1 : 1) + Count) % Count;
+			bEmoteStickTilted = true;
+		}
+		if (FMath::Abs(StickY) < .3f) bEmoteStickTilted = false;
+		View.bHidden = false;
+		View.Emotes[SelectedEmote].Key = TEXT(">");
+		View.Emotes.Add({TB::FormatKey(EKeys::Gamepad_FaceButton_Right), TBText::GetLanguage() == TEXT("en") ? TEXT("Cancel") : TEXT("取り消す")});
+		View.Emotes.Add({TEXT("RS ↑↓"), TBText::GetLanguage() == TEXT("en") ? TEXT("Choose, then release ↑") : TEXT("選んで十字キー↑を離す")});
+		return;
+	}
+	if (View.Emotes.IsValidIndex(SelectedEmote) && bReleased)
+		Character->RequestEmote(Kinds.FindChecked(View.Emotes[SelectedEmote].Action));
+	SelectedEmote = INDEX_NONE;
+	View.Emotes.Reset();
+	View.Emotes.Add({TB::FormatKey(Hold), TBText::String(TEXT("Guide.Emote")), true});
 }
 
 bool ATBHUD::HasInteractionTarget(ATBCharacter& Character)

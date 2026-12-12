@@ -41,20 +41,13 @@ namespace
 	constexpr int32 SwitchHeldSprintFrame = 59;
 	constexpr int32 CheckHeldSprintFrame = 63;
 
-	void SendRoleKey(ATBController* PC, const FKey& Key, EInputEvent Event)
-	{
-		FInputKeyEventArgs Args(nullptr, FInputDeviceId::CreateFromInternalId(0), Key, Event == IE_Released ? 0.0 : 1.0, 0.016f, 1, 0);
-		Args.Event = Event;
-		PC->PlayerInput->InputKey(Args);
-	}
-
 	// 人間は左Ctrlでしゃがみ、人形は左Shiftでダッシュが要求され、離すと戻ることを確かめる。
 	// 反対の陣営のキーは効かないことも見る。押したまま陣営が変わったときは、IMCが外れてCompletedが来て戻ることを見る。
 	// 終わったら陣営とフェーズを元へ戻す。
 	class FTBRoleKeysCommand : public IAutomationLatentCommand
 	{
 	public:
-		FTBRoleKeysCommand(ATBController* InPC, FAutomationTestBase* InTest) : PC(InPC), Test(InTest)
+		FTBRoleKeysCommand(ATBController* InPC, FAutomationTestBase* InTest, bool bInPad = false) : PC(InPC), Test(InTest), bPad(bInPad)
 		{
 		}
 
@@ -118,17 +111,17 @@ namespace
 			switch (Frame)
 			{
 			case PressHumanFrame:
-				SendRoleKey(PC.Get(), EKeys::LeftControl, IE_Pressed);
-				SendRoleKey(PC.Get(), EKeys::LeftShift, IE_Pressed);
-				SendRoleKey(PC.Get(), EKeys::RightMouseButton, IE_Pressed);
+				SendRoleKey(EKeys::LeftControl, IE_Pressed);
+				SendRoleKey(EKeys::LeftShift, IE_Pressed);
+				SendRoleKey(EKeys::RightMouseButton, IE_Pressed);
 				break;
 			case CheckHumanFrame:
 				Test->TestTrue(TEXT("Human: left Ctrl requests crouch"), Movement->bWantsToCrouch);
 				Test->TestFalse(TEXT("Human: left Shift does not request sprint"), Movement->bWantsToSprint);
 				Test->TestTrue(TEXT("Human: right click requests gaze"), Movement->bWantsToGaze);
-				SendRoleKey(PC.Get(), EKeys::LeftControl, IE_Released);
-				SendRoleKey(PC.Get(), EKeys::LeftShift, IE_Released);
-				SendRoleKey(PC.Get(), EKeys::RightMouseButton, IE_Released);
+				SendRoleKey(EKeys::LeftControl, IE_Released);
+				SendRoleKey(EKeys::LeftShift, IE_Released);
+				SendRoleKey(EKeys::RightMouseButton, IE_Released);
 				break;
 			case ReleaseCheckHumanFrame:
 				Test->TestFalse(TEXT("Human: releasing left Ctrl ends crouch"), Movement->bWantsToCrouch);
@@ -147,24 +140,24 @@ namespace
 				    *Body->GetActorLocation().ToString(), int32(Movement->MovementMode), Body->IsPhysicsLocked(), Body->IsGazeFrozen(),
 				    Body->GetWorld()->GetTimeSeconds() - GroundWaitStarted));
 				Test->TestTrue(TEXT("Toy input fixture has settled onto the floor"), Movement->IsMovingOnGround());
-				SendRoleKey(PC.Get(), EKeys::LeftControl, IE_Pressed);
-				SendRoleKey(PC.Get(), EKeys::LeftShift, IE_Pressed);
-				SendRoleKey(PC.Get(), EKeys::RightMouseButton, IE_Pressed);
+				SendRoleKey(EKeys::LeftControl, IE_Pressed);
+				SendRoleKey(EKeys::LeftShift, IE_Pressed);
+				SendRoleKey(EKeys::RightMouseButton, IE_Pressed);
 				break;
 			case CheckToyFrame:
 				Test->TestTrue(TEXT("Toy: left Shift requests sprint"), Movement->bWantsToSprint);
 				Test->TestTrue(TEXT("Toy: left Ctrl requests the fallen pose"), Movement->bWantsToCrouch);
 				Test->TestFalse(TEXT("Toy: right click does not request gaze"), Movement->bWantsToGaze);
-				SendRoleKey(PC.Get(), EKeys::LeftControl, IE_Released);
-				SendRoleKey(PC.Get(), EKeys::LeftShift, IE_Released);
-				SendRoleKey(PC.Get(), EKeys::RightMouseButton, IE_Released);
+				SendRoleKey(EKeys::LeftControl, IE_Released);
+				SendRoleKey(EKeys::LeftShift, IE_Released);
+				SendRoleKey(EKeys::RightMouseButton, IE_Released);
 				break;
 			case ReleaseCheckToyFrame:
 				Test->TestFalse(TEXT("Toy: releasing left Shift ends sprint"), Movement->bWantsToSprint);
 				Test->TestFalse(TEXT("Toy: releasing Ctrl ends the held fall"), Movement->bWantsToCrouch);
 				break;
 			case PressToyFlushFrame:
-				SendRoleKey(PC.Get(), EKeys::LeftControl, IE_Pressed);
+				SendRoleKey(EKeys::LeftControl, IE_Pressed);
 				break;
 			case FlushToyFrame:
 				Test->TestTrue(TEXT("Toy: held fall active before input focus flush"), Movement->bWantsToCrouch);
@@ -174,7 +167,7 @@ namespace
 				Test->TestFalse(TEXT("Toy: flushing pressed keys cancels the held fall"), Movement->bWantsToCrouch);
 				break;
 			case PressToyMenuFrame:
-				SendRoleKey(PC.Get(), EKeys::LeftControl, IE_Pressed);
+				SendRoleKey(EKeys::LeftControl, IE_Pressed);
 				break;
 			case OpenToyMenuFrame:
 				Test->TestTrue(TEXT("Toy: held fall active before menu focus"), Movement->bWantsToCrouch);
@@ -183,7 +176,7 @@ namespace
 			case CheckToyMenuFrame:
 				Test->TestTrue(TEXT("Toy: menu takes gameplay input focus"), PC->IsLeaveMenuOpen() && PC->IsMoveInputIgnored());
 				Test->TestFalse(TEXT("Toy: menu focus releases the held fall without needing key-up"), Movement->bWantsToCrouch);
-				SendRoleKey(PC.Get(), EKeys::LeftControl, IE_Released);
+				SendRoleKey(EKeys::LeftControl, IE_Released);
 				if (PC->IsLeaveMenuOpen()) PC->ToggleLeaveMenu();
 				break;
 			case BackToHumanFrame:
@@ -191,8 +184,8 @@ namespace
 				PC->SyncInputContexts();
 				break;
 			case PressHeldCrouchFrame:
-				SendRoleKey(PC.Get(), EKeys::LeftControl, IE_Pressed);
-				SendRoleKey(PC.Get(), EKeys::RightMouseButton, IE_Pressed);
+				SendRoleKey(EKeys::LeftControl, IE_Pressed);
+				SendRoleKey(EKeys::RightMouseButton, IE_Pressed);
 				break;
 			case SwitchHeldCrouchFrame:
 				Test->TestTrue(TEXT("Held: Human crouch is requested before the switch"), Movement->bWantsToCrouch);
@@ -204,11 +197,11 @@ namespace
 				// 左Ctrlと右クリックは押したまま。IMCが外れてCompletedが来れば戻る。
 				Test->TestFalse(TEXT("Held: crouch ends when the role changes to Toy"), Movement->bWantsToCrouch);
 				Test->TestFalse(TEXT("Held: gaze ends when the role changes to Toy"), Movement->bWantsToGaze);
-				SendRoleKey(PC.Get(), EKeys::LeftControl, IE_Released);
-				SendRoleKey(PC.Get(), EKeys::RightMouseButton, IE_Released);
+				SendRoleKey(EKeys::LeftControl, IE_Released);
+				SendRoleKey(EKeys::RightMouseButton, IE_Released);
 				break;
 			case PressHeldSprintFrame:
-				SendRoleKey(PC.Get(), EKeys::LeftShift, IE_Pressed);
+				SendRoleKey(EKeys::LeftShift, IE_Pressed);
 				break;
 			case SwitchHeldSprintFrame:
 				Test->TestTrue(TEXT("Held: Toy sprint is requested before the switch"), Movement->bWantsToSprint);
@@ -228,13 +221,26 @@ namespace
 		}
 
 	private:
+		void SendRoleKey(FKey Key, EInputEvent Event)
+		{
+			if (bPad)
+			{
+				if (Key == EKeys::LeftControl) Key = EKeys::Gamepad_LeftThumbstick;
+				else if (Key == EKeys::LeftShift) Key = EKeys::Gamepad_LeftShoulder;
+				else if (Key == EKeys::RightMouseButton) Key = EKeys::Gamepad_LeftTrigger;
+			}
+			FInputKeyEventArgs Args(nullptr, FInputDeviceId::CreateFromInternalId(0), Key, Event == IE_Released ? 0.0 : 1.0, .016f, 1, 0);
+			Args.Event = Event;
+			PC->PlayerInput->InputKey(Args);
+		}
+
 		// 押したキーを離し、陣営とフェーズを元へ戻す。途中で抜けても残さない。
 		void Finish()
 		{
 			if (!PC.IsValid()) return;
-			SendRoleKey(PC.Get(), EKeys::LeftControl, IE_Released);
-			SendRoleKey(PC.Get(), EKeys::LeftShift, IE_Released);
-			SendRoleKey(PC.Get(), EKeys::RightMouseButton, IE_Released);
+			SendRoleKey(EKeys::LeftControl, IE_Released);
+			SendRoleKey(EKeys::LeftShift, IE_Released);
+			SendRoleKey(EKeys::RightMouseButton, IE_Released);
 			if (auto* Body = Cast<ATBCharacter>(PC->GetPawn()); Body && bStarted)
 			{
 				Body->UnCrouch();
@@ -259,6 +265,7 @@ namespace
 
 		TWeakObjectPtr<ATBController> PC;
 		FAutomationTestBase* Test;
+		bool bPad;
 		int32 Frame = 0;
 		double CurtainWaitStart = -1;
 		double StandWaitFrom = -1;
@@ -288,6 +295,7 @@ bool FTBRoleKeysTest::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("Standalone game"), PC)) return false;
 	if (!TestTrue(TEXT("Pawn"), Cast<ATBCharacter>(PC->GetPawn()) != nullptr)) return false;
 	ADD_LATENT_AUTOMATION_COMMAND(FTBRoleKeysCommand(PC, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FTBRoleKeysCommand(PC, this, true));
 	return true;
 }
 #endif

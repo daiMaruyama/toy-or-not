@@ -16,7 +16,7 @@ class TOONSTORY_API UTBKeyRow : public UUserWidget
 public:
 	void Setup(const FText& Label, FName InMappingName);
 	// 割り当ては変わるので、毎回キー名を引き直す。
-	void Refresh();
+	void Refresh(bool bGamepad = false);
 	FName GetMappingName() const
 	{
 		return MappingName;

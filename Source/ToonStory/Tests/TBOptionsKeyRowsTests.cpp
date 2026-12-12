@@ -5,6 +5,7 @@
 #include "Misc/ScopeExit.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Blueprint/UserWidget.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Core/TBController.h"
 #include "Core/TBGameUserSettings.h"
 #include "Engine/Engine.h"
@@ -162,6 +163,39 @@ bool FTBKeyPromptTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPadMenuTest, "ToonStory.Input.GamepadMenu",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBPadMenuTest::RunTest(const FString&)
+{
+	auto* PC = KeyUiController();
+	if (!PC || !FSlateApplication::IsInitialized()) return false;
+	const bool bPad = TB::UsingGamepad();
+	auto& Slate = FSlateApplication::Get();
+	auto* Menu = UTBOptionsMenu::Open(PC);
+	if (!TestNotNull(TEXT("設定画面"), Menu)) return false;
+	ON_SCOPE_EXIT
+	{
+		if (Menu->IsInViewport()) Menu->Dismiss();
+		Slate.SetAllUserFocusToGameViewport();
+		TB::NoteInputDevice(bPad, INPUTDEVICEID_NONE);
+	};
+	auto Press = [&](FKey Key)
+	{
+		const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
+		Slate.ProcessKeyDownEvent(Event);
+		Slate.ProcessKeyUpEvent(Event);
+	};
+	if (!TestTrue(TEXT("設定画面にフォーカスがある"), Menu->HasFocusedDescendants())) return false;
+	Press(EKeys::Gamepad_RightShoulder);
+	Press(EKeys::Gamepad_RightShoulder);
+	TestEqual(TEXT("肩ボタンで操作タブへ"), Menu->GetPage(), TBOptionsPage::Controls);
+	Press(EKeys::Gamepad_LeftShoulder);
+	TestEqual(TEXT("肩ボタンで前のタブへ"), Menu->GetPage(), TBOptionsPage::Display);
+	Press(EKeys::Gamepad_FaceButton_Right);
+	TestFalse(TEXT("戻るで設定を閉じる"), Menu->IsInViewport());
+	return !HasAnyErrors();
+}
+
 // オプション画面（タイトルと試合中は同じ画面）の操作ページに、キーの行が全部あり、それぞれ今のキー名を出す。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBOptionsKeyRowsTest, "ToonStory.Input.OptionsKeyRows",
                                  EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
@@ -190,6 +224,14 @@ bool FTBOptionsKeyRowsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("The row keeps the old key until the page is shown"), RowText(Menu, TB::Keys::Jump), FString(TEXT("Space")));
 	Menu->ShowPage(TBOptionsPage::Controls);
 	TestEqual(TEXT("Jump shows C after ShowPage"), RowText(Menu, TB::Keys::Jump), FString(TEXT("C")));
+	Menu->SelectGamepadControls(true);
+	TestEqual(TEXT("パッド設定のしゃがみ表示"), RowText(Menu, TB::Keys::HumanCrouch), TB::FormatKey(EKeys::Gamepad_LeftThumbstick));
+	Menu->BeginKeyCapture(TB::Keys::Jump);
+	TestTrue(TEXT("パッドのボタン入力を待つ"), Menu->IsCapturing());
+	Menu->ReceiveCapturedKey(EKeys::Gamepad_Special_Right);
+	TestFalse(TEXT("メニューボタンで割り当てを取り消す"), Menu->IsCapturing());
+	Menu->SelectGamepadControls(false);
+	TestEqual(TEXT("操作機器を戻してもキーを維持"), RowText(Menu, TB::Keys::Jump), FString(TEXT("C")));
 	return true;
 }
 

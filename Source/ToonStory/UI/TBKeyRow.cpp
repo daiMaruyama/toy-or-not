@@ -21,10 +21,11 @@ void UTBKeyRow::Setup(const FText& Label, FName InMappingName)
 	ResetLabel->SetText(TBText::Get(TEXT("Keys.Reset")));
 }
 
-void UTBKeyRow::Refresh()
+void UTBKeyRow::Refresh(bool bGamepad)
 {
 	TB::FKeyboardKey Binding;
-	const bool bMapped = TB::FindKeyboardKey(GetOwningPlayer(), MappingName, Binding);
+	const bool bMapped = TB::FindDeviceKey(GetOwningPlayer(), MappingName, Binding, bGamepad);
+	SetVisibility(bGamepad && !bMapped ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 	KeyText->SetText(FText::FromString(bMapped ? TB::FormatKey(Binding.Key) : TB::KeyLabel(GetOwningPlayer(), MappingName)));
 	ResetButton->SetIsEnabled(bMapped && Binding.Key != Binding.DefaultKey);
 }

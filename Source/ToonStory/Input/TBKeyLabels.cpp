@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "Input/TBKeyLabels.h"
+#include "Core/TBGameUserSettings.h"
+#include "GenericPlatform/InputDeviceRegistry.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Input/TBInputSettings.h"
 #include "UI/TBUIText.h"
 #include "Engine/LocalPlayer.h"
@@ -12,18 +15,31 @@
 
 namespace
 {
+	bool bPadActive = false;
+	bool bPlayStation = false;
+	FInputDeviceId LastPad = INPUTDEVICEID_NONE;
+
+	bool IsPlayStation(FInputDeviceId Device)
+	{
+		const auto Info = FInputDeviceRegistry::FindDescriptor(Device);
+		if (!Info) return false;
+		const FString Id = Info->InputDeviceName.ToString() + Info->HardwareDeviceIdentifier.ToString();
+		return Id.Contains(TEXT("DualSense")) || Id.Contains(TEXT("DualShock")) || Id.Contains(TEXT("PlayStation")) ||
+		       Id.Contains(TEXT("PS4")) || Id.Contains(TEXT("PS5"));
+	}
+
 	// 印の中身がこれより長ければ、印とみなさない。
 	constexpr int32 MaxTokenLength = 64;
 
 	// UserSettingsがまだ引けないとき（接続直後など）のために、IMCに書いた既定のキー（パッドでないもの）を返す。
-	FKey DefaultKeyboardKey(FName MappingName)
+	FKey DefaultKey(FName MappingName, bool bGamepad)
 	{
 		for (const UInputMappingContext* Context : GetDefault<UTBInputSettings>()->GetAllContexts())
 		{
 			for (const FEnhancedActionKeyMapping& Mapping : Context->GetMappings())
 			{
 				const UPlayerMappableKeySettings* Settings = Mapping.GetPlayerMappableKeySettings();
-				if (Settings && Settings->Name == MappingName && !Mapping.Key.IsGamepadKey())
+				if (Settings && Settings->Name == MappingName && Mapping.Key.IsGamepadKey() == bGamepad)
 				{
 					return Mapping.Key;
 				}
@@ -82,6 +98,23 @@ FString TB::FormatKey(const FKey& Key)
 	{
 		return TBText::String(TEXT("Keys.Unbound"));
 	}
+	if (Key.IsGamepadKey())
+	{
+		static const TMap<FKey, TPair<FString, FString>> Labels = {
+		    {EKeys::Gamepad_Left2D, {TEXT("LS"), TEXT("LS")}}, {EKeys::Gamepad_Right2D, {TEXT("RS"), TEXT("RS")}},
+		    {EKeys::Gamepad_LeftThumbstick, {TEXT("LSB"), TEXT("L3")}}, {EKeys::Gamepad_RightThumbstick, {TEXT("RSB"), TEXT("R3")}},
+		    {EKeys::Gamepad_DPad_Up, {TEXT("↑"), TEXT("↑")}}, {EKeys::Gamepad_DPad_Down, {TEXT("↓"), TEXT("↓")}},
+		    {EKeys::Gamepad_DPad_Left, {TEXT("←"), TEXT("←")}}, {EKeys::Gamepad_DPad_Right, {TEXT("→"), TEXT("→")}},
+		    {EKeys::Gamepad_LeftTrigger, {TEXT("LT"), TEXT("L2")}}, {EKeys::Gamepad_RightTrigger, {TEXT("RT"), TEXT("R2")}},
+		    {EKeys::Gamepad_LeftShoulder, {TEXT("LB"), TEXT("L1")}}, {EKeys::Gamepad_RightShoulder, {TEXT("RB"), TEXT("R1")}},
+		    {EKeys::Gamepad_FaceButton_Bottom, {TEXT("A"), TEXT("×")}}, {EKeys::Gamepad_FaceButton_Right, {TEXT("B"), TEXT("○")}},
+		    {EKeys::Gamepad_FaceButton_Left, {TEXT("X"), TEXT("□")}}, {EKeys::Gamepad_FaceButton_Top, {TEXT("Y"), TEXT("△")}},
+		    {EKeys::Gamepad_Special_Left, {TEXT("View"), TEXT("Share")}}, {EKeys::Gamepad_Special_Right, {TEXT("Menu"), TEXT("Options")}}};
+		const auto* Settings = UTBGameUserSettings::Get();
+		const int32 Style = Settings ? Settings->GetButtonStyle() : 0;
+		const bool bPS = Style == 0 ? bPlayStation : Style == 2;
+		if (const auto* Label = Labels.Find(Key)) return bPS ? Label->Value : Label->Key;
+	}
 	if (Key == EKeys::LeftMouseButton) return TBText::String(TEXT("Keys.MouseLeft"));
 	if (Key == EKeys::RightMouseButton) return TBText::String(TEXT("Keys.MouseRight"));
 	if (Key == EKeys::SpaceBar)
@@ -119,6 +152,53 @@ FString TB::FormatKey(const FKey& Key)
 // キーボード側かどうかは今のキーではなく既定のキーで決める（外した枠もキーボード側のまま）。
 bool TB::FindKeyboardKey(const APlayerController* PC, FName MappingName, FKeyboardKey& Out)
 {
+	return FindDeviceKey(PC, MappingName, Out, false);
+}
+
+bool TB::GamepadConnected()
+{
+	static uint64 LastFrame = MAX_uint64;
+	static bool bConnected = false;
+	if (LastFrame != GFrameCounter)
+	{
+		LastFrame = GFrameCounter;
+		const bool bAttached = FSlateApplication::IsInitialized() && FSlateApplication::Get().IsGamepadAttached();
+		if (bAttached != bConnected)
+		{
+			bPadActive = bConnected = bAttached;
+			LastPad = INPUTDEVICEID_NONE;
+			TArray<FInputDeviceId> Devices;
+			if (bAttached) IPlatformInputDeviceMapper::Get().GetAllConnectedInputDevices(Devices);
+			bPlayStation = Devices.ContainsByPredicate(IsPlayStation);
+		}
+	}
+	return bConnected;
+}
+
+FString TB::PadChatKey(bool bLobby)
+{
+	return FormatKey(EKeys::Gamepad_DPad_Left) + (bLobby ? TEXT(", ") + FormatKey(EKeys::Gamepad_FaceButton_Left) : FString());
+}
+
+bool TB::UsingGamepad()
+{
+	GamepadConnected();
+	return bPadActive;
+}
+
+void TB::NoteInputDevice(bool bPad, FInputDeviceId Device)
+{
+	GamepadConnected();
+	bPadActive = bPad;
+	if (bPad && Device.IsValid() && LastPad != Device)
+	{
+		bPlayStation = IsPlayStation(Device);
+		LastPad = Device;
+	}
+}
+
+bool TB::FindDeviceKey(const APlayerController* PC, FName MappingName, FKeyboardKey& Out, bool bGamepad)
+{
 	const ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
 	const auto* Input = LocalPlayer ? ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LocalPlayer) : nullptr;
 	const auto* User = Input ? Input->GetUserSettings() : nullptr;
@@ -132,7 +212,7 @@ bool TB::FindKeyboardKey(const APlayerController* PC, FName MappingName, FKeyboa
 	const FPlayerKeyMapping* Empty = nullptr;
 	for (const FPlayerKeyMapping& Mapping : Row->Mappings)
 	{
-		if (Mapping.GetDefaultKey().IsGamepadKey())
+		if (Mapping.GetDefaultKey().IsGamepadKey() != bGamepad)
 		{
 			continue;
 		}
@@ -157,16 +237,18 @@ bool TB::FindKeyboardKey(const APlayerController* PC, FName MappingName, FKeyboa
 FString TB::KeyLabel(const APlayerController* PC, FName MappingName)
 {
 	FKeyboardKey Row;
-	if (FindKeyboardKey(PC, MappingName, Row))
+	const bool bGamepad = PC && UsingGamepad();
+	if (FindDeviceKey(PC, MappingName, Row, bGamepad))
 	{
 		return FormatKey(Row.Key);
 	}
-	const FKey Default = DefaultKeyboardKey(MappingName);
+	const FKey Default = DefaultKey(MappingName, bGamepad);
 	return Default.IsValid() ? FormatKey(Default) : FString(TEXT("?"));
 }
 
 FString TB::MoveKeysLabel(const APlayerController* PC)
 {
+	if (PC && UsingGamepad()) return FormatKey(EKeys::Gamepad_Left2D);
 	const FString Labels[] = {KeyLabel(PC, Keys::MoveForward), KeyLabel(PC, Keys::MoveLeft), KeyLabel(PC, Keys::MoveBack),
 	                          KeyLabel(PC, Keys::MoveRight)};
 	bool bAllSingle = true;

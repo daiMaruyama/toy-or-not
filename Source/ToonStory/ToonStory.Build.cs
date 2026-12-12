@@ -11,7 +11,7 @@ public class ToonStory : ModuleRules
 		PrivateDependencyModuleNames.Add("CinematicCamera");
 		PrivateDependencyModuleNames.Add("Renderer");
 		// ロード画面（UI/Loading）。マップの読み込み中も絵を出し続ける。
-		PrivateDependencyModuleNames.AddRange(new string[] { "MoviePlayer", "MediaAssets", "EngineSettings", "RHI" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore", "MoviePlayer", "MediaAssets", "EngineSettings", "RHI" });
 
 		PublicDependencyModuleNames.AddRange(new string[] {
 			"Core",

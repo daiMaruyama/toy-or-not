@@ -90,6 +90,18 @@ public:
 	bool IsMouseYInverted() const;
 	void SetMouseYInverted(bool bInverted);
 	void ResetControls();
+	void ResetGamepad();
+	float GetStickSensitivity() const;
+	void SetStickSensitivity(float Value);
+	float GetStickDeadZone() const;
+	void SetStickDeadZone(float Value);
+	bool IsStickYInverted() const;
+	void SetStickYInverted(bool Value) { InvertStickY = Value; }
+	float GetRumble() const;
+	void SetRumble(float Value);
+	// 自動・Xbox・PlayStation の順。
+	int32 GetButtonStyle() const { return FMath::Clamp(ButtonStyle, 0, 2); }
+	void SetButtonStyle(int32 Value) { ButtonStyle = FMath::Clamp(Value, 0, 2); }
 	// 視点の入力に掛ける倍率。X は左右、Y は上下（上下反転なら負）。
 	FVector2D GetLookScale() const;
 
@@ -134,4 +146,14 @@ private:
 	int32 InvertMouseY = -1;
 	UPROPERTY(Config)
 	bool bGuideHidden = false;
+	UPROPERTY(Config)
+	float StickSensitivity = -1.f;
+	UPROPERTY(Config)
+	float StickDeadZone = -1.f;
+	UPROPERTY(Config)
+	int32 InvertStickY = -1;
+	UPROPERTY(Config)
+	float Rumble = -1.f;
+	UPROPERTY(Config)
+	int32 ButtonStyle = 0;
 };

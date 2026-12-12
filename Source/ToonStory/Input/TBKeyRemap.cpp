@@ -57,19 +57,23 @@ namespace
 		return true;
 	}
 
-	bool Overlaps(int32 A, int32 B)
+	bool Overlaps(int32 A, int32 B, bool bGamepad)
 	{
-		return A == CommonScope || B == CommonScope || A == B;
+		// ロビーでは陣営の割り当ても同時に有効になる。
+		constexpr int32 Lobby = 3, Results = 4;
+		return A == CommonScope || B == CommonScope || A == B ||
+		       (bGamepad && (A == Lobby || B == Lobby) && A != Results && B != Results);
 	}
 
-	// 13行の今のキーボード側のキー。
-	bool BuildTable(const APlayerController* PC, TMap<FName, FKey>& Table)
+	// 選択した機器に枠がある操作だけを集める。
+	bool BuildTable(const APlayerController* PC, TMap<FName, FKey>& Table, bool bGamepad)
 	{
 		for (const FName& Name : TB::Keys::All())
 		{
 			TB::FKeyboardKey Row;
-			if (!TB::FindKeyboardKey(PC, Name, Row))
+			if (!TB::FindDeviceKey(PC, Name, Row, bGamepad))
 			{
+				if (bGamepad) continue;
 				UE_LOG(LogTemp, Warning, TEXT("[ToonStoryInput] Row %s has no keyboard slot."), *Name.ToString());
 				return false;
 			}
@@ -79,7 +83,7 @@ namespace
 	}
 
 	// 表の中で、Rowと同じキーを使っていて、範囲が重なる別の行。外した行（Invalid）はかぶらない。
-	TArray<FName> ConflictsFor(const TMap<FName, FKey>& Table, const TMap<FName, int32>& Scopes, FName Row)
+	TArray<FName> ConflictsFor(const TMap<FName, FKey>& Table, const TMap<FName, int32>& Scopes, FName Row, bool bGamepad)
 	{
 		TArray<FName> Result;
 		const FKey& Key = Table.FindChecked(Row);
@@ -87,9 +91,10 @@ namespace
 		{
 			return Result;
 		}
-		for (const FName& Other : TB::Keys::All())
+		for (const auto& Entry : Table)
 		{
-			if (Other != Row && Table.FindChecked(Other) == Key && Overlaps(Scopes.FindChecked(Row), Scopes.FindChecked(Other)))
+			const FName Other = Entry.Key;
+			if (Other != Row && Entry.Value == Key && Overlaps(Scopes.FindChecked(Row), Scopes.FindChecked(Other), bGamepad))
 			{
 				Result.Add(Other);
 			}
@@ -133,8 +138,16 @@ namespace
 	}
 }
 
-bool TB::IsUsableKey(const FKey& Key)
+bool TB::IsUsableKey(const FKey& Key, bool bGamepad)
 {
+	if (bGamepad)
+	{
+		static const TArray<FKey> Buttons = {EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Right,
+		    EKeys::Gamepad_FaceButton_Left, EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_RightShoulder,
+		    EKeys::Gamepad_LeftTrigger, EKeys::Gamepad_RightTrigger, EKeys::Gamepad_LeftThumbstick, EKeys::Gamepad_RightThumbstick,
+		    EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_Special_Left};
+		return Buttons.Contains(Key);
+	}
 	if (!Key.IsValid() || !Key.IsBindableToActions() || Key == EKeys::Escape || Key == EKeys::Enter || Key == EKeys::F9 || Key.IsGamepadKey() || Key.IsAxis1D() || Key.IsAxis2D() || Key.IsAxis3D() ||
 	    Key == EKeys::MouseScrollUp || Key == EKeys::MouseScrollDown || Key == EKeys::LeftCommand || Key == EKeys::RightCommand)
 	{
@@ -143,56 +156,56 @@ bool TB::IsUsableKey(const FKey& Key)
 	return !GetDefault<UInputSettings>()->ConsoleKeys.Contains(Key);
 }
 
-TB::FRemapResult TB::CheckRemap(const APlayerController* PC, FName MappingName, const FKey& NewKey)
+TB::FRemapResult TB::CheckRemap(const APlayerController* PC, FName MappingName, const FKey& NewKey, bool bGamepad)
 {
-	if (!IsUsableKey(NewKey))
+	if (!IsUsableKey(NewKey, bGamepad))
 	{
 		return Make(ERemapResult::Unusable);
 	}
 	TMap<FName, int32> Scopes;
 	TMap<FName, FKey> Table;
-	if (!BuildScopes(Scopes) || !BuildTable(PC, Table) || !Table.Contains(MappingName))
+	if (!BuildScopes(Scopes) || !BuildTable(PC, Table, bGamepad) || !Table.Contains(MappingName))
 	{
 		return Make(ERemapResult::Error);
 	}
 	Table[MappingName] = NewKey;
-	TArray<FName> Conflicts = ConflictsFor(Table, Scopes, MappingName);
+	TArray<FName> Conflicts = ConflictsFor(Table, Scopes, MappingName, bGamepad);
 	const ERemapResult Result = Conflicts.IsEmpty() ? ERemapResult::OK : ERemapResult::Conflict;
 	return Make(Result, MoveTemp(Conflicts));
 }
 
-TB::FRemapResult TB::Remap(const APlayerController* PC, FName MappingName, const FKey& NewKey)
+TB::FRemapResult TB::Remap(const APlayerController* PC, FName MappingName, const FKey& NewKey, bool bGamepad)
 {
-	FRemapResult Check = CheckRemap(PC, MappingName, NewKey);
+	FRemapResult Check = CheckRemap(PC, MappingName, NewKey, bGamepad);
 	if (Check.Result != ERemapResult::OK)
 	{
 		return Check;
 	}
 	auto* User = GetUserSettings(PC);
 	FKeyboardKey Row;
-	if (!User || !FindKeyboardKey(PC, MappingName, Row) || !MapKey(User, MappingName, Row, NewKey))
+	if (!User || !FindDeviceKey(PC, MappingName, Row, bGamepad) || !MapKey(User, MappingName, Row, NewKey))
 	{
 		return Make(ERemapResult::Error);
 	}
 	return Check;
 }
 
-TB::FRemapResult TB::SwapRemap(const APlayerController* PC, FName MappingName, const FKey& NewKey)
+TB::FRemapResult TB::SwapRemap(const APlayerController* PC, FName MappingName, const FKey& NewKey, bool bGamepad)
 {
-	if (!IsUsableKey(NewKey))
+	if (!IsUsableKey(NewKey, bGamepad))
 	{
 		return Make(ERemapResult::Unusable);
 	}
 	TMap<FName, int32> Scopes;
 	TMap<FName, FKey> Table;
 	auto* User = GetUserSettings(PC);
-	if (!User || !BuildScopes(Scopes) || !BuildTable(PC, Table) || !Table.Contains(MappingName))
+	if (!User || !BuildScopes(Scopes) || !BuildTable(PC, Table, bGamepad) || !Table.Contains(MappingName))
 	{
 		return Make(ERemapResult::Error);
 	}
 	const FKey OldKey = Table.FindChecked(MappingName);
 	Table[MappingName] = NewKey;
-	const TArray<FName> Conflicts = ConflictsFor(Table, Scopes, MappingName);
+	const TArray<FName> Conflicts = ConflictsFor(Table, Scopes, MappingName, bGamepad);
 	if (Conflicts.IsEmpty())
 	{
 		return Make(ERemapResult::NoPartner);
@@ -204,8 +217,8 @@ TB::FRemapResult TB::SwapRemap(const APlayerController* PC, FName MappingName, c
 	// 入れ替えたあとの表を先に作り、かぶりが残るなら断る。
 	const FName Partner = Conflicts[0];
 	Table[Partner] = OldKey;
-	TArray<FName> Remaining = ConflictsFor(Table, Scopes, MappingName);
-	for (const FName& Name : ConflictsFor(Table, Scopes, Partner))
+	TArray<FName> Remaining = ConflictsFor(Table, Scopes, MappingName, bGamepad);
+	for (const FName& Name : ConflictsFor(Table, Scopes, Partner, bGamepad))
 	{
 		Remaining.AddUnique(Name);
 	}
@@ -214,27 +227,32 @@ TB::FRemapResult TB::SwapRemap(const APlayerController* PC, FName MappingName, c
 		return Make(ERemapResult::Conflict, MoveTemp(Remaining));
 	}
 	FKeyboardKey Row, PartnerRow;
-	if (!FindKeyboardKey(PC, MappingName, Row) || !FindKeyboardKey(PC, Partner, PartnerRow) ||
-	    !MapKey(User, Partner, PartnerRow, OldKey) || !MapKey(User, MappingName, Row, NewKey))
+	if (!FindDeviceKey(PC, MappingName, Row, bGamepad) || !FindDeviceKey(PC, Partner, PartnerRow, bGamepad) ||
+	    !MapKey(User, Partner, PartnerRow, OldKey))
 	{
+		return Make(ERemapResult::Error);
+	}
+	if (!MapKey(User, MappingName, Row, NewKey))
+	{
+		MapKey(User, Partner, PartnerRow, PartnerRow.Key);
 		return Make(ERemapResult::Error);
 	}
 	return Make(ERemapResult::OK, {}, Partner);
 }
 
-TB::FRemapResult TB::ResetToDefault(const APlayerController* PC, FName MappingName)
+TB::FRemapResult TB::ResetToDefault(const APlayerController* PC, FName MappingName, bool bGamepad)
 {
 	TMap<FName, int32> Scopes;
 	TMap<FName, FKey> Table;
 	auto* User = GetUserSettings(PC);
 	FKeyboardKey Row;
-	if (!User || !BuildScopes(Scopes) || !BuildTable(PC, Table) || !Table.Contains(MappingName) ||
-	    !FindKeyboardKey(PC, MappingName, Row))
+	if (!User || !BuildScopes(Scopes) || !BuildTable(PC, Table, bGamepad) || !Table.Contains(MappingName) ||
+	    !FindDeviceKey(PC, MappingName, Row, bGamepad))
 	{
 		return Make(ERemapResult::Error);
 	}
 	Table[MappingName] = Row.DefaultKey;
-	TArray<FName> Conflicts = ConflictsFor(Table, Scopes, MappingName);
+	TArray<FName> Conflicts = ConflictsFor(Table, Scopes, MappingName, bGamepad);
 	if (!Conflicts.IsEmpty())
 	{
 		return Make(ERemapResult::Conflict, MoveTemp(Conflicts));
@@ -242,7 +260,7 @@ TB::FRemapResult TB::ResetToDefault(const APlayerController* PC, FName MappingNa
 	return Make(MapKey(User, MappingName, Row, Row.DefaultKey) ? ERemapResult::OK : ERemapResult::Error);
 }
 
-TB::FRemapResult TB::ResetAll(const APlayerController* PC)
+TB::FRemapResult TB::ResetAll(const APlayerController* PC, bool bGamepad)
 {
 	auto* User = GetUserSettings(PC);
 	if (!User)
@@ -254,8 +272,9 @@ TB::FRemapResult TB::ResetAll(const APlayerController* PC)
 	for (const FName& Name : Keys::All())
 	{
 		FKeyboardKey Row;
-		if (!FindKeyboardKey(PC, Name, Row))
+		if (!FindDeviceKey(PC, Name, Row, bGamepad))
 		{
+			if (bGamepad) continue;
 			UE_LOG(LogTemp, Warning, TEXT("[ToonStoryInput] Row %s has no keyboard slot."), *Name.ToString());
 			return Make(ERemapResult::Error);
 		}
