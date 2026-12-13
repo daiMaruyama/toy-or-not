@@ -17,6 +17,23 @@
 #include "Input/TBKeyLabels.h"
 #include "GameFramework/PlayerController.h"
 
+void UTBMovement::SprintPressed()
+{
+	const auto* PC = CharacterOwner ? Cast<APlayerController>(CharacterOwner->GetController()) : nullptr;
+	if (!PC || PC->IsMoveInputIgnored()) return;
+	// 表示中の機器ではなく、今回押された割り当てで判定する。Shiftは常に長押し。
+	const auto* Settings = UTBGameUserSettings::Get();
+	TB::FKeyboardKey Pad;
+	bTogglePress = Settings && Settings->UsesToggleSprint() && TB::FindDeviceKey(PC, TB::Keys::ToySprint, Pad, true) && PC->IsInputKeyDown(Pad.Key);
+	bWantsToSprint = !bTogglePress || !bWantsToSprint;
+}
+
+void UTBMovement::SprintReleased()
+{
+	if (!bTogglePress) bWantsToSprint = false;
+	bTogglePress = false;
+}
+
 void UTBMovement::Pulse(const APawn* Pawn, const FTBPadPulse& Feedback)
 {
 	auto* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;

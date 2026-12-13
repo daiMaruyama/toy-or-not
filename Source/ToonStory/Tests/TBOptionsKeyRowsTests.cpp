@@ -225,11 +225,11 @@ bool FTBOptionsKeyRowsTest::RunTest(const FString& Parameters)
 	Menu->ShowPage(TBOptionsPage::Controls);
 	TestEqual(TEXT("Jump shows C after ShowPage"), RowText(Menu, TB::Keys::Jump), FString(TEXT("C")));
 	Menu->SelectGamepadControls(true);
-	TestEqual(TEXT("パッド設定のしゃがみ表示"), RowText(Menu, TB::Keys::HumanCrouch), TB::FormatKey(EKeys::Gamepad_LeftThumbstick));
+	TestEqual(TEXT("パッド設定のしゃがみ表示"), RowText(Menu, TB::Keys::HumanCrouch), TB::FormatKey(EKeys::Gamepad_LeftShoulder));
 	Menu->BeginKeyCapture(TB::Keys::Jump);
 	TestTrue(TEXT("パッドのボタン入力を待つ"), Menu->IsCapturing());
-	Menu->ReceiveCapturedKey(EKeys::Gamepad_Special_Right);
-	TestFalse(TEXT("メニューボタンで割り当てを取り消す"), Menu->IsCapturing());
+	Menu->ReceiveCapturedKey(EKeys::Gamepad_FaceButton_Right);
+	TestFalse(TEXT("Bで割り当てを取り消す"), Menu->IsCapturing());
 	Menu->SelectGamepadControls(false);
 	TestEqual(TEXT("操作機器を戻してもキーを維持"), RowText(Menu, TB::Keys::Jump), FString(TEXT("C")));
 	return true;

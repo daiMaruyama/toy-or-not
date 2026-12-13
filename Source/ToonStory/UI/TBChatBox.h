@@ -61,7 +61,7 @@ private:
 	FString PadChoice() const;
 	int32 PadRow = 0;
 	int32 PadColumn = 0;
-	bool bPadHint = false;
+	FString PadChatKey;
 	UPROPERTY(Transient)
 	TObjectPtr<UTBChatLine> PadHint;
 	UPROPERTY(EditDefaultsOnly, Category = "Chat", meta = (DisplayName = "定型文（日本語）"))

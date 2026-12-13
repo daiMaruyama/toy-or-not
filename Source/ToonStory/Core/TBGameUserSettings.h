@@ -95,6 +95,8 @@ public:
 	void SetStickSensitivity(float Value);
 	float GetStickDeadZone() const;
 	void SetStickDeadZone(float Value);
+	bool UsesToggleSprint() const;
+	void SetToggleSprint(bool bToggle) { ToggleSprint = bToggle; }
 	bool IsStickYInverted() const;
 	void SetStickYInverted(bool Value) { InvertStickY = Value; }
 	float GetRumble() const;
@@ -152,6 +154,8 @@ private:
 	float StickDeadZone = -1.f;
 	UPROPERTY(Config)
 	int32 InvertStickY = -1;
+	UPROPERTY(Config)
+	int32 ToggleSprint = -1;
 	UPROPERTY(Config)
 	float Rumble = -1.f;
 	UPROPERTY(Config)

@@ -145,7 +145,7 @@ bool TB::IsUsableKey(const FKey& Key, bool bGamepad)
 		static const TArray<FKey> Buttons = {EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Right,
 		    EKeys::Gamepad_FaceButton_Left, EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_RightShoulder,
 		    EKeys::Gamepad_LeftTrigger, EKeys::Gamepad_RightTrigger, EKeys::Gamepad_LeftThumbstick, EKeys::Gamepad_RightThumbstick,
-		    EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_Special_Left};
+		    EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Down};
 		return Buttons.Contains(Key);
 	}
 	if (!Key.IsValid() || !Key.IsBindableToActions() || Key == EKeys::Escape || Key == EKeys::Enter || Key == EKeys::F9 || Key.IsGamepadKey() || Key.IsAxis1D() || Key.IsAxis2D() || Key.IsAxis3D() ||

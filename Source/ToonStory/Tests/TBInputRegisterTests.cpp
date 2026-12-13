@@ -57,7 +57,7 @@ bool FTBGamepadTuningTest::RunTest(const FString&)
 	auto* S = UTBGameUserSettings::Get();
 	if (!TestNotNull(TEXT("共通の操作"), Common) || !TestNotNull(TEXT("操作設定"), S)) return false;
 	const float Gain = S->GetStickSensitivity(), DeadZone = S->GetStickDeadZone(), Rumble = S->GetRumble();
-	const bool bInvert = S->IsStickYInverted(), bPad = TB::UsingGamepad();
+	const bool bInvert = S->IsStickYInverted(), bToggle = S->UsesToggleSprint(), bPad = TB::UsingGamepad();
 	const int32 Style = S->GetButtonStyle();
 	ON_SCOPE_EXIT
 	{
@@ -65,6 +65,7 @@ bool FTBGamepadTuningTest::RunTest(const FString&)
 		S->SetStickSensitivity(Gain);
 		S->SetStickDeadZone(DeadZone);
 		S->SetStickYInverted(bInvert);
+		S->SetToggleSprint(bToggle);
 		S->SetButtonStyle(Style);
 		TB::NoteInputDevice(bPad, INPUTDEVICEID_NONE);
 	};
@@ -88,7 +89,10 @@ bool FTBGamepadTuningTest::RunTest(const FString&)
 	TestTrue(TEXT("マウスの設定を維持"), FMath::IsNearlyEqual(Axis(EKeys::Mouse2D, 1.), S->GetLookScale().Y, .001));
 	S->SetRumble(0.f);
 	TestEqual(TEXT("振動を切れる"), S->GetRumble(), 0.f);
+	S->SetToggleSprint(false);
+	TestFalse(TEXT("ダッシュを長押しにできる"), S->UsesToggleSprint());
 	S->ResetGamepad();
+	TestEqual(TEXT("ダッシュの初期値を復元"), S->UsesToggleSprint(), TB::ConfigData().Controls.bDefaultToggleSprint);
 	TestEqual(TEXT("振動を既定値に戻す"), S->GetRumble(), TB::ConfigData().Controls.Rumble.Default);
 	S->SetButtonStyle(1);
 	TestEqual(TEXT("Xbox 表記"), TB::FormatKey(EKeys::Gamepad_FaceButton_Right), FString(TEXT("B")));
@@ -114,7 +118,7 @@ bool FTBGamepadBindingsTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("入力設定"), User)) return false;
 	const auto* Settings = GetDefault<UTBInputSettings>();
 	TestTrue(TEXT("メニュー操作"), ActionOfKey(Settings->ResolveContext(Settings->CommonContext), EKeys::Gamepad_Special_Right) == Settings->MenuAction.LoadSynchronous());
-	TestTrue(TEXT("人間のしゃがみ操作"), ActionOfKey(Settings->ResolveContext(Settings->HumanContext), EKeys::Gamepad_LeftThumbstick) == Settings->CrouchAction.LoadSynchronous());
+	TestTrue(TEXT("人間のしゃがみ操作"), ActionOfKey(Settings->ResolveContext(Settings->HumanContext), EKeys::Gamepad_LeftShoulder) == Settings->CrouchAction.LoadSynchronous());
 	TB::FKeyboardKey Pad, Keyboard;
 	for (FName Name : {TB::Keys::Jump, TB::Keys::PushToTalk, TB::Keys::GuideToggle, TB::Keys::HumanCrouch,
 	                   TB::Keys::HumanInteract, TB::Keys::HumanDrop, TB::Keys::HumanGaze, TB::Keys::ToyFall,
@@ -125,16 +129,21 @@ bool FTBGamepadBindingsTest::RunTest(const FString&)
 		AddInfo(Name.ToString() + TEXT(" = ") + Pad.Key.ToString());
 		TestTrue(Name.ToString() + TEXT(" に重複なし"), TB::CheckRemap(PC, Name, Pad.Key, true).Result == TB::ERemapResult::OK);
 	}
-	TestTrue(TEXT("人間のしゃがみは左スティック押し込み"), TB::FindDeviceKey(PC, TB::Keys::HumanCrouch, Pad, true) && Pad.DefaultKey == EKeys::Gamepad_LeftThumbstick);
+	TestTrue(TEXT("人間のしゃがみはLB"), TB::FindDeviceKey(PC, TB::Keys::HumanCrouch, Pad, true) && Pad.DefaultKey == EKeys::Gamepad_LeftShoulder);
+	TestTrue(TEXT("倒れる操作はLB"), TB::FindDeviceKey(PC, TB::Keys::ToyFall, Pad, true) && Pad.DefaultKey == EKeys::Gamepad_LeftShoulder);
+	TestTrue(TEXT("L3でダッシュ"), TB::FindDeviceKey(PC, TB::Keys::ToySprint, Pad, true) && Pad.DefaultKey == EKeys::Gamepad_LeftThumbstick);
+	TestTrue(TEXT("十字キー右で次の勝者へ"), TB::FindDeviceKey(PC, TB::Keys::ResultsNext, Pad, true) && Pad.DefaultKey == EKeys::Gamepad_DPad_Right);
+	TestTrue(TEXT("Bでガイドを閉じる"), TB::FindDeviceKey(PC, TB::Keys::GuideToggle, Pad, true) && Pad.DefaultKey == EKeys::Gamepad_FaceButton_Right);
+	for (const FKey Key : {EKeys::Gamepad_Special_Left, EKeys::Gamepad_Special_Right, EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Left})
+		TestFalse(TEXT("チャット・メニュー・エモート・前の観戦対象は予約済み"), TB::IsUsableKey(Key, true));
 	TestTrue(TEXT("ロビー準備のパッド枠"), TB::FindDeviceKey(PC, TB::Keys::LobbyReady, Pad, true) && Pad.DefaultKey == EKeys::Gamepad_DPad_Right);
 	FTBKeyRemapper Restore(*this, User);
 	if (Restore.Remember(TB::Keys::LobbyReady, true) && TB::FindKeyboardKey(PC, TB::Keys::LobbyReady, Keyboard))
 	{
-		TestTrue(TEXT("パッドの準備ボタンを変更"), TB::Remap(PC, TB::Keys::LobbyReady, EKeys::Gamepad_RightTrigger, true).Result == TB::ERemapResult::OK);
-		TestTrue(TEXT("変更したパッドの割り当て"), TB::FindDeviceKey(PC, TB::Keys::LobbyReady, Pad, true) && Pad.Key == EKeys::Gamepad_RightTrigger);
+		TestTrue(TEXT("パッドの準備ボタンを変更"), TB::Remap(PC, TB::Keys::LobbyReady, EKeys::Gamepad_RightThumbstick, true).Result == TB::ERemapResult::OK);
+		TestTrue(TEXT("変更したパッドの割り当て"), TB::FindDeviceKey(PC, TB::Keys::LobbyReady, Pad, true) && Pad.Key == EKeys::Gamepad_RightThumbstick);
 		TB::FKeyboardKey Unchanged;
 		TestTrue(TEXT("同じ行のキーボード割り当てを維持"), TB::FindKeyboardKey(PC, TB::Keys::LobbyReady, Unchanged) && Unchanged.Key == Keyboard.Key);
-		TestTrue(TEXT("エモート長押しとの重複を防ぐ"), TB::CheckRemap(PC, TB::Keys::LobbyReady, EKeys::Gamepad_DPad_Up, true).Result == TB::ERemapResult::Unusable);
 		TestTrue(TEXT("パッドの準備ボタンを既定に戻す"), TB::ResetToDefault(PC, TB::Keys::LobbyReady, true).Result == TB::ERemapResult::OK);
 	}
 	return !HasAnyErrors();
@@ -204,9 +213,9 @@ bool FTBRegisteredSurviveGCTest::RunTest(const FString& Parameters)
 	    ActionOfKey(Settings->ToyContext.LoadSynchronous(), EKeys::LeftControl) == Settings->CrouchAction.LoadSynchronous() &&
 	    IsStartedBound(PawnInput, Settings->CrouchAction.LoadSynchronous()));
 	const UInputAction* Push = Settings->PushAction.LoadSynchronous();
-	const UInputMappingContext* Toys = Settings->ToyContext.LoadSynchronous();
+	const UInputMappingContext* Toys = Settings->ResolveContext(Settings->ToyContext);
 	TestTrue(TEXT("Mouse and gamepad both trigger toy push"), Push &&
-	         ActionOfKey(Toys, EKeys::LeftMouseButton) == Push && ActionOfKey(Toys, EKeys::Gamepad_RightShoulder) == Push &&
+	         ActionOfKey(Toys, EKeys::LeftMouseButton) == Push && ActionOfKey(Toys, EKeys::Gamepad_RightTrigger) == Push &&
 	         IsStartedBound(PawnInput, Push));
 
 	// 設定のIAは、どれかのIMCに載っている（載っていないIAはIMCに保持されない）。
@@ -344,8 +353,11 @@ bool FTBPushToTalkInputTest::RunTest(const FString&)
 	};
 	auto Sends = [&] { return PC->LastVoiceTransmission.Get(false); };
 	Send(EKeys::Gamepad_RightThumbstick, IE_Pressed);
-	TestTrue(TEXT("右スティック押し込みで通話開始"), Sends());
+	TestFalse(TEXT("R3では送信しない"), Sends());
 	Send(EKeys::Gamepad_RightThumbstick, IE_Released);
+	Send(EKeys::Gamepad_RightShoulder, IE_Pressed);
+	TestTrue(TEXT("RBで通話開始"), Sends());
+	Send(EKeys::Gamepad_RightShoulder, IE_Released);
 	TestFalse(TEXT("離すと通話終了"), Sends());
 	Send(EKeys::V, IE_Pressed);
 	TestFalse(TEXT("Old default key stays silent"), Sends());

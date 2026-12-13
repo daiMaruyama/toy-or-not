@@ -32,10 +32,12 @@ public:
 	bool bShowKeyHint = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Card", meta = (EditCondition = "bShowKeyHint"))
 	FText KeyHint;
+	void UpdateKeyHint(const FString& Override);
 
 protected:
 	virtual void NativePreConstruct() override;
 
 private:
+	FString ShownKey;
 	void Apply();
 };

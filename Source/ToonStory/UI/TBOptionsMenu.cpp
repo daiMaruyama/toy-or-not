@@ -410,7 +410,7 @@ FString UTBOptionsMenu::CaptureHint() const
 {
 	if (!bGamepadControls) return TB::WaitingText(CaptureRow);
 	const TCHAR* Pattern = TBText::GetLanguage() == TEXT("en") ? TEXT("{0}: press a button ({1} to cancel)") : TEXT("「{0}」にするボタンを押してください（{1}で取り消し）");
-	return FString::Format(Pattern, {TB::KeyRowName(CaptureRow), TB::FormatKey(EKeys::Gamepad_Special_Right)});
+	return FString::Format(Pattern, {TB::KeyRowName(CaptureRow), TB::FormatKey(EKeys::Gamepad_FaceButton_Right)});
 }
 
 void UTBOptionsMenu::BeginKeyCapture(FName MappingName)
@@ -485,8 +485,7 @@ void UTBOptionsMenu::ReceiveCapturedKey(const FKey& Key)
 	{
 		HeldTriggerKey = Key;
 	}
-	// パッドの割り当て待ちだけは B / ○ 自体も登録できる。
-	if (Key == EKeys::Escape || Key == EKeys::Gamepad_Special_Right || (Key == EKeys::Gamepad_FaceButton_Right && (!bGamepadControls || KeyCapture != EKeyCapture::Waiting)))
+	if (Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right || Key == EKeys::Gamepad_Special_Right)
 	{
 		if (KeyCapture == EKeyCapture::Notice)
 		{

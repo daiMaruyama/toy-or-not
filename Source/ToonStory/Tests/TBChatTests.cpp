@@ -425,10 +425,12 @@ bool FTBPadChatTest::RunTest(const FString&)
 		Slate.ProcessKeyUpEvent(Event);
 	};
 	Slate.SetAllUserFocusToGameViewport();
-	Press(EKeys::Gamepad_DPad_Left);
 	if (FApp::CanEverRender() && World->GetMapName().EndsWith(TEXT("TB_Lobby")))
 	{
+		const auto Viewport = Slate.GetKeyboardFocusedWidget();
+		Press(EKeys::Gamepad_Special_Right);
 		const auto Start = Slate.GetKeyboardFocusedWidget();
+		TestTrue(TEXT("＋でロビーメニューに移る"), Start != Viewport && !PC->IsChatOpen());
 		const bool bReady = PC->GetPlayerState<ATBPlayerState>()->bReady;
 		for (FKey Key : {EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Right, EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Left})
 		{
@@ -438,7 +440,8 @@ bool FTBPadChatTest::RunTest(const FString&)
 		TestEqual(TEXT("選択移動で準備状態を変えない"), PC->GetPlayerState<ATBPlayerState>()->bReady, bReady);
 		TestTrue(TEXT("十字キーでロビーの選択が移る"), Slate.GetKeyboardFocusedWidget() != Start);
 		Press(EKeys::Gamepad_FaceButton_Right);
-		Press(EKeys::Gamepad_DPad_Left);
+		TestTrue(TEXT("Bでロビー操作に戻る"), Slate.GetKeyboardFocusedWidget() == Viewport);
+		Press(EKeys::Gamepad_Special_Right);
 		Press(EKeys::Gamepad_FaceButton_Bottom);
 		TArray<UUserWidget*> Options;
 		UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Options, UTBOptionsMenu::StaticClass(), true);
@@ -446,9 +449,11 @@ bool FTBPadChatTest::RunTest(const FString&)
 		Press(EKeys::Gamepad_FaceButton_Right);
 		TestFalse(TEXT("戻るでロビーに戻る"), Options[0]->IsInViewport());
 		Press(EKeys::Gamepad_DPad_Left);
+		Press(EKeys::Gamepad_FaceButton_Left);
+		TestFalse(TEXT("旧ショートカットではチャットを開かない"), PC->IsChatOpen());
 	}
-	Press(EKeys::Gamepad_FaceButton_Left);
-	if (!TestTrue(TEXT("十字キー左からチャットを開く"), PC->IsChatOpen())) return false;
+	Press(EKeys::Gamepad_Special_Left);
+	if (!TestTrue(TEXT("−だけでチャットを開く"), PC->IsChatOpen())) return false;
 	TArray<UUserWidget*> Widgets;
 	UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Widgets, UTBChatBox::StaticClass(), true);
 	if (Widgets.IsEmpty()) return false;

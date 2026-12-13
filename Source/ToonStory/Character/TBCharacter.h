@@ -320,8 +320,6 @@ private:
 	bool bDrivingCameraBlocked = false;
 	void CrouchPressed();
 	void CrouchReleased();
-	void SprintPressed();
-	void SprintReleased();
 	void GazePressed();
 	void GazeReleased();
 	double LastRequest = -1000;

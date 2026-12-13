@@ -350,8 +350,13 @@ FVector2D UTBGameUserSettings::GetLookScale() const
 void UTBGameUserSettings::ResetGamepad()
 {
 	StickSensitivity = StickDeadZone = Rumble = -1.f;
-	InvertStickY = -1;
+	InvertStickY = ToggleSprint = -1;
 	ButtonStyle = 0;
+}
+
+bool UTBGameUserSettings::UsesToggleSprint() const
+{
+	return ToggleSprint < 0 ? TB::ConfigData().Controls.bDefaultToggleSprint : ToggleSprint != 0;
 }
 
 bool UTBGameUserSettings::IsStickYInverted() const

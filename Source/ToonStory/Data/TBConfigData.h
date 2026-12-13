@@ -200,6 +200,8 @@ struct FTBControlConfig
 	FTBNumberSetting StickDeadZone = FTBNumberSetting(.25f, 0.f, .5f, .01f);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "操作", meta = (DisplayName = "右スティックの上下反転"))
 	bool bDefaultInvertStickY = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "操作", meta = (DisplayName = "パッドのダッシュを押すたびに切り替える"))
+	bool bDefaultToggleSprint = true;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "操作", meta = (DisplayName = "振動の強さ"))
 	FTBNumberSetting Rumble = FTBNumberSetting(.7f, 0.f, 1.f, .05f);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "振動", meta = (DisplayName = "ジャンプ"))

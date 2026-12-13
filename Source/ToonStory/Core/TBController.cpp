@@ -194,13 +194,13 @@ ATBCharacter* ATBController::GetResultViewCharacter() const
 	return nullptr;
 }
 
-void ATBController::ViewNextResultPlayer()
+void ATBController::ViewNextResultPlayer(bool bPrevious)
 {
 	const auto* State = TB::GS(GetWorld());
 	const auto Candidates = ResultViewCandidates();
 	if (Candidates.Num() < 2 || IsChatOpen() || bLobbyInput || !State || !IsResultShown()) return;
 	const int32 Current = Candidates.IndexOfByKey(GetResultViewCharacter());
-	ResultViewPlayer = Candidates[(Current + 1) % Candidates.Num()]->TBPS();
+	ResultViewPlayer = Candidates[(Current + (bPrevious ? Candidates.Num() - 1 : 1)) % Candidates.Num()]->TBPS();
 	UpdateResultView();
 }
 
@@ -589,7 +589,11 @@ void ATBController::UpdateMenuInput(bool ShowMenu, bool LobbyPointer)
 	const bool ShowPointer = ShowMenu || LobbyPointer;
 	if (!bInputModeInitialized || bLobbyInput != ShowMenu || bShowMouseCursor != ShowPointer)
 	{
-		if (ShowMenu) TalkReleased();
+		if (ShowMenu)
+		{
+			TalkReleased();
+			if (auto* Body = GetPawn<ATBCharacter>()) Body->SetSprintRequested(false);
+		}
 		const bool WasMenuOpen = bLobbyInput;
 		bInputModeInitialized = true;
 		bLobbyInput = ShowMenu;
@@ -671,6 +675,7 @@ void ATBController::FlushPressedKeys()
 {
 	Super::FlushPressedKeys();
 	TalkReleased();
+	if (auto* Body = GetPawn<ATBCharacter>()) Body->SetSprintRequested(false);
 }
 
 void ATBController::UpdateVoiceTransmission()
@@ -772,6 +777,7 @@ void ATBController::SyncInputContexts()
 void ATBController::ClearInputContexts()
 {
 	TalkReleased();
+	if (auto* Body = GetPawn<ATBCharacter>()) Body->SetSprintRequested(false);
 	if (auto* Input = AppliedContexts.IsEmpty() ? nullptr : ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
 	{
 		for (const auto& Context : AppliedContexts)
@@ -828,7 +834,7 @@ void ATBController::SetupInputComponent()
 	}
 	if (const UInputAction* Next = Settings->ResultNextAction.LoadSynchronous())
 	{
-		Enhanced->BindAction(Next, ETriggerEvent::Started, this, &ATBController::ViewNextResultPlayer);
+		Enhanced->BindAction(Next, ETriggerEvent::Started, this, &ATBController::ViewNextResultPlayer, false);
 	}
 }
 

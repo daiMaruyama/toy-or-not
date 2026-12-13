@@ -88,7 +88,6 @@ namespace TB
 	/** 接続直後はパッド、以降は実際に使った機器でガイドを切り替える。 */
 	TOONSTORY_API bool GamepadConnected();
 	TOONSTORY_API bool UsingGamepad();
-	TOONSTORY_API FString PadChatKey(bool bLobby);
 	TOONSTORY_API void NoteInputDevice(bool bPad, FInputDeviceId Device);
 	/** 既定のキーで機器を判別し、有効な最初の枠を取得する。 */
 	TOONSTORY_API bool FindDeviceKey(const APlayerController* PC, FName MappingName, FKeyboardKey& Out, bool bGamepad);

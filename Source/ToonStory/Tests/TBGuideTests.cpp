@@ -180,6 +180,12 @@ bool FTBGuideKeysTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Fixed key"), Before.Lines[2].Key, FString(TEXT("Esc")));
 	TestTrue(TEXT("No key, text only"), Before.Lines[3].Key.IsEmpty() && !Before.Lines[3].Text.IsEmpty());
 
+	TB::NoteInputDevice(true, INPUTDEVICEID_NONE);
+	const auto Pad = TB::Guide::Build(Table, PC, Human);
+	TB::NoteInputDevice(false, INPUTDEVICEID_NONE);
+	TestEqual(TEXT("既存のメニュー行を重ねない"), Pad.Lines.Num(), Before.Lines.Num());
+	TestTrue(TEXT("メニュー行をパッド表記にする"), Pad.Lines.IsValidIndex(2) && Pad.Lines[2].Key == TB::FormatKey(EKeys::Gamepad_Special_Right));
+
 	FTBKeyRemapper Remapper(*this, User);
 	Remapper.Remap(TB::Keys::HumanInteract, EKeys::Y);
 	const FTBGuideView After = TB::Guide::Build(Table, PC, Human);
@@ -264,7 +270,7 @@ bool FTBGuideToggleTest::RunTest(const FString& Parameters)
 			Settings->SaveSettings();
 		};
 		// 入力の状態は、ゲームと同じく PlayerTick に決めさせる。
-		auto Press = [&]
+		auto Press = [&](FKey Key = EKeys::H)
 		{
 			PC->PlayerTick(0.f);
 			FModifyContextOptions Options;
@@ -273,7 +279,7 @@ bool FTBGuideToggleTest::RunTest(const FString& Parameters)
 			const TArray<UInputComponent*> Stack = {PC->InputComponent};
 			for (const EInputEvent Event : {IE_Pressed, IE_Released})
 			{
-				FInputKeyEventArgs Args(nullptr, FInputDeviceId::CreateFromInternalId(0), EKeys::H, Event == IE_Released ? 0.0 : 1.0, .016f, 1, 0);
+				FInputKeyEventArgs Args(nullptr, FInputDeviceId::CreateFromInternalId(0), Key, Event == IE_Released ? 0.0 : 1.0, .016f, 1, 0);
 				Args.Event = Event;
 				PC->PlayerInput->InputKey(Args);
 				PC->PlayerInput->ProcessInputStack(Stack, .016f, false);
@@ -304,12 +310,21 @@ bool FTBGuideToggleTest::RunTest(const FString& Parameters)
 		};
 
 		Toggles(TEXT("Lobby"));
+		Press(EKeys::Gamepad_FaceButton_Right);
+		TestTrue(TEXT("通常時のBでガイドを閉じる"), Settings->IsGuideHidden());
+		Press(EKeys::Gamepad_FaceButton_Right);
+		TestFalse(TEXT("もう一度Bでガイドを表示"), Settings->IsGuideHidden());
 		HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
 		if (TestTrue(TEXT("Stage settings open"), HUD->IsStagePickerOpen())) Ignored(TEXT("Stage settings"));
 		HUD->NotifyHitBoxClick(TEXT("CancelStage"));
 		PC->PlayerTick(0.f);
 		PC->OpenChat();
-		if (TestTrue(TEXT("Chat opens"), PC->IsChatOpen())) Ignored(TEXT("Chat"));
+		if (TestTrue(TEXT("Chat opens"), PC->IsChatOpen()))
+		{
+			Ignored(TEXT("Chat"));
+			Press(EKeys::Gamepad_FaceButton_Right);
+			TestFalse(TEXT("チャット中はBでガイドを閉じない"), Settings->IsGuideHidden());
+		}
 		PC->CloseChat();
 		Toggles(TEXT("Lobby after closing"));
 
@@ -319,6 +334,8 @@ bool FTBGuideToggleTest::RunTest(const FString& Parameters)
 			Toggles(TEXT("Match"));
 			PC->bLeaveMenuOpen = true;
 			Ignored(TEXT("Pause menu"));
+			Press(EKeys::Gamepad_FaceButton_Right);
+			TestFalse(TEXT("ポーズ中はBでガイドを閉じない"), Settings->IsGuideHidden());
 			PC->bLeaveMenuOpen = false;
 		}
 		return true;

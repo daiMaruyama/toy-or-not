@@ -109,7 +109,7 @@ FString TB::FormatKey(const FKey& Key)
 		    {EKeys::Gamepad_LeftShoulder, {TEXT("LB"), TEXT("L1")}}, {EKeys::Gamepad_RightShoulder, {TEXT("RB"), TEXT("R1")}},
 		    {EKeys::Gamepad_FaceButton_Bottom, {TEXT("A"), TEXT("×")}}, {EKeys::Gamepad_FaceButton_Right, {TEXT("B"), TEXT("○")}},
 		    {EKeys::Gamepad_FaceButton_Left, {TEXT("X"), TEXT("□")}}, {EKeys::Gamepad_FaceButton_Top, {TEXT("Y"), TEXT("△")}},
-		    {EKeys::Gamepad_Special_Left, {TEXT("View"), TEXT("Share")}}, {EKeys::Gamepad_Special_Right, {TEXT("Menu"), TEXT("Options")}}};
+		    {EKeys::Gamepad_Special_Left, {TEXT("−"), TEXT("Share")}}, {EKeys::Gamepad_Special_Right, {TEXT("+"), TEXT("Options")}}};
 		const auto* Settings = UTBGameUserSettings::Get();
 		const int32 Style = Settings ? Settings->GetButtonStyle() : 0;
 		const bool bPS = Style == 0 ? bPlayStation : Style == 2;
@@ -173,11 +173,6 @@ bool TB::GamepadConnected()
 		}
 	}
 	return bConnected;
-}
-
-FString TB::PadChatKey(bool bLobby)
-{
-	return FormatKey(EKeys::Gamepad_DPad_Left) + (bLobby ? TEXT(", ") + FormatKey(EKeys::Gamepad_FaceButton_Left) : FString());
 }
 
 bool TB::UsingGamepad()

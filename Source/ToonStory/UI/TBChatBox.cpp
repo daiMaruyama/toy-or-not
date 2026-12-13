@@ -21,6 +21,11 @@
 
 namespace
 {
+	FString ChatShortcut()
+	{
+		return TB::UsingGamepad() ? TB::FormatKey(EKeys::Gamepad_Special_Left) : FString();
+	}
+
 	// 先頭行は定型文。残りは十字キーの上下で行、左右で文字を選ぶ。
 	const TCHAR* const PadRows[] = {TEXT(""), TEXT("abcdefghijklm"), TEXT("nopqrstuvwxyz"), TEXT("ABCDEFGHIJKLM"),
 	    TEXT("NOPQRSTUVWXYZ"), TEXT("0123456789 !?.,-"), TEXT("あいうえおかきくけこ"), TEXT("さしすせそたちつてと"),
@@ -80,7 +85,7 @@ void UTBChatBox::ApplyTexts()
 {
 	Input->SetHintText(TBText::Get(TEXT("Root.Chat.Placeholder")));
 	SendCaption->SetText(TBText::Get(TEXT("Root.Chat.Send")));
-	OpenCaption->SetText(bPadHint ? FText::FromString(TB::PadChatKey(true) + TEXT("  ") + TBText::String(TEXT("Guide.Chat")))
+	OpenCaption->SetText(!PadChatKey.IsEmpty() ? FText::FromString(PadChatKey + TEXT("  ") + TBText::String(TEXT("Guide.Chat")))
 	                              : TBText::Get(TEXT("Root.Chat.EnterPrompt")));
 }
 
@@ -187,7 +192,7 @@ void UTBChatBox::RefreshLines(const UTBChatLog& Log, double Now)
 	if (Log.GetRevision() != BuiltRevision || BuiltLanguageRevision != TBText::GetRevision())
 	{
 		Sync(Log);
-		if (bOpen && bPadHint) UpdatePadHint();
+		if (bOpen && !PadChatKey.IsEmpty()) UpdatePadHint();
 		BuiltLanguageRevision = TBText::GetRevision();
 	}
 	const double ShowSeconds = TB::Rules().Chat.ShowSeconds;
@@ -223,7 +228,7 @@ void UTBChatBox::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	{
 		return;
 	}
-	if (bPadHint != TB::UsingGamepad()) UpdatePadHint();
+	if (PadChatKey != ChatShortcut()) UpdatePadHint();
 	RefreshLines(*Log, FPlatformTime::Seconds());
 	if (ScrollRetryFrames > 0)
 	{
@@ -291,9 +296,9 @@ FString UTBChatBox::PadChoice() const
 
 void UTBChatBox::UpdatePadHint()
 {
-	bPadHint = TB::UsingGamepad();
+	PadChatKey = ChatShortcut();
 	ApplyTexts();
-	if (!bOpen || !bPadHint || !bLinesReady)
+	if (!bOpen || PadChatKey.IsEmpty() || !bLinesReady)
 	{
 		if (PadHint) PadHint->RemoveFromParent();
 		return;

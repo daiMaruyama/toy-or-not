@@ -1534,16 +1534,6 @@ void ATBCharacter::SetSprintRequested(bool bRequested)
 	CastChecked<UTBMovement>(GetCharacterMovement())->bWantsToSprint = bRequested;
 }
 
-void ATBCharacter::SprintPressed()
-{
-	SetSprintRequested(true);
-}
-
-void ATBCharacter::SprintReleased()
-{
-	SetSprintRequested(false);
-}
-
 void ATBCharacter::SetGazeRequested(bool bRequested)
 {
 	CastChecked<UTBMovement>(GetCharacterMovement())->bWantsToGaze = bRequested;
@@ -1633,9 +1623,10 @@ void ATBCharacter::SetupPlayerInputComponent(UInputComponent* Input)
 		}
 		if (const UInputAction* SprintAction = Settings->SprintAction.LoadSynchronous())
 		{
-			Enhanced->BindAction(SprintAction, ETriggerEvent::Started, this, &ATBCharacter::SprintPressed);
-			Enhanced->BindAction(SprintAction, ETriggerEvent::Completed, this, &ATBCharacter::SprintReleased);
-			Enhanced->BindAction(SprintAction, ETriggerEvent::Canceled, this, &ATBCharacter::SprintReleased);
+			auto* Movement = CastChecked<UTBMovement>(GetCharacterMovement());
+			Enhanced->BindAction(SprintAction, ETriggerEvent::Started, Movement, &UTBMovement::SprintPressed);
+			Enhanced->BindAction(SprintAction, ETriggerEvent::Completed, Movement, &UTBMovement::SprintReleased);
+			Enhanced->BindAction(SprintAction, ETriggerEvent::Canceled, this, &ATBCharacter::SetSprintRequested, false);
 		}
 		// 凝視は人間のIMCにだけある。陣営が変わってIMCが外れるとCompletedが来て戻る。
 		if (const UInputAction* GazeAction = Settings->GazeAction.LoadSynchronous())

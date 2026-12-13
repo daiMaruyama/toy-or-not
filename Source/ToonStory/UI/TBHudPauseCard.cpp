@@ -12,6 +12,13 @@ void UTBHudPauseCard::NativePreConstruct()
 	Apply();
 }
 
+void UTBHudPauseCard::UpdateKeyHint(const FString& Override)
+{
+	if (!bShowKeyHint || Override == ShownKey) return;
+	ShownKey = Override;
+	Apply();
+}
+
 void UTBHudPauseCard::Apply()
 {
 	// 状態ごとの層の名前は、WBP の約束（Normal / Hover / Pressed / Disabled + 部品名）。
@@ -37,7 +44,7 @@ void UTBHudPauseCard::Apply()
 		{
 			Badge->SetVisibility(bShowKeyHint ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		}
-		if (auto* Text = Cast<UTextBlock>(Find(S, TEXT("KeyHintText")))) Text->SetText(KeyHint);
+		if (auto* Text = Cast<UTextBlock>(Find(S, TEXT("KeyHintText")))) Text->SetText(ShownKey.IsEmpty() ? KeyHint : FText::FromString(ShownKey));
 		if (!bResting) continue;
 		if (UWidget* Back = Find(S, TEXT("BackGroup"))) Back->SetRenderTransformAngle(Tilt);
 		if (UWidget* Layer = Find(S, TEXT("LayerGroup"))) Layer->SetRenderTransformAngle(Tilt);

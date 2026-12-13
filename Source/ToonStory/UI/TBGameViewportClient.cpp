@@ -141,26 +141,32 @@ namespace
 			auto* Controller = Cast<ATBController>(PC);
 			if (HUD && HUD->IsChatBlocked()) bLobbyPointer = false;
 			if (Controller && Controller->IsChatOpen()) return false;
-			if (Controller && !Event.IsRepeat() &&
-			    ((bLobbyPointer && Key == EKeys::Gamepad_FaceButton_Left) || Key == EKeys::Gamepad_DPad_Left))
+			const bool bBack = Key == EKeys::Gamepad_FaceButton_Right;
+			const bool bMenu = Key == EKeys::Gamepad_Special_Right;
+			if (Event.IsRepeat() && (bBack || bMenu || Key == EKeys::Gamepad_Special_Left)) return true;
+			if (Controller && Key == EKeys::Gamepad_Special_Left && Controller->CanUseChat())
 			{
-				const auto* State = PC->GetWorld()->GetGameState<ATBGameState>();
-				if (State && (Key == EKeys::Gamepad_FaceButton_Left || State->Phase != ETBPhase::Lobby) && Controller->CanUseChat())
-				{
-					bLobbyPointer = false;
-					Controller->OpenChat();
-					return true;
-				}
+				bLobbyPointer = false;
+				Controller->OpenChat();
+				return true;
+			}
+			if (Key == EKeys::Gamepad_DPad_Left && Controller && Controller->IsSpectatingResults() && !PC->IsMoveInputIgnored() && HUD && !HUD->IsChatBlocked())
+			{
+				if (!Event.IsRepeat()) Controller->ViewNextResultPlayer(true);
+				return true;
 			}
 			if (HUD && !Event.IsRepeat() && HUD->HandleGamepadShortcut(Key)) return true;
-			if (bLobbyPointer && Key == EKeys::Gamepad_FaceButton_Right && !Event.IsRepeat())
+			if (bLobbyPointer && (bBack || bMenu))
 			{
 				bLobbyPointer = false;
 				App.SetAllUserFocusToGameViewport();
 				return true;
 			}
-			if (Key == EKeys::Gamepad_DPad_Left && HUD && PC->bShowMouseCursor && !PC->IsMoveInputIgnored() && !bLobbyPointer && !HUD->IsChatBlocked())
+			// ロビーでは＋で画面上のボタンへ移り、試合中は既存のメニュー入力に渡す。
+			if (bMenu && HUD && PC->bShowMouseCursor && !PC->IsMoveInputIgnored() && !HUD->IsChatBlocked())
 			{
+				const auto* State = PC->GetWorld()->GetGameState<ATBGameState>();
+				if (!State || State->Phase != ETBPhase::Lobby) return false;
 				bLobbyPointer = true;
 				bUseCursorClick = false;
 				HUD->FocusMenu(true);

@@ -4,6 +4,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Tests/TBTestMatch.h"
 #include "Core/TBController.h"
+#include "Core/TBGameUserSettings.h"
 #include "Core/TBGameState.h"
 #include "Core/TBGameMode.h"
 #include "UI/TBHUD.h"
@@ -37,7 +38,7 @@ namespace
 	constexpr int32 PressHeldCrouchFrame = 45;
 	constexpr int32 SwitchHeldCrouchFrame = 49;
 	constexpr int32 CheckHeldCrouchFrame = 53;
-	constexpr int32 PressHeldSprintFrame = 55;
+	constexpr int32 PressHeldSprintFrame = 57;
 	constexpr int32 SwitchHeldSprintFrame = 59;
 	constexpr int32 CheckHeldSprintFrame = 63;
 
@@ -66,6 +67,11 @@ namespace
 			{
 				// 元の状態を控えてから、人間・試合中にする。
 				bStarted = true;
+				if (bPad)
+				{
+					bOldToggle = UTBGameUserSettings::Get()->UsesToggleSprint();
+					UTBGameUserSettings::Get()->SetToggleSprint(true);
+				}
 				PausedGameMode = PC->GetWorld()->GetAuthGameMode();
 				if (PausedGameMode.IsValid())
 				{
@@ -153,30 +159,41 @@ namespace
 				SendRoleKey(EKeys::RightMouseButton, IE_Released);
 				break;
 			case ReleaseCheckToyFrame:
-				Test->TestFalse(TEXT("Toy: releasing left Shift ends sprint"), Movement->bWantsToSprint);
+				Test->TestEqual(TEXT("Shiftは離すと解除、L3は維持"), Movement->bWantsToSprint, bPad);
 				Test->TestFalse(TEXT("Toy: releasing Ctrl ends the held fall"), Movement->bWantsToCrouch);
 				break;
 			case PressToyFlushFrame:
+				if (bPad) SendRoleKey(EKeys::LeftShift, IE_Pressed);
 				SendRoleKey(EKeys::LeftControl, IE_Pressed);
 				break;
 			case FlushToyFrame:
 				Test->TestTrue(TEXT("Toy: held fall active before input focus flush"), Movement->bWantsToCrouch);
-				PC->PlayerInput->FlushPressedKeys();
+				Test->TestFalse(TEXT("L3をもう一度押すと解除"), Movement->bWantsToSprint);
+				PC->FlushPressedKeys();
 				break;
 			case CheckFlushToyFrame:
 				Test->TestFalse(TEXT("Toy: flushing pressed keys cancels the held fall"), Movement->bWantsToCrouch);
 				break;
 			case PressToyMenuFrame:
+				SendRoleKey(EKeys::LeftShift, IE_Pressed);
 				SendRoleKey(EKeys::LeftControl, IE_Pressed);
 				break;
 			case OpenToyMenuFrame:
+				Test->TestTrue(TEXT("メニュー前にダッシュ中"), Movement->bWantsToSprint);
+				SendRoleKey(EKeys::LeftShift, IE_Released);
 				Test->TestTrue(TEXT("Toy: held fall active before menu focus"), Movement->bWantsToCrouch);
 				PC->ToggleLeaveMenu();
 				break;
 			case CheckToyMenuFrame:
+				Test->TestFalse(TEXT("メニューでダッシュ解除"), Movement->bWantsToSprint);
 				Test->TestTrue(TEXT("Toy: menu takes gameplay input focus"), PC->IsLeaveMenuOpen() && PC->IsMoveInputIgnored());
 				Test->TestFalse(TEXT("Toy: menu focus releases the held fall without needing key-up"), Movement->bWantsToCrouch);
 				SendRoleKey(EKeys::LeftControl, IE_Released);
+				if (bPad)
+				{
+					auto* HUD = PC->GetHUD<ATBHUD>();
+					Test->TestTrue(TEXT("Bで試合に戻る"), HUD && HUD->HandleGamepadShortcut(EKeys::Gamepad_FaceButton_Right) && !PC->IsLeaveMenuOpen());
+				}
 				if (PC->IsLeaveMenuOpen()) PC->ToggleLeaveMenu();
 				break;
 			case BackToHumanFrame:
@@ -194,13 +211,23 @@ namespace
 				PC->SyncInputContexts();
 				break;
 			case CheckHeldCrouchFrame:
+				if (bPad) UTBGameUserSettings::Get()->SetToggleSprint(false);
 				// 左Ctrlと右クリックは押したまま。IMCが外れてCompletedが来れば戻る。
 				Test->TestFalse(TEXT("Held: crouch ends when the role changes to Toy"), Movement->bWantsToCrouch);
 				Test->TestFalse(TEXT("Held: gaze ends when the role changes to Toy"), Movement->bWantsToGaze);
 				SendRoleKey(EKeys::LeftControl, IE_Released);
 				SendRoleKey(EKeys::RightMouseButton, IE_Released);
 				break;
+			case CheckHeldCrouchFrame + 1:
+				SendRoleKey(EKeys::LeftShift, IE_Pressed);
+				break;
+			case CheckHeldCrouchFrame + 2:
+				Test->TestTrue(TEXT("長押し設定でダッシュ開始"), Movement->bWantsToSprint);
+				SendRoleKey(EKeys::LeftShift, IE_Released);
+				break;
 			case PressHeldSprintFrame:
+				Test->TestFalse(TEXT("長押し設定では離すと解除"), Movement->bWantsToSprint);
+				if (bPad) UTBGameUserSettings::Get()->SetToggleSprint(true);
 				SendRoleKey(EKeys::LeftShift, IE_Pressed);
 				break;
 			case SwitchHeldSprintFrame:
@@ -225,8 +252,8 @@ namespace
 		{
 			if (bPad)
 			{
-				if (Key == EKeys::LeftControl) Key = EKeys::Gamepad_LeftThumbstick;
-				else if (Key == EKeys::LeftShift) Key = EKeys::Gamepad_LeftShoulder;
+				if (Key == EKeys::LeftControl) Key = EKeys::Gamepad_LeftShoulder;
+				else if (Key == EKeys::LeftShift) Key = EKeys::Gamepad_LeftThumbstick;
 				else if (Key == EKeys::RightMouseButton) Key = EKeys::Gamepad_LeftTrigger;
 			}
 			FInputKeyEventArgs Args(nullptr, FInputDeviceId::CreateFromInternalId(0), Key, Event == IE_Released ? 0.0 : 1.0, .016f, 1, 0);
@@ -237,6 +264,7 @@ namespace
 		// 押したキーを離し、陣営とフェーズを元へ戻す。途中で抜けても残さない。
 		void Finish()
 		{
+			if (bPad && bStarted) UTBGameUserSettings::Get()->SetToggleSprint(bOldToggle);
 			if (!PC.IsValid()) return;
 			SendRoleKey(EKeys::LeftControl, IE_Released);
 			SendRoleKey(EKeys::LeftShift, IE_Released);
@@ -266,6 +294,7 @@ namespace
 		TWeakObjectPtr<ATBController> PC;
 		FAutomationTestBase* Test;
 		bool bPad;
+		bool bOldToggle = false;
 		int32 Frame = 0;
 		double CurtainWaitStart = -1;
 		double StandWaitFrom = -1;
@@ -296,6 +325,12 @@ bool FTBRoleKeysTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("Pawn"), Cast<ATBCharacter>(PC->GetPawn()) != nullptr)) return false;
 	ADD_LATENT_AUTOMATION_COMMAND(FTBRoleKeysCommand(PC, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FTBRoleKeysCommand(PC, this, true));
+	// ロビーに戻る幕が次のテストのメニュー・チャット入力を遮らないようにする。
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Player = TWeakObjectPtr<ATBController>(PC), Start = -1.0, bFirst = true]() mutable
+	{
+		if (bFirst) { bFirst = false; return false; }
+		return !Player.IsValid() || !TBTest::WaitForCurtain(*Player, Start);
+	}));
 	return true;
 }
 #endif

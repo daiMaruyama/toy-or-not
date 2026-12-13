@@ -49,12 +49,18 @@ void TBOptionsPages::BuildControls(UTBOptionsMenu& Menu, UTBGameUserSettings& Se
 	Invert(Label(TEXT("右スティック上下反転"), TEXT("Invert stick Y")), true);
 	Slider(Label(TEXT("デッドゾーン"), TEXT("Stick dead zone")), Controls.StickDeadZone, &S::GetStickDeadZone, &S::SetStickDeadZone);
 	Slider(Label(TEXT("振動の強さ"), TEXT("Vibration")), Controls.Rumble, &S::GetRumble, &S::SetRumble);
-	auto* Style = Menu.AddRow(TBOptionsPage::Controls, Label(TEXT("ボタン表記"), TEXT("Button icons")), false);
-	const TArray<FString> Styles = {bEnglish ? TEXT("Auto") : TEXT("自動"), TEXT("Xbox"), TEXT("PlayStation")};
-	Style->VisibleFor = [&Menu] { return Menu.UsesGamepadControls(); };
-	Style->Choices = [Styles] { return Styles; };
-	Style->Value = [&Settings, Styles] { return Styles[Settings.GetButtonStyle()]; };
-	Style->Select = [&Settings](int32 Index) { Settings.SetButtonStyle(Index); Settings.SaveSettings(); };
+	auto PadChoice = [&](FText Text, TArray<FString> Choices, auto Get, auto Set)
+	{
+		auto* Row = Menu.AddRow(TBOptionsPage::Controls, Text, false);
+		Row->VisibleFor = [&Menu] { return Menu.UsesGamepadControls(); };
+		Row->Choices = [Choices] { return Choices; };
+		Row->Value = [&Settings, Choices, Get] { return Choices[(Settings.*Get)()]; };
+		Row->Select = [&Settings, Set](int32 Index) { Set(Index); Settings.SaveSettings(); };
+	};
+	PadChoice(Label(TEXT("ダッシュ操作"), TEXT("Sprint mode")), {bEnglish ? TEXT("Hold") : TEXT("長押し"), bEnglish ? TEXT("Toggle") : TEXT("切り替え")},
+	          &S::UsesToggleSprint, [&Settings](int32 Index) { Settings.SetToggleSprint(Index == 1); });
+	PadChoice(Label(TEXT("ボタン表記"), TEXT("Button icons")), {bEnglish ? TEXT("Auto") : TEXT("自動"), TEXT("Xbox"), TEXT("PlayStation")},
+	          &S::GetButtonStyle, [&Settings](int32 Index) { Settings.SetButtonStyle(Index); });
 
 	const TCHAR* SectionKeys[] = {TEXT("Keys.Common"), TEXT("Keys.Human"), TEXT("Keys.Toy"), TEXT("Keys.Lobby"), TEXT("Keys.Results")};
 	int32 SectionIndex = 0;
