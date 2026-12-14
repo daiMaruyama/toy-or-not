@@ -22,10 +22,11 @@ namespace
 	// Keys::AllのどれかがどのIMCにも無い、または別のIMCにも入っていればfalse。同じIMC内のキーボードとパッドの重複は正常。
 	bool BuildScopes(TMap<FName, int32>& Scopes)
 	{
-		const auto Contexts = GetDefault<UTBInputSettings>()->ContextSlots();
+		const auto* Settings = GetDefault<UTBInputSettings>();
+		const auto Contexts = Settings->ContextSlots();
 		for (int32 Scope = 0; Scope < Contexts.Num(); ++Scope)
 		{
-			const UInputMappingContext* Context = Contexts[Scope]->IsNull() ? nullptr : Contexts[Scope]->LoadSynchronous();
+			const UInputMappingContext* Context = Settings->ResolveContext(*Contexts[Scope]);
 			if (!Context)
 			{
 				continue;

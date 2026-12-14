@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
 #include "InputModifiers.h"
+#include "UObject/StrongObjectPtr.h"
 #include "TBInputSettings.generated.h"
 
 class UInputAction;
@@ -119,6 +120,6 @@ public:
 	/** 設定のIMCをUserSettingsに登録する。登録したIMCは強参照で持たれ、IAもIMCから持たれる。何度呼んでも安全。 */
 	static void RegisterContexts(const ULocalPlayer* LocalPlayer);
 private:
-	UPROPERTY(Transient)
-	TMap<TObjectPtr<UInputMappingContext>, TObjectPtr<UInputMappingContext>> RuntimeContexts;
+	// 設定の既定オブジェクトはパッケージ版の GC 対象外。実行用 IMC だけを強参照で保持する。
+	mutable TMap<FSoftObjectPath, TStrongObjectPtr<UInputMappingContext>> RuntimeContexts;
 };

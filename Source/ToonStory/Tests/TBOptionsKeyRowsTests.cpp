@@ -179,14 +179,18 @@ bool FTBPadMenuTest::RunTest(const FString&)
 		Slate.SetAllUserFocusToGameViewport();
 		TB::NoteInputDevice(bPad, INPUTDEVICEID_NONE);
 	};
-	auto Press = [&](FKey Key)
+	auto Press = [&](FKey Key, uint32 User = 0)
 	{
-		const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
+		const FKeyEvent Event(Key, FModifierKeysState(), User, false, 0, 0);
 		Slate.ProcessKeyDownEvent(Event);
 		Slate.ProcessKeyUpEvent(Event);
 	};
 	if (!TestTrue(TEXT("設定画面にフォーカスがある"), Menu->HasFocusedDescendants())) return false;
 	TB::NoteInputDevice(false, INPUTDEVICEID_NONE);
+	const bool bHadSecondUser = Slate.GetUser(1).IsValid();
+	Press(EKeys::Gamepad_RightThumbstick, 1);
+	TestFalse(TEXT("別ユーザーのボタンで操作ガイドを切り替えない"), TB::UsingGamepad());
+	if (!bHadSecondUser) Slate.UnregisterUser(1);
 	Press(EKeys::Gamepad_RightShoulder);
 	Press(EKeys::Gamepad_RightShoulder);
 	TestEqual(TEXT("肩ボタンで操作タブへ"), Menu->GetPage(), TBOptionsPage::Controls);

@@ -118,6 +118,7 @@ namespace
 		}
 		virtual bool HandleKeyUpEvent(FSlateApplication& App, const FKeyEvent& Event) override
 		{
+			if (!IsRelevantInput(Event)) return false;
 			if (Event.GetKey() != EKeys::Virtual_Gamepad_Accept.GetVirtualKey())
 				return Event.GetKey().IsGamepadKey() && CanPoint(App) && FAnalogCursor::HandleKeyUpEvent(App, Event);
 			if (!bClickHeld) return false;
@@ -128,7 +129,7 @@ namespace
 		virtual bool HandleKeyDownEvent(FSlateApplication& App, const FKeyEvent& Event) override
 		{
 			auto* PC = Player(App);
-			if (!PC) return false;
+			if (!PC || !IsRelevantInput(Event)) return false;
 			const FKey Key = Event.GetKey();
 			if (!Event.IsRepeat()) TB::NoteInputDevice(Key.IsGamepadKey(), Event.GetInputDeviceId());
 			if (Key == EKeys::F9)
@@ -136,7 +137,7 @@ namespace
 				if (!Event.IsRepeat()) Viewport->ToggleUI();
 				return true;
 			}
-			if (!Key.IsGamepadKey() || !IsRelevantInput(Event)) return false;
+			if (!Key.IsGamepadKey()) return false;
 			auto* HUD = Cast<ATBHUD>(PC->GetHUD());
 			auto* Controller = Cast<ATBController>(PC);
 			if (HUD && HUD->IsChatBlocked()) bLobbyPointer = false;

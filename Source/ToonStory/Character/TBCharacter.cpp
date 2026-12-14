@@ -1507,7 +1507,7 @@ void ATBCharacter::Yaw(float InputValue)
 	}
 }
 
-// オプションで選んだ感度と上下反転。設定がないとき（専用サーバーなど）はそのまま。
+// 運ばれている間の見下ろし角は掴まれた時点の値で固定する。
 void ATBCharacter::Pitch(float InputValue)
 {
 	if (!IsMovementLocked())

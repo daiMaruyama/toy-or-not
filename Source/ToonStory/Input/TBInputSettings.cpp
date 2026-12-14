@@ -56,10 +56,11 @@ void UTBInputSettings::PostEditChangeProperty(FPropertyChangedEvent& Event)
 // アセットの割り当て順と修飾子を保ち、変更のある IMC だけをメモリ上に複製する。
 const UInputMappingContext* UTBInputSettings::ResolveContext(const TSoftObjectPtr<UInputMappingContext>& Soft) const
 {
+	if (Soft.IsNull()) return nullptr;
+	const FSoftObjectPath& Path = Soft.ToSoftObjectPath();
+	if (const auto* Found = RuntimeContexts.Find(Path)) return Found->Get();
 	auto* Source = Soft.LoadSynchronous();
 	if (!Source) return nullptr;
-	auto& Cache = GetMutableDefault<UTBInputSettings>()->RuntimeContexts;
-	if (const auto* Found = Cache.Find(Source)) return Found->Get();
 	UInputMappingContext* Result = Source;
 	for (const auto& Mapping : Source->GetMappings())
 	{
@@ -88,7 +89,7 @@ const UInputMappingContext* UTBInputSettings::ResolveContext(const TSoftObjectPt
 		if (Result == Source) Result = DuplicateObject<UInputMappingContext>(Source, GetTransientPackage());
 		UTBDeviceModifier::Install(*Result);
 	}
-	Cache.Add(Source, Result);
+	RuntimeContexts.Emplace(Path, TStrongObjectPtr<UInputMappingContext>(Result));
 	return Result;
 }
 

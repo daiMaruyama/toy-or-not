@@ -203,7 +203,9 @@ bool FTBRegisteredSurviveGCTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Human context is detached"), Input->HasMappingContext(Settings->ResolveContext(Settings->HumanContext)));
 	TestFalse(TEXT("Toy context is detached"), Input->HasMappingContext(Settings->ResolveContext(Settings->ToyContext)));
 	TestFalse(TEXT("Lobby context is detached"), Input->HasMappingContext(Settings->ResolveContext(Settings->LobbyContext)));
+	const auto BeforeGC = Settings->GetAllContexts();
 	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestTrue(TEXT("GC 後も登録済みの実行用 IMC を再利用する"), Settings->GetAllContexts() == BeforeGC);
 
 	// 付け直しても、IMCのActionと結びのActionは同じオブジェクト。
 	Info->Team = ETBTeam::Human;
