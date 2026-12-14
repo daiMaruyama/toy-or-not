@@ -58,7 +58,8 @@ public:
 
 	// キーの付け替え。「変える」で待ちに入り、次のキー（マウスのボタンも）を受け取る。テストからも使う。
 	bool UsesGamepadControls() const { return bGamepadControls; }
-	void SelectGamepadControls(bool bGamepad);
+	int32 ControlDeviceIndex() const { return ControlsOverride.IsSet() ? (ControlsOverride.GetValue() ? 2 : 1) : 0; }
+	void SelectGamepadControls(TOptional<bool> Gamepad);
 	void BeginKeyCapture(FName MappingName);
 	void ReceiveCapturedKey(const FKey& Key);
 	void ConfirmKeySwap();
@@ -159,6 +160,8 @@ private:
 	int32 Page = 0;
 	double ConfirmUntil = 0;
 	EKeyCapture KeyCapture = EKeyCapture::None;
+	// 編集する機器はこの画面だけで固定できる。操作ガイドは引き続き入力に追従する。
+	TOptional<bool> ControlsOverride;
 	bool bGamepadControls = false;
 	bool bPadAttached = false;
 	FString CaptureHint() const;

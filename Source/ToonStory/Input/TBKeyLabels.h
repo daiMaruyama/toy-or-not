@@ -85,6 +85,8 @@ namespace TB
 		int32 Slot = 0; // EPlayerMappableKeySlotの値
 		FName DeviceId;
 	};
+	/** Steam 版で仮想 Xbox パッドの元のボタン表記を取得する。 */
+	void EnableSteamLabels(bool bEnable);
 	/** 接続直後はパッド、以降は実際に使った機器でガイドを切り替える。 */
 	TOONSTORY_API bool GamepadConnected();
 	TOONSTORY_API bool UsingGamepad();

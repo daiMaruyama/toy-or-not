@@ -98,6 +98,14 @@ bool FTBGamepadTuningTest::RunTest(const FString&)
 	TestEqual(TEXT("Xbox 表記"), TB::FormatKey(EKeys::Gamepad_FaceButton_Right), FString(TEXT("B")));
 	S->SetButtonStyle(2);
 	TestEqual(TEXT("PS 表記"), TB::FormatKey(EKeys::Gamepad_FaceButton_Right), FString(TEXT("○")));
+	S->SetButtonStyle(3);
+	TestEqual(TEXT("Nintendo 下ボタン"), TB::FormatKey(EKeys::Gamepad_FaceButton_Bottom), FString(TEXT("B")));
+	TestEqual(TEXT("Nintendo 右ボタン"), TB::FormatKey(EKeys::Gamepad_FaceButton_Right), FString(TEXT("A")));
+	TestEqual(TEXT("Nintendo PTT"), TB::FormatKey(EKeys::Gamepad_RightShoulder), FString(TEXT("R")));
+	TestEqual(TEXT("Nintendo 押す"), TB::FormatKey(EKeys::Gamepad_RightTrigger), FString(TEXT("ZR")));
+	S->SetButtonStyle(4);
+	TestEqual(TEXT("SteamでAB交換時の決定"), TB::FormatKey(EKeys::Gamepad_FaceButton_Bottom), FString(TEXT("A")));
+	TestEqual(TEXT("SteamでXY交換時の送信"), TB::FormatKey(EKeys::Gamepad_FaceButton_Top), FString(TEXT("Y")));
 	TB::NoteInputDevice(true, INPUTDEVICEID_NONE);
 	TestTrue(TEXT("パッドへ切り替え"), TB::UsingGamepad());
 	TB::NoteInputDevice(false, INPUTDEVICEID_NONE);

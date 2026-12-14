@@ -191,6 +191,7 @@ UTBKeyRow* UTBOptionsMenu::AddKeyRow(int32 PageIndex, const FText& Label, FName 
 void UTBOptionsMenu::ShowPage(int32 Index)
 {
 	Page = FMath::Clamp(Index, 0, Pages.Num() - 1);
+	if (Page == TBOptionsPage::Controls && !IsCapturing() && !ControlsOverride.IsSet()) bGamepadControls = TB::UsingGamepad();
 	if (Page == TBOptionsPage::Audio)
 	{
 		SpeakerRefreshElapsed = 0.f;
@@ -264,10 +265,11 @@ void UTBOptionsMenu::RefreshLocalizedText()
 	ShowPage(Page);
 }
 
-void UTBOptionsMenu::SelectGamepadControls(bool bGamepad)
+void UTBOptionsMenu::SelectGamepadControls(TOptional<bool> Gamepad)
 {
-	if (IsCapturing()) CancelKeyCapture(false);
-	bGamepadControls = bGamepad;
+	if (IsCapturing()) return;
+	ControlsOverride = Gamepad;
+	bGamepadControls = Gamepad.Get(TB::UsingGamepad());
 	RefreshRows();
 }
 
@@ -379,10 +381,15 @@ void UTBOptionsMenu::RevertVideoMode()
 void UTBOptionsMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
-	if (bBuilt && bPadAttached != TB::GamepadConnected())
+	if (bBuilt && Page == TBOptionsPage::Controls)
 	{
-		bPadAttached = !bPadAttached;
-		SelectGamepadControls(bPadAttached);
+		const bool bConnected = TB::GamepadConnected();
+		if (bPadAttached && !bConnected && bGamepadControls && IsCapturing()) CancelKeyCapture(false);
+		bPadAttached = bConnected;
+		// 選択肢やキー割り当ての操作中は編集先を変えない。
+		if (!ControlsOverride.IsSet() && !IsCapturing() && bGamepadControls != TB::UsingGamepad() &&
+		    !Rows.ContainsByPredicate([](const UTBOptionRow* Row) { return Row->IsChoiceOpen(); }))
+			SelectGamepadControls({});
 	}
 	if (bBuilt && Page == TBOptionsPage::Audio)
 	{

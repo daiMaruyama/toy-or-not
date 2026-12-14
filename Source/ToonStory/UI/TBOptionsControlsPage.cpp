@@ -37,10 +37,11 @@ void TBOptionsPages::BuildControls(UTBOptionsMenu& Menu, UTBGameUserSettings& Se
 
 	const FString Keyboard = Label(TEXT("キーボード・マウス"), TEXT("Keyboard / Mouse")).ToString();
 	const FString Gamepad = Label(TEXT("コントローラー"), TEXT("Controller")).ToString();
-	auto* Device = Menu.AddRow(TBOptionsPage::Controls, Label(TEXT("操作機器"), TEXT("Input device")), false);
-	Device->Value = [&Menu, Keyboard, Gamepad] { return Menu.UsesGamepadControls() ? Gamepad : Keyboard; };
-	Device->Choices = [Keyboard, Gamepad] { return TArray<FString>{Keyboard, Gamepad}; };
-	Device->Select = [&Menu](int32 Index) { Menu.SelectGamepadControls(Index == 1); };
+	const TArray<FString> Devices = {bEnglish ? TEXT("Auto") : TEXT("自動"), Keyboard, Gamepad};
+	auto* Device = Menu.AddRow(TBOptionsPage::Controls, Label(TEXT("設定する機器"), TEXT("Edit controls for")), false);
+	Device->Value = [&Menu, Devices] { return Devices[Menu.ControlDeviceIndex()]; };
+	Device->Choices = [Devices] { return Devices; };
+	Device->Select = [&Menu](int32 Index) { Menu.SelectGamepadControls(Index ? TOptional<bool>(Index == 2) : TOptional<bool>()); };
 
 	using S = UTBGameUserSettings;
 	Slider(TBText::Get(TEXT("Options.MouseSensitivity")), Controls.MouseSensitivity, &S::GetMouseSensitivity, &S::SetMouseSensitivity, false);
@@ -59,7 +60,8 @@ void TBOptionsPages::BuildControls(UTBOptionsMenu& Menu, UTBGameUserSettings& Se
 	};
 	PadChoice(Label(TEXT("ダッシュ操作"), TEXT("Sprint mode")), {bEnglish ? TEXT("Hold") : TEXT("長押し"), bEnglish ? TEXT("Toggle") : TEXT("切り替え")},
 	          &S::UsesToggleSprint, [&Settings](int32 Index) { Settings.SetToggleSprint(Index == 1); });
-	PadChoice(Label(TEXT("ボタン表記"), TEXT("Button icons")), {bEnglish ? TEXT("Auto") : TEXT("自動"), TEXT("Xbox"), TEXT("PlayStation")},
+	PadChoice(Label(TEXT("ボタン表記"), TEXT("Button icons")), {bEnglish ? TEXT("Auto") : TEXT("自動"), TEXT("Xbox"), TEXT("PlayStation"),
+	          bEnglish ? TEXT("Nintendo (B confirm)") : TEXT("Nintendo (B決定)"), bEnglish ? TEXT("Nintendo (A confirm)") : TEXT("Nintendo (A決定)")},
 	          &S::GetButtonStyle, [&Settings](int32 Index) { Settings.SetButtonStyle(Index); });
 
 	const TCHAR* SectionKeys[] = {TEXT("Keys.Common"), TEXT("Keys.Human"), TEXT("Keys.Toy"), TEXT("Keys.Lobby"), TEXT("Keys.Results")};

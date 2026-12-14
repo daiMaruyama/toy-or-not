@@ -101,9 +101,9 @@ public:
 	void SetStickYInverted(bool Value) { InvertStickY = Value; }
 	float GetRumble() const;
 	void SetRumble(float Value);
-	// 自動・Xbox・PlayStation の順。
-	int32 GetButtonStyle() const { return FMath::Clamp(ButtonStyle, 0, 2); }
-	void SetButtonStyle(int32 Value) { ButtonStyle = FMath::Clamp(Value, 0, 2); }
+	// 自動・Xbox・PlayStation・Nintendo（下がB／下がA）の順。
+	int32 GetButtonStyle() const { return FMath::Clamp(ButtonStyle, 0, 4); }
+	void SetButtonStyle(int32 Value) { ButtonStyle = FMath::Clamp(Value, 0, 4); }
 	// 視点の入力に掛ける倍率。X は左右、Y は上下（上下反転なら負）。
 	FVector2D GetLookScale() const;
 

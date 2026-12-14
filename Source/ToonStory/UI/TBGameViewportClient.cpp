@@ -225,6 +225,7 @@ void UTBGameViewportClient::Init(FWorldContext& WorldContext, UGameInstance* Own
 	Super::Init(WorldContext, OwningGameInstance, bCreateNewAudioDevice);
 	if (FSlateApplication::IsInitialized())
 	{
+		TB::EnableSteamLabels(true);
 		UIShortcut = MakeShared<FTBUIShortcut>(this);
 		FSlateApplication::Get().RegisterInputPreProcessor(UIShortcut, 0);
 	}
@@ -254,6 +255,7 @@ void UTBGameViewportClient::ReleaseScreenMessagePolicy()
 void UTBGameViewportClient::ReleaseShortcut()
 {
 	if (UIShortcut && FSlateApplication::IsInitialized()) FSlateApplication::Get().UnregisterInputPreProcessor(UIShortcut);
+	if (UIShortcut) TB::EnableSteamLabels(false);
 	UIShortcut.Reset();
 	FocusBeforeHiding.Reset();
 }
