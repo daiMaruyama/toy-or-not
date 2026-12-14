@@ -10,6 +10,11 @@
 #include "GamePlay/Items/TBMirror.h"
 #include "GamePlay/TBRuleMath.h"
 #include "Math/RotationMatrix.h"
+#include "EngineUtils.h"
+#include "Core/TBGameState.h"
+#include "Core/TBPlayerState.h"
+#include "GamePlay/TBBoxEscapeCourse.h"
+#include "GamePlay/TBRoundAchievements.h"
 
 namespace
 {
@@ -91,4 +96,66 @@ TB::EToyGazeSource TB::ClassifyToyGaze(ATBCharacter* Toy, ATBCharacter* Human)
 	bool bSeen = false, bGazed = false, bMirrorOnly = false;
 	EvaluateObservation(Toy, Human, bSeen, bGazed, &bMirrorOnly);
 	return !bGazed ? EToyGazeSource::None : bMirrorOnly ? EToyGazeSource::Mirror : EToyGazeSource::Direct;
+}
+
+// 視界に入るだけでは止めない。誰か1人にでも凝視され続けたら止める。
+void TB::UpdateToyGaze(UWorld* World, UTBRoundAchievements& Achievements, float DeltaSeconds)
+{
+	using TBRuleMath::EGazeState;
+	static_assert(uint8(ETBGazeState::Frozen) == uint8(EGazeState::Frozen) && uint8(ETBGazeState::Gazed) == uint8(EGazeState::Gazed));
+	if (const auto* State = TB::GS(World); State && State->IsPreparing()) return;
+	TArray<ATBCharacter*> Humans, Toys;
+	for (TActorIterator<ATBCharacter> It(World); It; ++It)
+	{
+		auto* ToyPlayerInfo = It->TBPS();
+		if (!ToyPlayerInfo)
+		{
+			continue;
+		}
+		if (ToyPlayerInfo->Team == ETBTeam::Human)
+		{
+			Humans.Add(*It);
+		}
+		else if (ToyPlayerInfo->Team == ETBTeam::Toy &&
+		         (ToyPlayerInfo->ToyState == ETBToyState::Free || ToyPlayerInfo->ToyState == ETBToyState::Boxed))
+		{
+			Toys.Add(*It);
+		}
+		else if (ToyPlayerInfo->Team == ETBTeam::Toy)
+		{
+			ToyPlayerInfo->SetGaze(ETBGazeState::None);
+		}
+	}
+	const auto& Gaze = TB::Rules().Gaze;
+	for (auto* Toy : Toys)
+	{
+		auto* Info = Toy->TBPS();
+		if (Toy->EscapeVehicle) { Toy->SetFrozen(false); Info->SetGaze(ETBGazeState::None); continue; }
+		if (Info->ToyState == ETBToyState::Boxed)
+		{
+			const auto* State = TB::GS(World);
+			const auto* Course = State ? ATBBoxEscapeCourse::Find(World, State->Box) : nullptr;
+			if (Course && Course->Protects(Toy)) { Toy->SetFrozen(false); Info->SetGaze(ETBGazeState::None); continue; }
+		}
+		bool bSeen = false, bGazed = false;
+		for (auto* Human : Humans)
+		{
+			if (!Toy->CanBeFrozenBy(Human)) continue;
+			bool bHumanSeen = false, bHumanGazed = false;
+			TB::ObserveToy(Toy, Human, bHumanSeen, bHumanGazed);
+			bSeen |= bHumanSeen;
+			bGazed |= bHumanGazed;
+			if (bGazed) break;
+		}
+		// 止まっているかはbFrozenに合わせる。運搬などで外から解かれたら数え直す。
+		TBRuleMath::FGazeStep Current{static_cast<EGazeState>(Info->GazeState), Info->GazedSeconds};
+		if (Info->bFrozen) Current = {EGazeState::Frozen, 0.f};
+		else if (Current.State == EGazeState::Frozen) Current = {};
+		const auto Next = TBRuleMath::AdvanceGaze(Current, bSeen, bGazed, DeltaSeconds, Gaze.FreezeDelaySeconds,
+		                                          Gaze.bReleaseWhenGazeEnds);
+		Info->SetGaze(static_cast<ETBGazeState>(Next.State), Next.GazedSeconds);
+		if (!Info->bFrozen && Next.State == EGazeState::Frozen && bGazed)
+			Achievements.OnMirrorFreeze(Toy, Humans);
+		Toy->SetFrozen(Next.State == EGazeState::Frozen);
+	}
 }

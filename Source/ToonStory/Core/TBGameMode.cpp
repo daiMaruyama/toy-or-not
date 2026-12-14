@@ -25,7 +25,6 @@
 #include "Character/TBNPCNavigation.h"
 #include "Character/TBToyCharacter.h"
 #include "GamePlay/TBBox.h"
-#include "GamePlay/TBBoxLid.h"
 #include "Data/TBPresentationData.h"
 #include "GamePlay/TBTVCamera.h"
 #include "GamePlay/TBHumanEntrance.h"
@@ -49,9 +48,6 @@
 
 namespace
 {
-	// Survives GameMode replacement during seamless travel; controllers must not accept the prior round's role.
-	uint32 NextPreparationRound = 0;
-	constexpr double ResultDurationSeconds = 10.;
 	constexpr double LobbyReturnRetrySeconds = 5.;
 	constexpr int32 MaxLobbyReturnAttempts = 3;
 }
@@ -590,373 +586,7 @@ void ATBGameMode::StartRound(APlayerController* PlayerController, float StageRev
 		}
 		return;
 	}
-	int32 Items = 0, Boxes = 0;
-	for (TActorIterator<ATBPickup> It(GetWorld()); It; ++It)
-	{
-		if (!It->bTaken)
-		{
-			++Items;
-		}
-	}
-	for (TActorIterator<ATBBox> It(GetWorld()); It; ++It)
-	{
-		MatchInfo->Box = *It;
-		++Boxes;
-	}
-	if (Boxes != 1 || Items < MatchInfo->Settings.RequiredItems)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[ToyBoxMatch] Start refused on %s: boxes %d, items %d/%d"),
-		       *GetWorld()->GetMapName(), Boxes, Items, MatchInfo->Settings.RequiredItems);
-		if (HostController)
-		{
-			HostController->ClientNotice(
-			    FString::Printf(TEXT("Map requires exactly one box and enough items (boxes %d, items %d/%d)."), Boxes,
-			                    Items, MatchInfo->Settings.RequiredItems));
-		}
-		return;
-	}
-	if ((MatchInfo->Settings.NPCHumans > 0 || MatchInfo->Settings.NPCToys > 0) &&
-	    !TBNPCNavigation::Prepare(GetWorld()))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[ToyBoxMatch] Start refused map=%s reason=NPC navigation npcHuman=%d npcToy=%d"),
-		    *GetWorld()->GetMapName(), MatchInfo->Settings.NPCHumans, MatchInfo->Settings.NPCToys);
-		if (HostController) HostController->ClientNotice(TEXT("NPCの移動経路を準備できませんでした。"));
-		return;
-	}
-	RoundEntrance = ATBHumanEntrance::Find(GetWorld());
-	EntranceCursor = 0;
-	FString SetupError;
-	if ((TBLobbySettings::StageIndex(GetWorld()) == TBLobbySettings::HouseStageId && !RoundEntrance.IsValid()) ||
-	    (RoundEntrance.IsValid() && !RoundEntrance->ValidateGroup(GameSession ? GameSession->MaxPlayers : 8, SetupError)))
-	{
-		FailRoundStart(SetupError.IsEmpty() ? TEXT("ステージの入口設定が不足または重複しています。") : SetupError, true);
-		return;
-	}
-	int32 Courses = 0;
-	for (TActorIterator<ATBBoxEscapeCourse> It(GetWorld()); It; ++It)
-	{
-		if (++Courses > 1) { FailRoundStart(TEXT("脱出コースを一つだけ登録してください。"), true); return; }
-		if (It->Box != MatchInfo->Box || !It->Validate(SetupError))
-		{ FailRoundStart(SetupError.IsEmpty() ? TEXT("脱出コースの箱参照が違います。") : SetupError, true); return; }
-	}
-	// 同じ希望内では抽選し、人間希望・希望なし・おもちゃ希望の順に人間枠を割り当てる。
-	for (int32 Index = Players.Num() - 1; Index > 0; --Index)
-	{
-		Players.Swap(Index, FMath::RandRange(0, Index));
-	}
-	TArray<ATBPlayerState*> Ordered;
-	for (ETBTeam Pref : {ETBTeam::Human, ETBTeam::None, ETBTeam::Toy})
-	{
-		for (auto* ToyPlayerInfo : Players)
-		{
-			if (ToyPlayerInfo->Preference == Pref)
-			{
-				Ordered.Add(ToyPlayerInfo);
-			}
-		}
-	}
-	struct FPlacement
-	{
-		TWeakObjectPtr<ATBPlayerState> Info;
-		TWeakObjectPtr<AController> Controller;
-		TWeakObjectPtr<ATBCharacter> Body;
-		TWeakObjectPtr<AActor> Start;
-		FTransform Original, Destination;
-		ETBTeam Team;
-		ETBTeam AssignedTeam;
-		ETBToyState ToyState;
-		bool Frozen;
-		int32 Items;
-		EMovementMode MovementMode;
-		uint8 CustomMode;
-		FVector Velocity;
-		bool Moved = false;
-	};
-	TArray<FPlacement> Placements;
-	const int32 OriginalCursor = SpawnCursor;
-	const int32 OriginalEntranceCursor = EntranceCursor;
-	auto ValidParticipant = [](const FPlacement& Entry)
-	{
-		return Entry.Info.IsValid() && Entry.Controller.IsValid() && Entry.Body.IsValid() &&
-		       Entry.Info->GetPawn() == Entry.Body.Get() && Entry.Body->GetController() == Entry.Controller.Get() &&
-		       Entry.Controller->GetPlayerState<ATBPlayerState>() == Entry.Info.Get();
-	};
-	if (Ordered.Num() != Players.Num() || TActorIterator<ATBNPCController>(GetWorld()))
-	{
-		FailRoundStart(TEXT("参加者またはNPCの開始状態を確認できませんでした。"), true);
-		return;
-	}
-	for (auto* Info : Ordered)
-	{
-		auto* Body = IsValid(Info) ? Cast<ATBCharacter>(Info->GetPawn()) : nullptr;
-		auto* Controller = Body ? Body->GetController() : nullptr;
-		if (!IsValid(Body) || !IsValid(Controller) || Controller->GetPlayerState<ATBPlayerState>() != Info)
-		{
-			FailRoundStart(TEXT("参加者のキャラクターを確認できませんでした。"), true);
-			return;
-		}
-		const auto* Movement = Body->GetCharacterMovement();
-		FPlacement Entry;
-		Entry.Info = Info; Entry.Controller = Controller; Entry.Body = Body;
-		Entry.Original = Body->GetActorTransform();
-		Entry.Team = Info->Team; Entry.ToyState = Info->ToyState; Entry.Frozen = Info->bFrozen; Entry.Items = Info->Items;
-		Entry.AssignedTeam = Placements.Num() < MatchInfo->Settings.Humans ? ETBTeam::Human : ETBTeam::Toy;
-		Entry.MovementMode = Movement->MovementMode; Entry.CustomMode = Movement->CustomMovementMode;
-		Entry.Velocity = Movement->Velocity;
-		Placements.Add(Entry);
-	}
-	auto Rollback = [&](const FString& Reason)
-	{
-		if (RoundEntrance.IsValid()) RoundEntrance->SetPreparing(false);
-		bool Recovered = true;
-		// Restore every role before restoring any collision shape or position.
-		for (const auto& Entry : Placements)
-		{
-			if (!Entry.Info.IsValid()) { Recovered = false; continue; }
-			Entry.Info->Team = Entry.Team; Entry.Info->ToyState = Entry.ToyState;
-			Entry.Info->bFrozen = Entry.Frozen; Entry.Info->Items = Entry.Items;
-		}
-		for (const auto& Entry : Placements)
-		{
-			if (!ValidParticipant(Entry)) { Recovered = false; continue; }
-			Entry.Body->ApplyState();
-		}
-		for (int32 Index = Placements.Num() - 1; Index >= 0; --Index)
-		{
-			const auto& Entry = Placements[Index];
-			if (!ValidParticipant(Entry)) { Recovered = false; continue; }
-			if (Entry.Moved)
-			{
-				bool Restored = false;
-#if WITH_DEV_AUTOMATION_TESTS
-				if (!bTestFailRollback)
-#endif
-				Restored = Entry.Body->TeleportTo(Entry.Original.GetLocation(), Entry.Original.Rotator());
-				// Collision adjustment is acceptable only within one centimetre of the saved position.
-				if (!Restored || !ValidParticipant(Entry) || !Entry.Body->GetActorLocation().Equals(Entry.Original.GetLocation(), 1.f) ||
-				    !Entry.Body->GetActorRotation().Equals(Entry.Original.Rotator(), .1f)) Recovered = false;
-			}
-			if (!ValidParticipant(Entry)) { Recovered = false; continue; }
-			auto* Movement = Entry.Body->GetCharacterMovement();
-			Movement->SetMovementMode(Entry.MovementMode, Entry.CustomMode);
-			if (!ValidParticipant(Entry)) { Recovered = false; continue; }
-			Movement->Velocity = Entry.Velocity;
-			Entry.Body->ForceNetUpdate();
-		}
-		SpawnCursor = OriginalCursor;
-		EntranceCursor = OriginalEntranceCursor;
-		FailRoundStart(Reason, Recovered);
-	};
-	PreparationViewAttempt = ++NextPreparationRound;
-	if (PreparationViewAttempt == 0) PreparationViewAttempt = ++NextPreparationRound;
-	if (RoundEntrance.IsValid()) RoundEntrance->SetPreparing(true);
-	for (const auto& Entry : Placements)
-		if (auto* PC = Cast<ATBController>(Entry.Controller.Get())) PC->ClientPreparationBegin(PreparationViewAttempt);
-	for (int32 Index = 0; Index < Placements.Num(); ++Index)
-	{
-		const auto& Entry = Placements[Index];
-		if (!ValidParticipant(Entry)) { Rollback(TEXT("開始準備中に参加者が変わりました。")); return; }
-		auto* ToyPlayerInfo = Entry.Info.Get();
-		ToyPlayerInfo->Team = Entry.AssignedTeam;
-		ToyPlayerInfo->ToyState = ETBToyState::Free;
-		ToyPlayerInfo->bFrozen = false;
-		ToyPlayerInfo->SetGaze(ETBGazeState::None);
-		ToyPlayerInfo->Items = 0;
-		Entry.Body->ApplyState();
-	}
-	// Choose once, after final roles/body sizes are applied, before moving anybody.
-	for (auto& Entry : Placements)
-	{
-		if (!ValidParticipant(Entry)) { Rollback(TEXT("開始準備中に参加者が変わりました。")); return; }
-		auto* Start = ChoosePlayerStart(Entry.Controller.Get());
-		if (!IsValid(Start)) { Rollback(TEXT("開始位置がありません。ステージの配置を確認してください。")); return; }
-		Entry.Start = Start;
-		Entry.Destination = Start->GetActorTransform();
-	}
-	for (auto& Entry : Placements)
-	{
-		if (!ValidParticipant(Entry) || !Entry.Start.IsValid())
-		{ Rollback(TEXT("開始配置中に参加者または開始位置が変わりました。")); return; }
-		if (RoundEntrance.IsValid() && Entry.Info->Team == ETBTeam::Human)
-		{
-			FCollisionQueryParams Query(SCENE_QUERY_STAT(TBFinalEntranceBody), false, Entry.Body.Get());
-			for (const auto& Participant : Placements) if (Participant.Body.IsValid()) Query.AddIgnoredActor(Participant.Body.Get());
-			const auto* Capsule = Entry.Body->GetCapsuleComponent();
-			if (!TB::SupportsCapsule(GetWorld(), Entry.Destination.GetLocation(),
-			    Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight(), ECC_Pawn, Query,
-			    Entry.Body->GetCharacterMovement()->GetWalkableFloorZ()))
-			{ Rollback(TEXT("最終体格で入口の安全な床・頭上空間を確認できませんでした。")); return; }
-		}
-		const bool Placed = Entry.Body->TeleportTo(Entry.Destination.GetLocation(), Entry.Destination.Rotator());
-		Entry.Moved = Placed || (Entry.Body.IsValid() && !Entry.Body->GetActorTransform().Equals(Entry.Original));
-		if (!Placed || !ValidParticipant(Entry))
-		{ Rollback(TEXT("開始位置が塞がれています。ステージの配置を確認してください。")); return; }
-		// TeleportTo can succeed at a collision-adjusted location. Validate the actual arrival.
-		if (!Entry.Body->GetActorLocation().Equals(Entry.Destination.GetLocation(), 1.f))
-		{
-			UE_LOG(LogTemp, Warning, TEXT("[ToyBoxMatch] Start placement adjusted map=%s team=%d requested=%s actual=%s radius=%.3f half=%.3f"),
-			    *GetWorld()->GetMapName(), int32(Entry.AssignedTeam), *Entry.Destination.GetLocation().ToString(),
-			    *Entry.Body->GetActorLocation().ToString(), Entry.Body->GetCapsuleComponent()->GetScaledCapsuleRadius(),
-			    Entry.Body->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-			Rollback(TEXT("開始位置から外れて配置されました。ステージの配置を確認してください。")); return;
-		}
-		if (RoundEntrance.IsValid() && Entry.Info->Team == ETBTeam::Human)
-		{
-			FCollisionQueryParams Query(SCENE_QUERY_STAT(TBArrivedEntranceBody), false, Entry.Body.Get());
-			const auto* Capsule = Entry.Body->GetCapsuleComponent();
-			if (!TB::SupportsCapsule(GetWorld(), Entry.Body->GetActorLocation(),
-			    Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight(), ECC_Pawn, Query,
-			    Entry.Body->GetCharacterMovement()->GetWalkableFloorZ()))
-			{ Rollback(TEXT("入口への配置後に安全な床・空間を確認できませんでした。")); return; }
-		}
-	}
-	if (LobbyPlayerCount() != Placements.Num())
-	{ Rollback(TEXT("開始準備中に参加人数が変わりました。")); return; }
-	// Spawn only after travel and player assignment; NPCs are not network arrivals or ready voters.
-	if (!SpawnNPCs())
-	{
-		RemoveNPCs();
-		Rollback(TEXT("NPCを配置できませんでした。"));
-		return;
-	}
-	for (const auto& Entry : Placements)
-	{
-		if (!ValidParticipant(Entry))
-		{ RemoveNPCs(); Rollback(TEXT("開始確定前に参加者が変わりました。")); return; }
-	}
-	for (const auto& Entry : Placements)
-	{
-		if (auto* Toy = Cast<ATBToyCharacter>(Entry.Body.Get())) Toy->ChooseRandomToy();
-		if (!ValidParticipant(Entry))
-		{ RemoveNPCs(); Rollback(TEXT("開始確定中に参加者が変わりました。")); return; }
-		Entry.Body->ClearHeldInteraction();
-		Entry.Info->OnRep_State();
-		if (!ValidParticipant(Entry))
-		{ RemoveNPCs(); Rollback(TEXT("開始確定中に参加者が変わりました。")); return; }
-	}
-	for (const auto& Entry : Placements)
-	{
-		if (!ValidParticipant(Entry))
-		{ RemoveNPCs(); Rollback(TEXT("開始確定中に参加者が変わりました。")); return; }
-		Entry.Info->ForceNetUpdate();
-		Entry.Body->ForceNetUpdate();
-	}
-	if (LobbyPlayerCount() != Placements.Num())
-	{ RemoveNPCs(); Rollback(TEXT("開始確定中に参加人数が変わりました。")); return; }
-	TArray<FPlacement> NPCPlacements;
-	for (TActorIterator<ATBNPCController> It(GetWorld()); It; ++It)
-	{
-		FPlacement Entry{};
-		Entry.Controller = *It;
-		Entry.Info = It->GetPlayerState<ATBPlayerState>();
-		Entry.Body = Cast<ATBCharacter>(It->GetPawn());
-		if (!ValidParticipant(Entry))
-		{ RemoveNPCs(); Rollback(TEXT("開始確定前にNPCが変わりました。")); return; }
-		Entry.AssignedTeam = Entry.Info->Team;
-		NPCPlacements.Add(Entry);
-	}
-	TArray<TSoftClassPtr<AActor>> HumanLooks;
-	for (const auto& Look : GetDefault<UTBDataSettings>()->HumanAppearances)
-		if (!Look.IsNull()) HumanLooks.AddUnique(Look);
-	TArray<TSoftClassPtr<AActor>> RemainingLooks;
-	auto DrawLooks = [&HumanLooks, &RemainingLooks](const TArray<FPlacement>& Participants)
-	{
-		for (const auto& Entry : Participants)
-		{
-			auto& Look = Entry.Info->HumanAppearance;
-			Look.Reset();
-			if (Entry.AssignedTeam != ETBTeam::Human || HumanLooks.IsEmpty()) continue;
-			if (RemainingLooks.IsEmpty()) RemainingLooks = HumanLooks;
-			const int32 Index = FMath::RandHelper(RemainingLooks.Num());
-			Look = RemainingLooks[Index];
-			RemainingLooks.RemoveAtSwap(Index);
-		}
-	};
-	DrawLooks(Placements);
-	DrawLooks(NPCPlacements);
-	MatchInfo->Collected = 0;
-	MatchInfo->bEscapePhase = false;
-	MatchInfo->Ignition = {};
-	MatchInfo->bVehicleEscapeResult = false;
-	MatchInfo->EscapedPlayers.Reset();
-	ClearResultPresentation();
-	MatchInfo->BoxedCount = 0;
-	MatchInfo->Winner = ETBWinner::None;
-	MatchInfo->Reason.Reset();
-	MatchInfo->HidePreparation.bValid = true;
-	MatchInfo->HidePreparation.bHiding = true;
-	PreparationRound = PreparationViewAttempt;
-	RoundAchievements->BeginRound();
-	MatchInfo->HidePreparation.Round = PreparationRound;
-	MatchInfo->HidePreparation.StartsAt = MatchInfo->GetServerWorldTimeSeconds() + StageRevealSeconds;
-	MatchInfo->HidePreparation.EndsAt = MatchInfo->HidePreparation.StartsAt + TB::Rules().Match.HidePreparationSeconds;
-	MatchInfo->EndTime = 0;
-	MatchInfo->Phase = ETBPhase::Playing;
-	const uint32 CommittedRound = PreparationRound;
-	const auto CommittedEntrance = RoundEntrance;
-	auto CheckCommittedParticipants = [&]()
-	{
-		// A callback may already have ended this round. Never send its old rotation/role afterward.
-		if (!IsValid(MatchInfo) || TB::GS(GetWorld()) != MatchInfo || MatchInfo->Phase != ETBPhase::Playing ||
-		    PreparationRound != CommittedRound || !MatchInfo->HidePreparation.bValid ||
-		    !MatchInfo->HidePreparation.bHiding || MatchInfo->HidePreparation.Round != CommittedRound)
-		{
-			UE_LOG(LogTemp, Warning, TEXT("[ToyBoxMatch] Start notification stopped map=%s reason=commit context changed expectedRound=%u"),
-			    *GetWorld()->GetMapName(), CommittedRound);
-			return false;
-		}
-		bool Valid = LobbyPlayerCount() == Placements.Num() &&
-		    MatchInfo->PlayerArray.Num() == Placements.Num() + NPCPlacements.Num() &&
-		    (!CommittedEntrance.IsExplicitlyNull() ? CommittedEntrance.IsValid() && RoundEntrance == CommittedEntrance : !RoundEntrance.IsValid());
-		for (const auto& Entry : Placements)
-			Valid &= ValidParticipant(Entry) && Entry.Info->Team == Entry.AssignedTeam;
-		for (const auto& Entry : NPCPlacements)
-			Valid &= ValidParticipant(Entry) && Entry.Info->Team == Entry.AssignedTeam;
-		if (!Valid)
-		{
-			UE_LOG(LogTemp, Warning, TEXT("[ToyBoxMatch] Start aborted map=%s reason=committed participants changed players=%d expected=%d"),
-			    *GetWorld()->GetMapName(), MatchInfo->PlayerArray.Num(), Placements.Num() + NPCPlacements.Num());
-			Finish(ETBWinner::None, TEXT("開始確定後に参加者が変わりました。ロビーへ戻ってください。"), true);
-		}
-		return Valid;
-	};
-	for (const auto& Entry : NPCPlacements)
-	{
-		if (!CheckCommittedParticipants()) return;
-		Entry.Body->ApplyState();
-		if (!CheckCommittedParticipants()) return;
-	}
-	for (const auto& Entry : Placements)
-	{
-		if (!CheckCommittedParticipants()) return;
-		Entry.Body->ApplyState();
-		if (!CheckCommittedParticipants()) return;
-	}
-	// All placement and state callbacks succeeded before any entrance view is changed.
-	for (const auto& Entry : Placements)
-	{
-		if (!CheckCommittedParticipants()) return;
-		if (auto* PC = Cast<ATBController>(Entry.Controller.Get()))
-		{
-			if ((CommittedEntrance.IsValid() && Entry.AssignedTeam == ETBTeam::Human) ||
-			    (Entry.Start.IsValid() && Entry.Start->ActorHasTag(TEXT("TBMatchStart"))))
-			{
-				const FRotator Facing(0, Entry.Destination.Rotator().Yaw, 0);
-				PC->SetControlRotation(Facing);
-				if (!CheckCommittedParticipants()) return;
-				PC->ClientSetRotation(Facing, true);
-				if (!CheckCommittedParticipants()) return;
-			}
-			PC->ClientPreparationRole(CommittedRound, Entry.AssignedTeam);
-			if (!CheckCommittedParticipants()) return;
-		}
-	}
-	ItemSpawns->StartRound();
-	MatchInfo->ForceNetUpdate();
-	if (auto* Session = GetGameInstance()->GetSubsystem<UTBSession>())
-	{
-		Session->RefreshLobbyAvailability();
-	}
+	PrepareRound(MatchInfo, HostController, Players, StageRevealSeconds);
 }
 
 void ATBGameMode::FailRoundStart(const FString& Reason, bool bRecovered)
@@ -1068,7 +698,7 @@ void ATBGameMode::ReturnFinishedMatchToLobby()
 	State->Ignition = {};
 	State->bVehicleEscapeResult = false;
 	State->EscapedPlayers.Reset();
-	ClearResultPresentation();
+	Results.Clear(GetWorld());
 	State->BoxedCount = 0;
 	State->EndTime = 0;
 	State->Winner = ETBWinner::None;
@@ -1121,8 +751,7 @@ void ATBGameMode::DestroyRoundCharacters()
 
 void ATBGameMode::ResetStageInteractions()
 {
-	if (GardenStage.IsValid()) GardenStage->Destroy();
-	GardenStage.Reset();
+	Results.DestroyGarden();
 	for (TActorIterator<ATBMomArrivalZone> It(GetWorld());It;++It) It->ResetEvent();
 	ItemSpawns->ResetRound();
 	for (TActorIterator<ATBItemBase> It(GetWorld()); It; ++It)
@@ -1160,66 +789,9 @@ bool ATBGameMode::Watched(ATBCharacter* Toy, ATBCharacter* Human) const
 	return bSeen;
 }
 
-// 視界に入るだけでは止めない。誰か1人にでも凝視され続けたら止める。
 void ATBGameMode::EvaluateGaze(float DeltaSeconds)
 {
-	using TBRuleMath::EGazeState;
-	static_assert(uint8(ETBGazeState::Frozen) == uint8(EGazeState::Frozen) && uint8(ETBGazeState::Gazed) == uint8(EGazeState::Gazed));
-	if (const auto* State = TB::GS(GetWorld()); State && State->IsPreparing()) return;
-	TArray<ATBCharacter*> Humans, Toys;
-	for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
-	{
-		auto* ToyPlayerInfo = It->TBPS();
-		if (!ToyPlayerInfo)
-		{
-			continue;
-		}
-		if (ToyPlayerInfo->Team == ETBTeam::Human)
-		{
-			Humans.Add(*It);
-		}
-		else if (ToyPlayerInfo->Team == ETBTeam::Toy &&
-		         (ToyPlayerInfo->ToyState == ETBToyState::Free || ToyPlayerInfo->ToyState == ETBToyState::Boxed))
-		{
-			Toys.Add(*It);
-		}
-		else if (ToyPlayerInfo->Team == ETBTeam::Toy)
-		{
-			ToyPlayerInfo->SetGaze(ETBGazeState::None);
-		}
-	}
-	const auto& Gaze = TB::Rules().Gaze;
-	for (auto* Toy : Toys)
-	{
-		auto* Info = Toy->TBPS();
-		if (Toy->EscapeVehicle) { Toy->SetFrozen(false); Info->SetGaze(ETBGazeState::None); continue; }
-		if (Info->ToyState == ETBToyState::Boxed)
-		{
-			const auto* State = TB::GS(GetWorld());
-			const auto* Course = State ? ATBBoxEscapeCourse::Find(GetWorld(), State->Box) : nullptr;
-			if (Course && Course->Protects(Toy)) { Toy->SetFrozen(false); Info->SetGaze(ETBGazeState::None); continue; }
-		}
-		bool bSeen = false, bGazed = false;
-		for (auto* Human : Humans)
-		{
-			if (!Toy->CanBeFrozenBy(Human)) continue;
-			bool bHumanSeen = false, bHumanGazed = false;
-			TB::ObserveToy(Toy, Human, bHumanSeen, bHumanGazed);
-			bSeen |= bHumanSeen;
-			bGazed |= bHumanGazed;
-			if (bGazed) break;
-		}
-		// 止まっているかはbFrozenに合わせる。運搬などで外から解かれたら数え直す。
-		TBRuleMath::FGazeStep Current{static_cast<EGazeState>(Info->GazeState), Info->GazedSeconds};
-		if (Info->bFrozen) Current = {EGazeState::Frozen, 0.f};
-		else if (Current.State == EGazeState::Frozen) Current = {};
-		const auto Next = TBRuleMath::AdvanceGaze(Current, bSeen, bGazed, DeltaSeconds, Gaze.FreezeDelaySeconds,
-		                                          Gaze.bReleaseWhenGazeEnds);
-		Info->SetGaze(static_cast<ETBGazeState>(Next.State), Next.GazedSeconds);
-		if (!Info->bFrozen && Next.State == EGazeState::Frozen && bGazed)
-			RoundAchievements->OnMirrorFreeze(Toy, Humans);
-		Toy->SetFrozen(Next.State == EGazeState::Frozen);
-	}
+	TB::UpdateToyGaze(GetWorld(), *RoundAchievements, DeltaSeconds);
 }
 
 void ATBGameMode::Tick(float DeltaSeconds)
@@ -1236,12 +808,12 @@ void ATBGameMode::Tick(float DeltaSeconds)
 		const bool bGarden = Result->ResultStyle == ETBResultStyle::GardenDrive;
 		const float PlaceAt = bGarden ? ATBGardenDrive::ParkTime : Result->ResultStyle == ETBResultStyle::PictureBook
 		    ? TB::PresentationData().BookTiming.TurnEnd() : TB::PresentationData().Result.CoverSeconds;
-		if (!bResultPlaced && Result->ResultElapsed() >= PlaceAt)
-			PlaceResults();
-		if (bGarden && bResultPlaced) DismountGardenPassengers();
+		if (!Results.IsPlaced() && Result->ResultElapsed() >= PlaceAt)
+			Results.PlaceWinners(GetWorld());
+		if (bGarden && Results.IsPlaced()) Results.DismountGardenPassengers(GetWorld());
 		if (Result->EndTime <= 0) // 配置に失敗して試合が中断された場合も、ロビーへ戻る時間を設定する。
 		{
-			Result->EndTime = Result->GetServerWorldTimeSeconds() + ResultDurationSeconds;
+			Result->EndTime = Result->GetServerWorldTimeSeconds() + FTBResultPresentation::DurationSeconds;
 			Result->ForceNetUpdate();
 		}
 		else if (Result->GetServerWorldTimeSeconds() >= Result->EndTime)
@@ -1340,7 +912,7 @@ bool ATBGameMode::StartEscapePhase()
 	Match->EndTime = FMath::Max(Match->EndTime, Match->GetServerWorldTimeSeconds() + Minimum);
 	// 車の点火に合わせて前庭を先読みし、出口に着くまでの時間を読み込みに使う。
 	TActorIterator<ATBEscapeExit> Gate(GetWorld());
-	if (Gate) PrepareGarden(*Gate);
+	if (Gate) Results.PrepareGarden(GetWorld(), *Gate);
 	Match->Ignition.Vehicle = *Vehicle;
 	Match->Ignition.StartsAt = Match->GetServerWorldTimeSeconds();
 	for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
@@ -1405,7 +977,7 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort, ETBRe
 		return;
 	}
 	MatchInfo->Winner = Winner;
-	MatchInfo->EndTime = MatchInfo->GetServerWorldTimeSeconds() + ResultDurationSeconds;
+	MatchInfo->EndTime = MatchInfo->GetServerWorldTimeSeconds() + FTBResultPresentation::DurationSeconds;
 	if (RoundEntrance.IsValid()) RoundEntrance->SetPreparing(false);
 	MatchInfo->HidePreparation = FTBHidePreparation();
 	MatchInfo->Reason = Why;
@@ -1414,7 +986,7 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort, ETBRe
 	if (!Abort)
 	{
 		if (Winner != ETBWinner::None) ATBRoomLighting::TurnOnAll(GetWorld());
-		BeginResultPresentation(Style);
+		Results.Begin(GetWorld(), Style);
 	}
 	for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 		if (auto* PC = Cast<ATBController>(It->Get())) PC->ClientPreparationCancelled(PreparationRound);
@@ -1425,202 +997,7 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort, ETBRe
 		It->DropToy();
 		It->ApplyState();
 	}
-	if (!Abort && MatchInfo->ResultStyle == ETBResultStyle::TidyRoom) PlaceResults();
-}
-
-void ATBGameMode::PrepareGarden(ATBEscapeExit* Gate)
-{
-	if (!IsValid(Gate) || GardenStage.IsValid()) return;
-	const FVector Origin = Gate->GetActorLocation() + FVector(0, 0, 12000);
-	GardenStage = GetWorld()->SpawnActor<ATBGardenDrive>(Origin, FRotator(0, Gate->GetActorRotation().Yaw, 0));
-}
-
-// 決着の理由とステージに合わせて演出を選ぶ。
-void ATBGameMode::BeginResultPresentation(ETBResultStyle Style)
-{
-	auto* State = TB::GS(GetWorld());
-	if (!State) return;
-	ClearResultPresentation();
-	const auto& Feel = TB::PresentationData().Result;
-	State->ResultStartTime = State->GetServerWorldTimeSeconds();
-	if (State->Winner == ETBWinner::Toys && State->bVehicleEscapeResult)
-	{
-		// 車が何台かあるときは、脱出した子が乗っている車を選ぶ。
-		for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It && !ResultVehicle.IsValid(); ++It)
-			for (const ATBCharacter* Toy : It->Passengers)
-				if (IsValid(Toy) && State->EscapedInVehicle(Toy->TBPS())) ResultVehicle = *It;
-		// 車にいちばん近い出口を、抜けていった出口とみなす。
-		float Best = TNumericLimits<float>::Max();
-		for (TActorIterator<ATBEscapeExit> It(GetWorld()); It && ResultVehicle.IsValid(); ++It)
-		{
-			const float Distance = FVector::DistSquared(It->GetActorLocation(), ResultVehicle->GetActorLocation());
-			if (Distance < Best)
-			{
-				Best = Distance;
-				ResultExit = *It;
-			}
-		}
-		if (ResultVehicle.IsValid() && ResultExit.IsValid())
-		{
-			State->ResultStyle = ETBResultStyle::Car;
-			State->ResultShot = ResultExit->ResultCamera->GetComponentTransform();
-			State->ResultShot.SetScale3D(FVector::OneVector);
-			PrepareGarden(ResultExit.Get());
-			State->ResultGarden = GardenStage.IsValid() && GardenStage->HasStage() ? GardenStage.Get() : nullptr;
-			if (State->ResultGarden)
-			{
-				State->ResultStyle = ETBResultStyle::GardenDrive;
-			}
-			ResultVehicle->StartResultDrive(ResultExit->ResultPassPoint(), State->ResultStartTime, Feel.CoverSeconds);
-		}
-	}
-	else if (State->Winner == ETBWinner::Humans && Style == ETBResultStyle::TidyRoom)
-	{
-		State->ResultStyle = Style;
-		const int32 Stage = TBLobbySettings::StageIndex(GetWorld());
-		State->ResultShot = TB::TidyShot::Room(*State).FloorMark;
-		if (Stage == INDEX_NONE)
-			for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
-				if (It->IsHuman())
-				{
-					State->ResultShot.SetLocation(It->GetActorLocation() - FVector(0, 0, It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
-					break;
-				}
-	}
-	else if (State->Winner == ETBWinner::Humans && Style == ETBResultStyle::PictureBook)
-	{
-		State->ResultStyle = Style;
-		if (const auto* Room = TB::BookShot::FindRoom(GetWorld())) State->ResultShot = Room->FloorPose();
-	}
-	else if (State->Winner == ETBWinner::Humans)
-	{
-		FTransform Shot;
-		if (const auto* Lid = ATBBoxLid::Find(GetWorld()); Lid && Lid->ResultShot(Shot))
-		{
-			State->ResultStyle = ETBResultStyle::Lid;
-			State->ResultShot = Shot;
-		}
-	}
-	bResultPlaced = false;
-	// 結果の画面を見られる時間は変えず、演出の分だけ延ばす。
-	const float TransitionSeconds = State->ResultStyle == ETBResultStyle::None ? 0.f : Feel.CoverSeconds + Feel.RevealSeconds;
-	const float IntroSeconds = State->ResultStyle == ETBResultStyle::TidyRoom ? ATBGameState::TidyRoomSeconds :
-	    State->ResultGarden ? ATBGardenDrive::FreeTime : TransitionSeconds;
-	State->EndTime = State->ResultStartTime +
-	    (State->ResultStyle == ETBResultStyle::PictureBook ? ATBGameState::BookSeconds() : IntroSeconds) + ResultDurationSeconds;
-	State->ForceNetUpdate();
-}
-
-// 演出ごとに決まったタイミングで、勝者と車を自由時間の開始位置に配置する。
-void ATBGameMode::PlaceResults()
-{
-	auto* State = TB::GS(GetWorld());
-	if (bResultPlaced || !State) return;
-	bResultPlaced = true;
-	const bool bBook = State->ResultStyle == ETBResultStyle::PictureBook;
-	if (State->ResultStyle == ETBResultStyle::TidyRoom || bBook)
-	{
-		for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It; ++It) It->ReleasePassengers();
-		if (bBook)
-		{
-			for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
-				if (It->HasCarriedToy()) It->DropToy();
-			if (!TB::BookShot::FindRoom(GetWorld())) return;
-		}
-		else
-		{
-			for (TActorIterator<AActor> It(GetWorld()); It; ++It)
-			{
-				if (!It->IsA<ATBPickup>() && !It->IsA<ATBDummyToy>()) continue;
-				if (!It->IsHidden()) { TidyHiddenProps.Add(*It); It->SetActorHiddenInGame(true); }
-				if (It->GetActorEnableCollision()) { TidyDisabledProps.Add(*It); It->SetActorEnableCollision(false); }
-				It->ForceNetUpdate();
-			}
-		}
-		TArray<ATBCharacter*> Humans;
-		for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
-			if (It->TBPS() && It->IsHuman()) Humans.Add(*It);
-		Humans.Sort([](const ATBCharacter& A, const ATBCharacter& B) { return A.TBPS()->GetPlayerId() < B.TBPS()->GetPlayerId(); });
-		for (int32 Index = 0; Index < Humans.Num(); ++Index)
-		{
-			ATBCharacter* Human = Humans[Index];
-			const int32 Row = Index / 3;
-			const float Slot = Index % 3 - .5f * (FMath::Min(3, Humans.Num() - Row * 3) - 1);
-			const FVector Offset = bBook ? FVector(72 * Row, 72 * Slot, 0) : FVector(92 * Slot, 24 * Slot + 80 * Row, 0);
-			const FVector Feet = State->ResultShot.TransformPosition(Offset);
-			const FRotator Face = State->ResultShot.TransformRotation(FRotator(0, bBook ? 180 : -70, 0).Quaternion()).Rotator();
-			Human->TeleportTo(Feet + FVector(0, 0, Human->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), Face);
-			Human->GetCharacterMovement()->StopMovementImmediately();
-			if (AController* Controller = Human->GetController()) Controller->SetControlRotation(Face);
-			Human->ForceNetUpdate();
-		}
-		return;
-	}
-	if (State->ResultGarden)
-	{
-		if (ResultVehicle.IsValid())
-			ResultVehicle->ParkForResults(State->ResultGarden->RoadPose(ATBGardenDrive::ParkTime), false);
-		for (TActorIterator<ATBEscapeVehicle> It(GetWorld()); It; ++It)
-			if (*It != ResultVehicle.Get()) It->ReleasePassengers();
-		for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
-		{
-			if (!State->EscapedInVehicle(It->TBPS()) || It->EscapeVehicle) continue;
-			const FTransform Spot = State->ResultGarden->GuestSpot(State->EscapedPlayers.IndexOfByKey(It->TBPS()));
-			const FVector Feet = Spot.GetLocation() + FVector(0, 0, It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.);
-			It->TeleportTo(Feet, Spot.Rotator());
-			if (AController* Controller = It->GetController()) Controller->SetControlRotation(Spot.Rotator());
-			It->ForceNetUpdate();
-		}
-		return;
-	}
-	if (State->ResultStyle != ETBResultStyle::Car || !ResultVehicle.IsValid() || !ResultExit.IsValid()) return;
-	ResultVehicle->ParkForResults(ResultExit->ParkSpot());
-	TArray<ATBCharacter*> Escaped;
-	for (TActorIterator<ATBCharacter> It(GetWorld()); It; ++It)
-		if (It->TBPS() && State->EscapedInVehicle(It->TBPS())) Escaped.Add(*It);
-	Escaped.Sort([](const ATBCharacter& A, const ATBCharacter& B) { return A.TBPS()->GetPlayerId() < B.TBPS()->GetPlayerId(); });
-	for (int32 Index = 0; Index < Escaped.Num(); ++Index)
-	{
-		ATBCharacter* Toy = Escaped[Index];
-		const FTransform Spot = ResultExit->LineupSpot(Index, Escaped.Num());
-		FVector Location = Spot.GetLocation() + FVector(0, 0, Toy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.f);
-		const FRotator Facing = Spot.Rotator();
-		// 家具などで列の位置にも近くにも立てなければ、車から降りた位置のまま向きだけそろえる。
-		if (GetWorld()->FindTeleportSpot(Toy, Location, Facing))
-			Toy->SetActorLocationAndRotation(Location, Facing, false, nullptr, ETeleportType::TeleportPhysics);
-		else Toy->SetActorRotation(Facing);
-		if (AController* Controller = Toy->GetController()) Controller->SetControlRotation(Facing);
-		Toy->GetCharacterMovement()->StopMovementImmediately();
-		Toy->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
-		Toy->ForceNetUpdate();
-	}
-}
-
-void ATBGameMode::DismountGardenPassengers()
-{
-	const auto* State = TB::GS(GetWorld());
-	if (!State || !State->ResultGarden || !ResultVehicle.IsValid()) return;
-	State->ResultGarden->DismountPassengers(*State, *ResultVehicle);
-}
-
-void ATBGameMode::ClearResultPresentation()
-{
-	for (const auto& Prop : TidyHiddenProps)
-		if (Prop.IsValid()) Prop->SetActorHiddenInGame(false);
-	for (const auto& Prop : TidyDisabledProps)
-		if (Prop.IsValid()) Prop->SetActorEnableCollision(true);
-	TidyHiddenProps.Reset();
-	TidyDisabledProps.Reset();
-	if (auto* State = TB::GS(GetWorld()))
-	{
-		State->ResultStyle = ETBResultStyle::None;
-		State->ResultStartTime = 0;
-		State->ResultShot = FTransform::Identity;
-		State->ResultGarden = nullptr;
-	}
-	bResultPlaced = true;
-	ResultVehicle.Reset();
-	ResultExit.Reset();
+	if (!Abort && MatchInfo->ResultStyle == ETBResultStyle::TidyRoom) Results.PlaceWinners(GetWorld());
 }
 
 // 退出者の状態を整理し、両陣営が残っていれば試合を続ける。

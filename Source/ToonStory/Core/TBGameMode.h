@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "Data/TBTypes.h"
+#include "GamePlay/TBResultPresentation.h"
 #include "TBGameMode.generated.h"
 
 class ATBCharacter;
@@ -48,26 +49,18 @@ public:
 	bool StartEscapePhase();
 	void Finish(ETBWinner Winner, const FString& Why, bool bAbort = false, ETBResultStyle Style = ETBResultStyle::None);
 	bool Watched(ATBCharacter* Toy, ATBCharacter* Human) const;
-	// Seenは視界に入っている、Gazedは凝視の範囲に入っている。
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UTBRoundAchievements> RoundAchievements;
 	UPROPERTY()
 	TArray<TObjectPtr<AActor>> SpawnPoints;
 
 private:
+	class FRoundStart;
+	void PrepareRound(class ATBGameState* MatchInfo, class ATBController* HostController,
+	                  const TArray<class ATBPlayerState*>& Players, float StageRevealSeconds);
 	void ReturnFinishedMatchToLobby();
 	int32 LobbyReturnFailures = 0;
-	void PrepareGarden(class ATBEscapeExit* Gate);
-	TWeakObjectPtr<class ATBGardenDrive> GardenStage;
-	void BeginResultPresentation(ETBResultStyle Style);
-	void PlaceResults();
-	void DismountGardenPassengers();
-	void ClearResultPresentation();
-	bool bResultPlaced = true;
-	TArray<TWeakObjectPtr<AActor>> TidyHiddenProps;
-	TArray<TWeakObjectPtr<AActor>> TidyDisabledProps;
-	TWeakObjectPtr<class ATBEscapeVehicle> ResultVehicle;
-	TWeakObjectPtr<class ATBEscapeExit> ResultExit;
+	FTBResultPresentation Results;
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FTBResultPresentationTest;
 	friend class FTBRoundStartTest;
