@@ -124,7 +124,7 @@ void UTBLoadingScreenSubsystem::NotePreClientTravel(const FString& PendingURL, E
 	{
 		Screen->SetStatus(TBText::Get(TEXT("Root.Loading.Prepare")));
 		Screen->SetExit(0.f);
-		// Blocking map loads start the native stream at frame zero. Reveal its poster until then.
+		// Blocking map loads start the native stream at frame zero. Keep the departure curtain closed until then.
 		Screen->SetMovieVisible(bSeamless || !bHadWorld || GIsEditor || !IsMoviePlayerEnabled());
 	}
 }
@@ -308,6 +308,7 @@ void UTBLoadingScreenSubsystem::PreLoadMap(const FWorldContext& Context, const F
 		Screen->FollowReveal(MovieScreen);
 	}
 	MovieScreen->FinishDeparture(GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds);
+	MovieScreen->HoldUntilSteady();
 	MovieScreen->SetStatus(Status);
 	FLoadingScreenAttributes Attributes;
 	Attributes.WidgetLoadingScreen = MovieScreen;
@@ -501,8 +502,8 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 		if (Screen && Screen->IsHoldingDeparture())
 		{
 			if (!Screen->HasPaintedClosed() && Now - TravelShownAt < Settings->FadeInSeconds * .5 + .25) return;
-			Screen->FinishDeparture(Settings->FadeInSeconds);
-			if (bNativeTravel) Screen->HoldUntilSteady();
+			// 接続中は閉じたままにし、PreLoadMapのSealDepartureで解除する。
+			if (!bNativeTravel) Screen->FinishDeparture(Settings->FadeInSeconds);
 		}
 		// それ以外は、読み込みで動きが止まる前に、今の画面で開いておく。
 		// An invisible window may stop painting, but must still be able to join or leave a room.
@@ -517,6 +518,14 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	const bool bSeamless = World && World->IsInSeamlessTravel();
 	if (bSeamless && TravelShownAt == 0.) TravelShownAt = Now;
 	bool bCover = bSeamless || ShouldCoverSeamless();
+	if (Screen && Screen->IsHoldingDeparture())
+	{
+		// 接続中は時間で解除しない。移動要求自体が取り消された場合だけ幕を片付ける。
+		const auto* Context = GEngine->GetWorldContextFromWorld(World);
+		if (Context && (Context->PendingNetGame || !Context->TravelURL.IsEmpty())) return;
+		EndFailedTravel(World);
+		return;
+	}
 	// 行き先のマップに着いてGameStateが届いたら、行き先は使い終わり。つなぎのマップでは残す。
 	if (!TravelDestMap.IsEmpty() && World && World != TravelFromWorld.Get() && World->GetGameState<ATBGameState>() &&
 	    World->GetMapName().EndsWith(TravelDestMap))
@@ -574,10 +583,13 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	if (ClosedSeenFrame == 0 && Screen && !MovieScreen.IsValid() && Screen->GetArrivalClosed() >= .5f) ClosedSeenFrame = GFrameCounter;
 	const bool bClosedShown = ClosedSeenFrame > 0 && GFrameCounter > ClosedSeenFrame;
 	if (bClosedShown) BeginWorldBehindCurtain();
+	// 描画されないウィンドウでは開幕・上映時間が進まないため、待ち続けない。
+	const bool bWaitingForFilm = bExitAfterReload && ExitBeganAt <= 0. && Screen && !bPlaying && !Screen->CanCloseFilm() &&
+	    Now - FMath::Max(LoadedAt, Screen->GetLastRevealPaint()) < Settings->FadeInSeconds + 1.;
 	if (auto* Gate = GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>(); Gate && Gate->IsHeld())
 	{
 		const bool bJoinLobby = !Match || (Match->Phase == ETBPhase::Lobby && !Match->bTravelPending);
-		if (!bJoinLobby || bClosedShown || ArrivalCloseAt <= 0. || Now - LoadedAt > Settings->SettleWaitSeconds) Gate->Release();
+		if (!bJoinLobby || bClosedShown || ArrivalCloseAt <= 0. || (!bWaitingForFilm && Now - LoadedAt > Settings->SettleWaitSeconds)) Gate->Release();
 	}
 	const bool bArrival = ArrivalCloseAt > 0.;
 	const bool bOpening = Screen && Screen->GetExit() > 0.f;
@@ -593,7 +605,7 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	// 部屋に入ったときは、動画を流す長さは着いたときの幕が決めるので、最低上映時間を閉じた幕の裏で待たない。
 	const bool bJoinedLobby = ArrivalCloseAt > 0. && Match && Match->Phase == ETBPhase::Lobby && !Match->bTravelPending;
 	const bool bMinimum = TravelShownAt > 0. && !bJoinedLobby && Now - TravelShownAt < Settings->MinimumTravelSeconds;
-	if (bCover || bMinimum)
+	if (bCover || bMinimum || bWaitingForFilm)
 	{
 		ExitBeganAt = 0.;
 		const bool bNew = !Overlay;

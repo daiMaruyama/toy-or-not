@@ -55,6 +55,7 @@ public:
 		ShownAt = FPlatformTime::Seconds();
 		Exit = 0.f;
 		ArrivalCloseAt.Store(0.);
+		ArrivalFilmSeconds.Store(0.);
 		LastClosePaint = 0.;
 		ArrivalClosed.Store(0.f);
 		bResumedFromLoad = false;
@@ -73,7 +74,8 @@ public:
 	// マップを読み直す出発。閉じた幕のまま裏で動画を起動し、読み終えてゲーム側の描画が落ち着き、動画の絵も出せるようになってから開く。最長1.5秒。
 	void HoldUntilSteady()
 	{
-		SteadyHoldUntil.Store(FPlatformTime::Seconds() + 1.5);
+		// MoviePlayerの最初の描画から計測する。接続待ちは含めない。
+		SteadyHoldUntil.Store(0.);
 		bSteadyHolding.Store(true);
 		SteadySince = LastSteadyPaint = 0.;
 	}
@@ -81,7 +83,7 @@ public:
 	// 閉じたままゲーム側に替わったら、替わった直後の止まりを待てるよう、期限を今から最長1秒に取り直す。
 	void ContinueSteadyHold(const STBLoadingScreen& Other)
 	{
-		const bool bHolding = Other.bSteadyHolding.Load();
+		const bool bHolding = Other.bSteadyHolding.Load() || (Other.Backdrop == ETBLoadingBackdrop::NativeMovie && Other.GetFilmReveal() <= 0.f);
 		const bool bToViewport = Backdrop == ETBLoadingBackdrop::ViewportMovie && Other.Backdrop != ETBLoadingBackdrop::ViewportMovie;
 		SteadyHoldUntil.Store(bHolding && bToViewport && Other.GetFilmReveal() <= 0.f ? FPlatformTime::Seconds() + 1. : Other.SteadyHoldUntil.Load());
 		bSteadyHolding.Store(bHolding);
@@ -124,6 +126,10 @@ public:
 	{
 		ArrivalFilmSeconds.Store(FilmSeconds);
 		ArrivalCloseAt.Store(StartedAt);
+	}
+	bool CanCloseFilm() const
+	{
+		return GetFilmReveal() >= 1.f && FilmShownSeconds.Load() >= ArrivalFilmSeconds.Load();
 	}
 	// 着いたときの幕の閉じ具合。0〜0.5（SetExitと同じ目盛り）。
 	float GetArrivalClosed() const { return ArrivalClosed.Load(); }

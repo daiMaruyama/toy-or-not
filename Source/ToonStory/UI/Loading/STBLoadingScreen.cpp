@@ -313,6 +313,7 @@ bool STBLoadingScreen::IsFilmReady() const
 bool STBLoadingScreen::IsWaitingForSteady(double Now) const
 {
 	if (!bSteadyHolding.Load()) return false;
+	if (SteadyHoldUntil.Load() <= 0.) SteadyHoldUntil.Store(Now + 1.5);
 	const bool bTimedOut = Now >= SteadyHoldUntil.Load();
 	// 読み終えてゲーム側に替わる直後に止まりやすいので、MoviePlayerの間は落ち着いていても開かない。
 	if (Backdrop != ETBLoadingBackdrop::ViewportMovie && !bTimedOut) return true;
@@ -484,9 +485,9 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 	const double Now = FPlatformTime::Seconds();
 	// 着いたときの幕は、閉じはじめる時刻が来たら、最後に描いた位置から進める。画面が止まっても、明けたときに閉じきった位置へ飛ばない。
 	// 動画を見せる時間が決まっていれば、出発の幕が開きはじめてから描けた時間で数える。
-	const double Closing = ArrivalCloseAt.Load(), FilmSeconds = ArrivalFilmSeconds.Load();
+	const double Closing = ArrivalCloseAt.Load();
 	float ShownExit = Exit;
-	if (Closing > 0. && Now >= Closing && (FilmSeconds <= 0. || FilmShownSeconds.Load() >= FilmSeconds))
+	if (Closing > 0. && Now >= Closing && CanCloseFilm())
 	{
 		const double Duration = Settings->FadeOutSeconds * .5;
 		const double Step = LastClosePaint > 0. ? FMath::Clamp(Now - LastClosePaint, 0., Duration / 6.) : 0.;
