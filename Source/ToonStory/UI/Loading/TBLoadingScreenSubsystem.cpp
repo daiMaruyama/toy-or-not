@@ -167,6 +167,7 @@ void UTBLoadingScreenSubsystem::HideWorld()
 	HiddenWorldViewport = Viewport;
 	WorldClosedFrame = 0;
 	bWorldHolding = false;
+	bExitAfterReload = true;
 }
 
 void UTBLoadingScreenSubsystem::ShowWorld()
@@ -429,7 +430,7 @@ void UTBLoadingScreenSubsystem::RemoveOverlay()
 	if (Screen) Screen->SetMovieVisible(false);
 	ReleaseArrivalPreload();
 	ShowWorld();
-	bWorldHolding = false;
+	bWorldHolding = bExitAfterReload = false;
 	ArrivalCloseAt = 0.;
 	LabelReturning = -1;
 }
@@ -622,8 +623,8 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 		ReleaseArrivalPreload();
 	}
 	float Exit = Settings->FadeOutSeconds > 0.f ? float(Now - ExitBeganAt) / Settings->FadeOutSeconds : 1.f;
-	// 重いフレームのあとでも、1回に進めるのは閉じる・開く動き（0.5ぶん）の1/6まで。飛ばずに続きから動かす。
-	if (bExitStarted && Exit > Screen->GetExit() + 1.f / 12.f)
+	// マップを読み直したあとは、重いフレームのあとでも1回に進めるのは閉じる・開く動き（0.5ぶん）の1/6まで。飛ばずに続きから動かす。
+	if (bExitAfterReload && bExitStarted && Exit > Screen->GetExit() + 1.f / 12.f)
 	{
 		Exit = Screen->GetExit() + 1.f / 12.f;
 		ExitBeganAt = Now - Exit * Settings->FadeOutSeconds;

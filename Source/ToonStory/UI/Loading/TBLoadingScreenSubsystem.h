@@ -89,6 +89,8 @@ private:
 	bool bWorldHolding = false;
 	double WorldHeavyEndedAt = 0;
 	int32 WorldLightFrames = 0;
+	// マップを読み直したあとの出口か。重いフレームのあとも幕を少しずつ開くのはこのときだけ（試合開始はサーバーが幕の長さで数えはじめる）。
+	bool bExitAfterReload = false;
 
 	// MoviePlayer に渡す絵と、ゲーム画面にかぶせる絵。同じ部品を2か所に付けないよう分ける。
 	TSharedPtr<STBLoadingScreen> MovieScreen;
