@@ -379,8 +379,9 @@ namespace
 					if (Loading && !GIsEditor)
 						Test->TestFalse(TEXT("Only the poster is revealed before the native movie starts"),
 							Loading->IsViewportMoviePlayingForReview());
-					Test->TestTrue(TEXT("Hard travel waits for both curtain passes"), FPlatformTime::Seconds() - RequestedAt >=
-						GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds);
+					// 閉じきった幕のまま出発し、開くのは裏で動画を起動してから。
+					Test->TestTrue(TEXT("Hard travel waits for the closed curtain"), FPlatformTime::Seconds() - RequestedAt >=
+						GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds * .5);
 					UGameplayStatics::OpenLevel(World, FName(*Path));
 				});
 				if (!Test->TestTrue(TEXT("A rendered departure waits for the curtain"),

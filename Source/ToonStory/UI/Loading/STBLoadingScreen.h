@@ -55,6 +55,7 @@ public:
 		ShownAt = FPlatformTime::Seconds();
 		Exit = 0.f;
 		ArrivalCloseAt.Store(0.);
+		ArrivalFilmSeconds.Store(0.);
 		LastClosePaint = 0.;
 		ArrivalClosed.Store(0.f);
 		bResumedFromLoad = false;
@@ -64,12 +65,39 @@ public:
 		LastRevealPaint = 0.;
 		FilmReveal.Store(0.f);
 		LastHemPaint = HemSeenAt = 0.;
+		SteadyHoldUntil.Store(0.);
+		bSteadyHolding.Store(false);
+		FilmShownSeconds.Store(0.);
+		LastFilmPaint = 0.;
+		SteadySince = LastSteadyPaint = 0.;
+	}
+	// マップを読み直す出発。閉じた幕のまま裏で動画を起動し、読み終えてゲーム側の描画が落ち着き、動画の絵も出せるようになってから開く。最長1.5秒。
+	void HoldUntilSteady()
+	{
+		// MoviePlayerの最初の描画から計測する。接続待ちは含めない。
+		SteadyHoldUntil.Store(0.);
+		bSteadyHolding.Store(true);
+		SteadySince = LastSteadyPaint = 0.;
+	}
+	// 描く側が替わっても、待つ期限・待っているか・動画を見せた時間は引き継ぐ。落ち着いたかは描く側ごとに見直す。
+	// 閉じたままゲーム側に替わったら、替わった直後の止まりを待てるよう、期限を今から最長1秒に取り直す。
+	void ContinueSteadyHold(const STBLoadingScreen& Other)
+	{
+		const bool bHolding = Other.bSteadyHolding.Load() || (Other.Backdrop == ETBLoadingBackdrop::NativeMovie && Other.GetFilmReveal() <= 0.f);
+		const bool bToViewport = Backdrop == ETBLoadingBackdrop::ViewportMovie && Other.Backdrop != ETBLoadingBackdrop::ViewportMovie;
+		SteadyHoldUntil.Store(bHolding && bToViewport && Other.GetFilmReveal() <= 0.f ? FPlatformTime::Seconds() + 1. : Other.SteadyHoldUntil.Load());
+		bSteadyHolding.Store(bHolding);
+		FilmShownSeconds.Store(FMath::Max(FilmShownSeconds.Load(), Other.FilmShownSeconds.Load()));
+		LastFilmPaint = 0.;
+		SteadySince = LastSteadyPaint = 0.;
 	}
 	void HoldDepartureCurtain() { bHoldClosed = true; bPaintedClosed = false; }
 	bool HasPaintedClosed() const { return bPaintedClosed; }
 	bool IsHoldingDeparture() const { return bHoldClosed; }
 	float GetFilmReveal() const { return FilmReveal.Load(); }
 	double GetLastRevealPaint() const { return LastRevealPaint; }
+	// 読み込み中に描くMoviePlayer側。引き継ぐより先にゲーム側で描いても、古い位置でなくこちらの開き具合で描く。
+	void FollowReveal(const TSharedPtr<STBLoadingScreen>& Source) { RevealSource = Source; }
 	void ContinueFilmReveal(const STBLoadingScreen& Other)
 	{
 		FilmReveal.Store(FMath::Max(GetFilmReveal(), Other.GetFilmReveal()));
@@ -85,6 +113,7 @@ public:
 	{
 		SetStatus(Other.Status);
 		ContinueFilmReveal(Other);
+		ContinueSteadyHold(Other);
 		ShownAt = Other.ShownAt, Started = Other.Started, Exit = 0.f, ToyEndsAt = -1.0;
 		Loop = Other.Loop, Toy = Other.Toy;
 		ContinueHem(Other);
@@ -92,7 +121,16 @@ public:
 	// 消え具合。0で出ている、0.5で真っ黒、1で消えきる（下のゲーム画面が明けて見える）。
 	void SetExit(float Value);
 	// 新しいマップに着いたら、出口の幕を閉じはじめる。閉じきったら、SetExitが開きはじめるまで閉じたまま待つ。
-	void BeginArrivalClose(double StartedAt) { ArrivalCloseAt.Store(StartedAt); }
+	// FilmSecondsがあれば、出発の幕が開きはじめてから動画を描けた時間が、その秒数になるまで閉じない。
+	void BeginArrivalClose(double StartedAt, double FilmSeconds = 0.)
+	{
+		ArrivalFilmSeconds.Store(FilmSeconds);
+		ArrivalCloseAt.Store(StartedAt);
+	}
+	bool CanCloseFilm() const
+	{
+		return GetFilmReveal() >= 1.f && FilmShownSeconds.Load() >= ArrivalFilmSeconds.Load();
+	}
 	// 着いたときの幕の閉じ具合。0〜0.5（SetExitと同じ目盛り）。
 	float GetArrivalClosed() const { return ArrivalClosed.Load(); }
 	void ContinueArrivalClose(const STBLoadingScreen& Other)
@@ -136,9 +174,22 @@ private:
 	mutable bool bNativeFrameShown = false;
 	bool bHoldClosed = false;
 	mutable bool bPaintedClosed = false;
+	// HoldUntilSteadyの待ち。ゲーム側で描く間隔が短いまま0.2秒続き、動画の絵が出せたら開く。期限を過ぎたら待たない。
+	bool IsFilmReady() const;
+	bool IsWaitingForSteady(double Now) const;
+	// 待つ期限と、今も待っているか。
+	mutable TAtomic<double> SteadyHoldUntil{0.};
+	mutable TAtomic<bool> bSteadyHolding{false};
+	// 出発の幕が開きはじめてから動画を描けた時間。止まっていた分は数えない。前に数えた時刻は描く側ごと。
+	mutable TAtomic<double> FilmShownSeconds{0.};
+	mutable double LastFilmPaint = 0.;
+	// 描く間隔が短いまま続いている始まりと、前に描いた時刻。描く側ごとに数える。
+	mutable double SteadySince = 0., LastSteadyPaint = 0.;
+	TAtomic<double> ArrivalFilmSeconds{0.};
 	// Each renderer owns its frame clock. Only the drawn fraction crosses the MoviePlayer handoff.
 	mutable double LastRevealPaint = 0.;
 	mutable TAtomic<float> FilmReveal{0.f};
+	TWeakPtr<STBLoadingScreen> RevealSource;
 	mutable double LastClosePaint = 0.;
 	mutable TAtomic<float> ArrivalClosed{0.f};
 	int32 Edition = 0;
