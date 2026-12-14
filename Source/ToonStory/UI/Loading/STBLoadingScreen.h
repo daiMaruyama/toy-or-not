@@ -65,20 +65,25 @@ public:
 		FilmReveal.Store(0.f);
 		LastHemPaint = HemSeenAt = 0.;
 		SteadyHoldSince.Store(0.);
-		RevealStartedAt.Store(0.);
+		bSteadyHolding.Store(false);
+		FilmShownSeconds.Store(0.);
+		LastFilmPaint = 0.;
 		SteadySince = LastSteadyPaint = 0.;
 	}
-	// マップを読み直す出発。閉じた幕のまま裏で動画を起動し、描画が落ち着いて動画の絵も出せるようになってから開く。
+	// マップを読み直す出発。閉じた幕のまま裏で動画を起動し、読み終えてゲーム側の描画が落ち着き、動画の絵も出せるようになってから開く。
 	void HoldUntilSteady()
 	{
 		SteadyHoldSince.Store(FPlatformTime::Seconds());
+		bSteadyHolding.Store(true);
 		SteadySince = LastSteadyPaint = 0.;
 	}
-	// 描く側が替わっても、待ちはじめた時刻と開きはじめた時刻は引き継ぐ。落ち着いたかは描く側ごとに見直す。
+	// 描く側が替わっても、待ちはじめた時刻・待っているか・動画を見せた時間は引き継ぐ。落ち着いたかは描く側ごとに見直す。
 	void ContinueSteadyHold(const STBLoadingScreen& Other)
 	{
 		SteadyHoldSince.Store(Other.SteadyHoldSince.Load());
-		RevealStartedAt.Store(FMath::Max(RevealStartedAt.Load(), Other.RevealStartedAt.Load()));
+		bSteadyHolding.Store(Other.bSteadyHolding.Load());
+		FilmShownSeconds.Store(FMath::Max(FilmShownSeconds.Load(), Other.FilmShownSeconds.Load()));
+		LastFilmPaint = 0.;
 		SteadySince = LastSteadyPaint = 0.;
 	}
 	void HoldDepartureCurtain() { bHoldClosed = true; bPaintedClosed = false; }
@@ -109,7 +114,7 @@ public:
 	// 消え具合。0で出ている、0.5で真っ黒、1で消えきる（下のゲーム画面が明けて見える）。
 	void SetExit(float Value);
 	// 新しいマップに着いたら、出口の幕を閉じはじめる。閉じきったら、SetExitが開きはじめるまで閉じたまま待つ。
-	// FilmSecondsがあれば、出発の幕が開きはじめて動画が見えてから、その秒数は閉じない。
+	// FilmSecondsがあれば、出発の幕が開きはじめてから動画を描けた時間が、その秒数になるまで閉じない。
 	void BeginArrivalClose(double StartedAt, double FilmSeconds = 0.)
 	{
 		ArrivalFilmSeconds.Store(FilmSeconds);
@@ -158,12 +163,15 @@ private:
 	mutable bool bNativeFrameShown = false;
 	bool bHoldClosed = false;
 	mutable bool bPaintedClosed = false;
-	// HoldUntilSteadyの待ち。描く間隔が短いまま0.2秒続き、動画の絵が出せたら開く。最長1.5秒。
+	// HoldUntilSteadyの待ち。ゲーム側で描く間隔が短いまま0.2秒続き、動画の絵が出せたら開く。最長1.5秒。
 	bool IsFilmReady() const;
-	bool ShouldStayClosed(double Now) const;
-	// 閉じたまま待ちはじめた時刻（0は待っていない）と、出発の幕が開きはじめた時刻。
+	bool IsWaitingForSteady(double Now) const;
+	// 待ちはじめた時刻（0は待っていない）と、今も待っているか。
 	mutable TAtomic<double> SteadyHoldSince{0.};
-	mutable TAtomic<double> RevealStartedAt{0.};
+	mutable TAtomic<bool> bSteadyHolding{false};
+	// 出発の幕が開きはじめてから動画を描けた時間。止まっていた分は数えない。前に数えた時刻は描く側ごと。
+	mutable TAtomic<double> FilmShownSeconds{0.};
+	mutable double LastFilmPaint = 0.;
 	// 描く間隔が短いまま続いている始まりと、前に描いた時刻。描く側ごとに数える。
 	mutable double SteadySince = 0., LastSteadyPaint = 0.;
 	TAtomic<double> ArrivalFilmSeconds{0.};

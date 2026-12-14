@@ -304,24 +304,22 @@ bool STBLoadingScreen::IsWaitingForNativeFrame() const
 	return !bNativeFrameShown;
 }
 
-// 動画の絵を出せるか。MoviePlayerは最初の絵が届いたか、ゲーム側は先にSeekした位置の絵が出せるか。
-// ゲーム側で動画を出す前（出発して読み込みが始まるまで）は出せないとみなし、ポスターの上では開かない。
+// ゲーム側で動画の絵を出せるか（先にSeekした位置の絵が出せるか）。動画を出す前は出せないとみなし、ポスターの上では開かない。
 bool STBLoadingScreen::IsFilmReady() const
 {
-	if (Backdrop == ETBLoadingBackdrop::NativeMovie) return bShowNativePoster.Load() || !IsWaitingForNativeFrame();
-	if (Backdrop == ETBLoadingBackdrop::ViewportMovie)
-		return bViewportMovieVisible && PreparedResumeAt < 0. && Film.IsValid() && Film->GetWidth() > 2 && Film->GetHeight() > 2;
-	return true;
+	return bViewportMovieVisible && PreparedResumeAt < 0. && Film.IsValid() && Film->GetWidth() > 2 && Film->GetHeight() > 2;
 }
 
-bool STBLoadingScreen::ShouldStayClosed(double Now) const
+bool STBLoadingScreen::IsWaitingForSteady(double Now) const
 {
-	const double Since = SteadyHoldSince.Load();
-	if (Since <= 0.) return false;
+	if (!bSteadyHolding.Load()) return false;
+	const bool bTimedOut = Now - SteadyHoldSince.Load() >= 1.5;
+	// 読み終えてゲーム側に替わる直後に止まりやすいので、MoviePlayerの間は落ち着いていても開かない。
+	if (Backdrop != ETBLoadingBackdrop::ViewportMovie && !bTimedOut) return true;
 	if (LastSteadyPaint <= 0. || Now - LastSteadyPaint > .05) SteadySince = Now;
 	LastSteadyPaint = Now;
-	if ((Now - SteadySince < .2 || !IsFilmReady()) && Now - Since < 1.5) return true;
-	SteadyHoldSince.Store(0.);
+	if ((Now - SteadySince < .2 || !IsFilmReady()) && !bTimedOut) return true;
+	bSteadyHolding.Store(false);
 	return false;
 }
 
@@ -485,10 +483,10 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 	const auto* Settings = GetDefault<UTBLoadingScreenSettings>();
 	const double Now = FPlatformTime::Seconds();
 	// 着いたときの幕は、閉じはじめる時刻が来たら、最後に描いた位置から進める。画面が止まっても、明けたときに閉じきった位置へ飛ばない。
-	// 動画を見せる時間が決まっていれば、出発の幕が開きはじめてから数える。
-	const double Closing = ArrivalCloseAt.Load(), FilmSeconds = ArrivalFilmSeconds.Load(), Revealed = RevealStartedAt.Load();
+	// 動画を見せる時間が決まっていれば、出発の幕が開きはじめてから描けた時間で数える。
+	const double Closing = ArrivalCloseAt.Load(), FilmSeconds = ArrivalFilmSeconds.Load();
 	float ShownExit = Exit;
-	if (Closing > 0. && Now >= Closing && (FilmSeconds <= 0. || (Revealed > 0. && Now >= Revealed + FilmSeconds)))
+	if (Closing > 0. && Now >= Closing && (FilmSeconds <= 0. || FilmShownSeconds.Load() >= FilmSeconds))
 	{
 		const double Duration = Settings->FadeOutSeconds * .5;
 		const double Step = LastClosePaint > 0. ? FMath::Clamp(Now - LastClosePaint, 0., Duration / 6.) : 0.;
@@ -514,18 +512,23 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 		bPaintedClosed = true;
 		return PaintCurtain(Out, Geometry, Layer, 1.f);
 	}
-	if (In >= .5f && ShownExit <= 0.f && ShouldStayClosed(Now)) return PaintCurtain(Out, Geometry, Layer, 1.f);
 	if (In >= .5f && ShownExit <= 0.f && Backdrop != ETBLoadingBackdrop::Illustrations)
 	{
-		if (RevealStartedAt.Load() <= 0.) RevealStartedAt.Store(Now);
 		const double Duration = Settings->FadeInSeconds * .5;
 		// The game thread can stall for a whole opening during travel. Resume at the last
 		// visible position and limit long frame steps so the cloth still moves on screen.
-		const double Step = LastRevealPaint > 0. ? FMath::Clamp(Now - LastRevealPaint, 0., Duration / 6.) : 0.;
+		// 描画が落ち着くのを待つ間は、今の位置（まだ開いていなければ閉じたまま）で止めておく。
+		const double Step = LastRevealPaint > 0. && !IsWaitingForSteady(Now) ? FMath::Clamp(Now - LastRevealPaint, 0., Duration / 6.) : 0.;
 		LastRevealPaint = Now;
 		const float Reveal = Duration > 0. ? FMath::Min(1.f, GetFilmReveal() + float(Step / Duration)) : 1.f;
 		FilmReveal.Store(Reveal);
 		In = .5f + Reveal * .5f;
+		// 開きはじめてからは、描けた間だけ動画を見せた時間に足す。長く止まった分は1フレームぶんまでしか数えない。
+		if (Reveal > 0.f)
+		{
+			if (LastFilmPaint > 0.) FilmShownSeconds.Store(FilmShownSeconds.Load() + FMath::Min(Now - LastFilmPaint, .1));
+			LastFilmPaint = Now;
+		}
 	}
 	auto Rectangle = [&](int32 At, float X, float Y, float Width, float Height, FLinearColor Color)
 	{
