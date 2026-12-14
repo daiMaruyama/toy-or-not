@@ -302,7 +302,11 @@ void UTBLoadingScreenSubsystem::PreLoadMap(const FWorldContext& Context, const F
 	}
 	HideWorld();
 	MovieScreen = SNew(STBLoadingScreen).Backdrop(ETBLoadingBackdrop::NativeMovie).Edition(FilmEdition).Poster(FilmPosters[FilmEdition]);
-	if (Screen) MovieScreen->ContinueFrom(*Screen);
+	if (Screen)
+	{
+		MovieScreen->ContinueFrom(*Screen);
+		Screen->FollowReveal(MovieScreen);
+	}
 	MovieScreen->FinishDeparture(GetDefault<UTBLoadingScreenSettings>()->FadeInSeconds);
 	MovieScreen->SetStatus(Status);
 	FLoadingScreenAttributes Attributes;
@@ -543,6 +547,7 @@ void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 	{
 		if (MovieScreen && Screen)
 		{
+			Screen->FollowReveal(nullptr);
 			Screen->ContinueFilmReveal(*MovieScreen);
 			Screen->ContinueArrivalClose(*MovieScreen);
 			Screen->ContinueSteadyHold(*MovieScreen);
