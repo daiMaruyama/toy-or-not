@@ -7,6 +7,8 @@
 #include "Core/TBLobbySettings.h"
 #include "Data/TBPresentationData.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/Light.h"
+#include "Components/LocalLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "Engine/Level.h"
@@ -65,13 +67,32 @@ void ATBGameState::EndPlay(const EEndPlayReason::Type EndReason)
 	Super::EndPlay(EndReason);
 }
 
+// 照射範囲の奥に余裕を持たせ、画面外から手前を照らす光も残す。
+// カメラごとのフェードはレンダラーが行う。スイッチや照度判定には触れない。
+static void ConfigureFixtureFade(ALight& Fixture)
+{
+	auto* Light = Cast<ULocalLightComponent>(Fixture.GetLightComponent());
+	if (!Light || Light->Mobility != EComponentMobility::Movable || Light->MaxDrawDistance > 0.f ||
+		Light->AttenuationRadius <= 0.f || Fixture.GetAttachParentActor()) return;
+
+	constexpr float FadeCm = 250.f;
+	const float EndCm = FMath::Max(1000.f, Light->AttenuationRadius + 500.f);
+	Light->SetMaxDistanceFadeRange(FadeCm);
+	Light->SetMaxDrawDistance(EndCm);
+}
+
 void ATBGameState::ConfigureStageActors(ULevel* Level, UWorld* World)
 {
 	if (!Level || World != GetWorld()) return;
-	if (World->GetNetMode() != NM_DedicatedServer) ATBRoomLighting::ApplyStageLightRanges(*Level);
+	const bool bRenderLights = World->GetNetMode() != NM_DedicatedServer;
+	if (bRenderLights) ATBRoomLighting::ApplyStageLightRanges(*Level);
 	const auto PropSelection = TBPushableProps::SelectionForLevel(*Level);
 	for (AActor* Actor : Level->Actors)
 	{
+		if (bRenderLights)
+		{
+			if (auto* Fixture = Cast<ALight>(Actor)) ConfigureFixtureFade(*Fixture);
+		}
 		auto* Prop = Cast<AStaticMeshActor>(Actor);
 		if (!Prop) continue;
 		const bool bInitialized = TBPushableProps::TryEnable(*Prop, PropSelection);
