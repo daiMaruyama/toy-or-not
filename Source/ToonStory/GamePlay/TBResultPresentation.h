@@ -5,6 +5,8 @@
 #include "CoreMinimal.h"
 #include "Data/TBTypes.h"
 
+class AActor;
+
 // サーバーが決着時の演出を選び、勝者と車の配置、次の試合への復元を管理する。
 class FTBResultPresentation
 {
