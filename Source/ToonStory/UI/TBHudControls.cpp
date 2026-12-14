@@ -51,13 +51,29 @@ UTBHudControls* UTBHudControls::Create(APlayerController* Owner, bool bLobby)
 void UTBHudControls::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-	bLayoutReady = RowClass && GuideTitleText && RowBox && HintKeyText && HintText && TalkKeyCap && TalkKeyText && TalkingText &&
+	bLayoutReady = RowClass && GuideTitleText && RowBox && HintKeyText && HintText && TalkingPanel && TalkKeyCap && TalkKeyText && TalkingText &&
 	    WaveBox && EmotePanel && EmoteTitleText && EmoteBox && GuidePanel && HiddenPanel && HiddenKeyText && HiddenText;
 	if (!bLayoutReady)
 	{
 		UE_LOG(LogToonStory, Error, TEXT("%s に、BindWidget の部品か RowClass が足りないので、操作ガイドを出さない"), *GetClass()->GetName());
 	}
 	SetVisibility(ESlateVisibility::Collapsed);
+}
+
+// 前のフレームに描いた位置を使う。板の大きさは WBP が決めたものを、そのまま読む。
+TArray<FBox2D> UTBHudControls::GetShownAreas() const
+{
+	TArray<FBox2D> Areas;
+	if (!bLayoutReady || !IsVisible()) return Areas;
+	const FGeometry& Root = GetCachedGeometry();
+	for (const UWidget* Panel : {TalkingPanel.Get(), GuidePanel.Get(), HiddenPanel.Get()})
+	{
+		const FGeometry& Geometry = Panel->GetCachedGeometry();
+		if (!Panel->IsVisible() || Geometry.GetLocalSize().X <= 0) continue;
+		Areas.Emplace(Root.AbsoluteToLocal(Geometry.LocalToAbsolute(FVector2D::ZeroVector)),
+		              Root.AbsoluteToLocal(Geometry.LocalToAbsolute(Geometry.GetLocalSize())));
+	}
+	return Areas;
 }
 
 // 行の部品は足りない分だけ作り、使い回す。余った分は隠す。

@@ -7,6 +7,7 @@
 #include "UI/TBHudResults.h"
 #include "UI/TBHudBlackout.h"
 #include "UI/TBHudGuides.h"
+#include "UI/TBHudControls.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "UI/TBHudLobby.h"
 #include "UI/TBHudStagePicker.h"
@@ -410,6 +411,12 @@ void ATBHUD::DrawMatch(const ATBGameState& MatchState, ATBController& Controller
 	    (Child && LocalCharacter->StoreStarted >= 0 && LocalCharacter->HasCarriedToy())))
 		GuidePanels.Emplace(FVector2D(ActionX - 10 * U, ActionY - 8 * U),
 		    FVector2D(ActionX + ActionW + 6 * U, ActionY + ActionH + 4 * U));
+	// 画面の端に寄せた札も、右側の操作ガイドとマイク表示には重ねない。どちらも画面に合わせて置いてあるので、ウィジェットの単位からピクセルへ戻す。
+	if (ControlsWidget)
+	{
+		const float FromLocal = UWidgetLayoutLibrary::GetViewportScale(this);
+		for (const FBox2D& Area : ControlsWidget->GetShownAreas()) GuidePanels.Emplace(Area.Min * FromLocal, Area.Max * FromLocal);
+	}
 	// 案内札の見た目は WBP_HudGuides。ここは置き場所を決めて、目的地ごとの札に渡すだけ。
 	TOptional<FTBHudGuideLayout> MomGuide, BoxGuide, ExitGuide;
 	auto DirectionCue = [&](const FVector& Destination, const TCHAR* LabelKey, TOptional<FTBHudGuideLayout>& Out,

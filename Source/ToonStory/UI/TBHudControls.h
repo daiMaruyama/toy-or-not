@@ -49,6 +49,9 @@ public:
 	static UTBHudControls* Create(APlayerController* Owner, bool bLobby);
 	void Show(const FTBGuideView& View);
 	void Hide();
+	// 画面に出ている板（マイク表示、操作ガイドとエモート、隠したときの札）の範囲。このウィジェットの左上から測った、ウィジェットの単位。
+	// 案内札をこれに重ねないために使う。
+	TArray<FBox2D> GetShownAreas() const;
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -100,6 +103,9 @@ private:
 	TObjectPtr<UTextBlock> HintKeyText;
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UTextBlock> HintText;
+	// 声の行の板。案内札をこれに重ねないために、範囲を読む。
+	UPROPERTY(Transient, meta = (BindWidget))
+	TObjectPtr<UWidget> TalkingPanel;
 	// 話すキーの札。オープンマイクでは出さない。
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UWidget> TalkKeyCap;
