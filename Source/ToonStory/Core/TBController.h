@@ -8,7 +8,7 @@
 #include "Engine/EngineBaseTypes.h"
 #include "Core/TBChat.h"
 #include "GamePlay/TBAchievementTypes.h"
-#include "GamePlay/Items/TBGardenDrive.h"
+#include "Core/TBResultView.h"
 #include "TBController.generated.h"
 
 class UInputMappingContext;
@@ -71,7 +71,7 @@ public:
 	/** このPCで見えているリザルトの演出の経過秒。車の演出は、降ろして並べた様子が届くのを待った分だけ遅れる */
 	float ResultPresentationElapsed(const class ATBGameState& State) const;
 	/** このPCで演出が抜けて、結果の画面を出してよい */
-	bool IsResultShown() const { return bResultRevealed; }
+	bool IsResultShown() const { return ResultView.IsRevealed(); }
 	/** 陣営に合わせてInput Mapping Contextを付け替える。設定が空なら何もしない */
 	void SyncInputContexts();
 	UFUNCTION(Exec)
@@ -146,23 +146,12 @@ private:
 	void ClearInputContexts();
 	TArray<TWeakObjectPtr<const UInputMappingContext>> AppliedContexts;
 	void UpdateResultView();
-	// 決着から覆いきるまでの演出を進める。結果の画面を映してよければtrue。
-	bool UpdateResultPresentation(const class ATBGameState& State);
 	void EndResultPresentation();
-	TWeakObjectPtr<class ACameraActor> ResultCamera;
 	void UpdateIgnitionView(const ATBGameState* Match);
 	bool bWatchingIgnition = false;
-	bool bResultFade = false;
-	bool bResultCut = false;
-	bool bResultRevealed = false;
-	FTBGardenView GardenView;
-	// 室内の車演出で降車後の配置が届いたか、待機上限に達した時点の決着からの経過秒。
-	float ResultPlacedAt = -1.f;
-	bool IsCarResultPlacedHere(const class ATBGameState& State) const;
 	friend class FTBResultViewTest;
 	friend class FTBResultPresentationTest;
-	// 観戦で選んだ勝者。毎フレーム選び直さず、いなくなるまで保つ。
-	TWeakObjectPtr<APlayerState> ResultViewPlayer;
+	FTBResultView ResultView{*this};
 	bool bPreparationTravelMask = false;
 	bool bPreparationStartMask = false;
 	bool bPreparationBlack = false;

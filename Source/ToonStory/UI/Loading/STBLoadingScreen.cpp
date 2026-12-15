@@ -304,6 +304,26 @@ bool STBLoadingScreen::IsWaitingForNativeFrame() const
 	return !bNativeFrameShown;
 }
 
+// ゲーム側で動画の絵を出せるか（先にSeekした位置の絵が出せるか）。動画を出す前は出せないとみなし、ポスターの上では開かない。
+bool STBLoadingScreen::IsFilmReady() const
+{
+	return bViewportMovieVisible && PreparedResumeAt < 0. && Film.IsValid() && Film->GetWidth() > 2 && Film->GetHeight() > 2;
+}
+
+bool STBLoadingScreen::IsWaitingForSteady(double Now) const
+{
+	if (!bSteadyHolding.Load()) return false;
+	if (SteadyHoldUntil.Load() <= 0.) SteadyHoldUntil.Store(Now + 1.5);
+	const bool bTimedOut = Now >= SteadyHoldUntil.Load();
+	// 読み終えてゲーム側に替わる直後に止まりやすいので、MoviePlayerの間は落ち着いていても開かない。
+	if (Backdrop != ETBLoadingBackdrop::ViewportMovie && !bTimedOut) return true;
+	if (LastSteadyPaint <= 0. || Now - LastSteadyPaint > .05) SteadySince = Now;
+	LastSteadyPaint = Now;
+	if ((Now - SteadySince < .2 || !IsFilmReady()) && !bTimedOut) return true;
+	bSteadyHolding.Store(false);
+	return false;
+}
+
 bool STBLoadingScreen::IsToyHidden() const
 {
 	const auto* Settings = GetDefault<UTBLoadingScreenSettings>();
@@ -464,9 +484,10 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 	const auto* Settings = GetDefault<UTBLoadingScreenSettings>();
 	const double Now = FPlatformTime::Seconds();
 	// 着いたときの幕は、閉じはじめる時刻が来たら、最後に描いた位置から進める。画面が止まっても、明けたときに閉じきった位置へ飛ばない。
+	// 動画を見せる時間が決まっていれば、出発の幕が開きはじめてから描けた時間で数える。
 	const double Closing = ArrivalCloseAt.Load();
 	float ShownExit = Exit;
-	if (Closing > 0. && Now >= Closing)
+	if (Closing > 0. && Now >= Closing && CanCloseFilm())
 	{
 		const double Duration = Settings->FadeOutSeconds * .5;
 		const double Step = LastClosePaint > 0. ? FMath::Clamp(Now - LastClosePaint, 0., Duration / 6.) : 0.;
@@ -497,11 +518,21 @@ int32 STBLoadingScreen::OnPaint(const FPaintArgs&, const FGeometry& Geometry, co
 		const double Duration = Settings->FadeInSeconds * .5;
 		// The game thread can stall for a whole opening during travel. Resume at the last
 		// visible position and limit long frame steps so the cloth still moves on screen.
-		const double Step = LastRevealPaint > 0. ? FMath::Clamp(Now - LastRevealPaint, 0., Duration / 6.) : 0.;
+		// 描画が落ち着くのを待つ間は、今の位置（まだ開いていなければ閉じたまま）で止めておく。
+		// 読み込みの後、引き継ぐより先に描くときは、MoviePlayerが描いた位置のまま出す。
+		const TSharedPtr<STBLoadingScreen> Source = RevealSource.Pin();
+		if (Source) FilmReveal.Store(FMath::Max(GetFilmReveal(), Source->GetFilmReveal()));
+		const double Step = !Source && LastRevealPaint > 0. && !IsWaitingForSteady(Now) ? FMath::Clamp(Now - LastRevealPaint, 0., Duration / 6.) : 0.;
 		LastRevealPaint = Now;
 		const float Reveal = Duration > 0. ? FMath::Min(1.f, GetFilmReveal() + float(Step / Duration)) : 1.f;
 		FilmReveal.Store(Reveal);
 		In = .5f + Reveal * .5f;
+		// 開きはじめてからは、描けた間だけ動画を見せた時間に足す。長く止まった分は0.25秒までしか数えない。
+		if (Reveal > 0.f)
+		{
+			if (LastFilmPaint > 0.) FilmShownSeconds.Store(FilmShownSeconds.Load() + FMath::Min(Now - LastFilmPaint, .25));
+			LastFilmPaint = Now;
+		}
 	}
 	auto Rectangle = [&](int32 At, float X, float Y, float Width, float Height, FLinearColor Color)
 	{

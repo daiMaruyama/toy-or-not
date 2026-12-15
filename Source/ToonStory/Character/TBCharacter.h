@@ -5,6 +5,9 @@
 #include "GameFramework/Character.h"
 #include "Data/TBTypes.h"
 #include "Data/TBCharacterData.h"
+#include "TBCharacterEmotes.h"
+#include "TBHumanAppearance.h"
+#include "TBCharacterCamera.h"
 #include "TBCharacter.generated.h"
 
 struct FInputActionValue;
@@ -131,7 +134,7 @@ public:
 	// 人間がボタンを押して凝視しているか。サーバーには移動のフラグで届く。
 	bool IsGazing() const;
 	// 凝視の視野の寄り具合（0〜1）。画面の演出に使う。
-	float GetGazeZoom() const { return GazeZoom; }
+	float GetGazeZoom() const { return CharacterCamera.GetGazeZoom(); }
 	UFUNCTION()
 	void OnRep_Carrier();
 	ATBPlayerState* TBPS() const;
@@ -176,7 +179,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Gaze")
 	bool IsGazeFrozen() const;
 	// 本人のPCで、運搬カメラに切り替わっているか。降ろされた後は、視点を水平に戻してから false になる。
-	bool IsCarryViewActive() const { return bCarryView; }
+	bool IsCarryViewActive() const { return CharacterCamera.IsCarryViewActive(); }
 	void UpdateItemContact(float DeltaSeconds);
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly)
 	void ApplyInterruption();
@@ -234,26 +237,16 @@ private:
 #endif
 	UPROPERTY(ReplicatedUsing = OnRep_Emote)
 	FTBEmoteSnapshot Emote;
-	uint32 ObservedEmoteRevision = 0;
-	mutable uint32 BlockedEmoteRevision = 0;
-	mutable uint32 PresentedEmoteRevision = 0;
-	bool bEmoteRejected = false;
-	uint64 LastEmoteCancelFrame = MAX_uint64;
+	friend class FTBCharacterEmotes;
+	FTBCharacterEmotes Emotes{*this};
 	ETBTeam MovementTeam = ETBTeam::None;
 	UFUNCTION()
 	void OnRep_Emote();
 	bool EmoteEligible() const;
 	bool EmoteGameplayEligible() const;
-	int32 EmoteVisualIndex() const;
 	void UpdateEmote();
 	void UpdateHairEmote();
 	void RestoreEmoteHair();
-	struct FEmoteHairState
-	{
-		bool bHiddenInGame;
-		bool bCastHiddenShadow;
-	};
-	TMap<TWeakObjectPtr<UPrimitiveComponent>, FEmoteHairState> EmoteHairVisibility;
 	void CancelEmote(bool bInterrupted = true);
 	UPROPERTY(ReplicatedUsing = OnRep_HumanLook)
 	FTBHumanLookSnapshot HumanLook;
@@ -279,7 +272,6 @@ private:
 	void Pitch(float V);
 	void JumpPressed();
 	void JumpReleased();
-	void UpdateCarryCamera();
 	void UpdateFirstPersonHands(FMinimalViewInfo& View, float DeltaTime);
 	void HideFirstPersonHands();
 	UPROPERTY(Transient)
@@ -312,12 +304,7 @@ private:
 		FRotator Rotation[2]{};
 		uint64 Frame = MAX_uint64;
 	} HandMotion;
-	TWeakObjectPtr<ATBEscapeVehicle> DrivingCameraVehicle;
-	FVector LastDrivingCameraOrigin = FVector::ZeroVector;
-	FVector DrivingCameraOffset = FVector::ZeroVector;
-	float DrivingCameraAimBlend = 1.f;
-	float DrivingCameraSwitchTime = 0.f;
-	bool bDrivingCameraBlocked = false;
+	FTBCharacterCamera CharacterCamera{*this};
 	void CrouchPressed();
 	void CrouchReleased();
 	void GazePressed();
@@ -326,27 +313,7 @@ private:
 	double LastTauntTime = -1000;
 	double LastPushTime = -1000;
 	bool bWasPhysicsLocked = false;
-	// 表示用。運ばれているかの正解はCarrier。
-	bool bCarryView = false;
-	// 運搬カメラを今付けている相手。途中のnullptrが届かず運ぶ人が入れ替わる場合に付け直す。
-	TWeakObjectPtr<ATBCharacter> CarryViewCarrier;
 	TWeakObjectPtr<ATBCharacter> GripTickCarrier;
-	// 直前のフレームに画面へ出した視点。切替時にここからブレンドを始める。
-	FMinimalViewInfo LastView;
-	FVector LastActorLocation = FVector::ZeroVector;
-	bool bHasLastView = false;
-	FMinimalViewInfo CarryBlendFrom;
-	double CarryBlendStarted = -1;
-	float CarryBlendDuration = 0;
-	// 段差で遅らせている目線の高さ。0 に向かって戻っていく。
-	float StepOffset = 0;
-	// 前フレームの視点を出した時点で運ばれていたか・しゃがんでいたか。切り替わった分の移動は段差に数えない。
-	bool bLastViewCarried = false;
-	bool bLastViewCrouched = false;
-	// 凝視の視野の寄り具合。0で通常、1で寄りきった状態。
-	float GazeZoom = 0;
-	// 凝視で止まった本人の画面だけ、明度と彩度をなだらかに落とす。
-	float FrozenViewBlend = 0;
 
 protected:
 	// 親子で表示の切り替え状態を共有する。
@@ -356,8 +323,5 @@ protected:
 	virtual void UpdateAppearance(bool bToy);
 
 private:
-	// 見た目を付けるのを待つ間に、素材だけ先に読んでおく。
-	TSharedPtr<struct FStreamableHandle> LookLoad;
-	FSoftObjectPath LookLoadPath;
-	FDelegateHandle ArrivalGateHandle;
+	FTBHumanAppearance HumanAppearance;
 };
