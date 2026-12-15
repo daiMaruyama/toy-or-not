@@ -3,8 +3,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/WeakObjectPtr.h"
 
 class ATBCharacter;
+class UPrimitiveComponent;
 enum class ETBEmoteKind : uint8;
 struct FTBEmoteSample;
 

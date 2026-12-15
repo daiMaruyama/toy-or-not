@@ -3,7 +3,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/SoftObjectPtr.h"
 
+class AActor;
 class ATBCharacter;
 
 // 人間モデルの先読みと取り付け、各パーツの表示設定を担当する。

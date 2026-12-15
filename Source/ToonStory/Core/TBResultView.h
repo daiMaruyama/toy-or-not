@@ -8,6 +8,7 @@
 class ATBController;
 class ATBGameState;
 class ATBCharacter;
+class APlayerState;
 
 // 結果画面を各プレイヤーの視点で演出し、観戦対象を管理する。
 class FTBResultView
