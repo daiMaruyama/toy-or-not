@@ -30,8 +30,12 @@ void UTBHudControlsRow::Set(const FTBGuideLine& Line, bool bGamepad)
 {
 	if (!bLayoutReady) return;
 	SetControlsShown(KeyCap, !Line.Key.IsEmpty());
-	RowCap.Set(KeyText, Line.Key, bGamepad, Line.Action == TB::Keys::MoveForward);
-	LabelText->SetText(FText::FromString(Line.Text));
+	const bool bMove = Line.Action == TB::Keys::MoveForward;
+	const bool bIcon = RowCap.Set(KeyText, Line.Key, bGamepad, bMove);
+	FString Label = Line.Text;
+	if (bMove && bIcon)
+		Label = TBText::GetLanguage() == TEXT("en") ? Line.Text + TEXT(" (") + Line.Key + TEXT(")") : Line.Key + TEXT("で") + Line.Text;
+	LabelText->SetText(FText::FromString(Label));
 	HoldText->SetText(TBText::Get(TEXT("Guide.Hold")));
 	SetControlsShown(HoldText, Line.bHold);
 	SetRenderOpacity(Line.bDim ? DimOpacity : 1.f);

@@ -51,6 +51,10 @@ public class ToonStory : ModuleRules
 		PrivateDefinitions.Add("WITH_TB_STEAM=" + (bSteam ? "1" : "0"));
 		if (Target.ProjectFile != null)
 		{
+			// 操作ガイドのアイコンフォントと配布元のライセンスを体験版にも含める。
+			RuntimeDependencies.Add("$(ProjectDir)/Resources/InputPrompts/*.ttf", StagedFileType.NonUFS);
+			RuntimeDependencies.Add("$(ProjectDir)/Resources/InputPrompts/License.txt", StagedFileType.NonUFS);
+
 			// The media decoder and its first-frame fallback both open loose files.
 			foreach (string Edition in new[] { "ComicDuck", "ComicDinosaur", "ComicCar" })
 			{

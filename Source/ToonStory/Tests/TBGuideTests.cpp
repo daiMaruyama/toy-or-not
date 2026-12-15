@@ -376,13 +376,13 @@ bool FTBGuideKeyCapTest::RunTest(const FString&)
 		View.bGamepad = true;
 		Widget->Show(View);
 		auto* Layers = Cast<UOverlay>(Cap->GetContent());
-		auto* Face = Layers ? Cast<UImage>(Layers->GetChildAt(0)) : nullptr;
-		auto* Arm = Layers ? Cast<UImage>(Layers->GetChildAt(1)) : nullptr;
-		if (!TestNotNull(TEXT("ボタン"), Face) || !TestNotNull(TEXT("十字の横棒"), Arm)) return false;
+		auto* Icon = Layers ? Cast<UTextBlock>(Layers->GetChildAt(0)) : nullptr;
+		auto* Caption = Layers ? Cast<UTextBlock>(Layers->GetChildAt(1)) : nullptr;
+		if (!TestNotNull(TEXT("アイコン"), Icon) || !TestNotNull(TEXT("キー名"), Caption)) return false;
 		Slate->SlatePrepass(1.f);
-		const auto Size = Face->GetDesiredSize();
-		TestTrue(TEXT("Aは正円"), Face->IsVisible() && Size.X > 0 && Size.X == Size.Y &&
-		    Face->GetBrush().OutlineSettings.RoundingType == ESlateBrushRoundingType::HalfHeightRadius);
+		const float BaseSize = Icon->GetFont().Size;
+		TestTrue(TEXT("Aは文字込みのアイコンだけを表示"), Icon->IsVisible() && Icon->GetDesiredSize().X > 0 &&
+		    Icon->GetText().ToString() == FString::Chr(0xE004) && !Caption->IsVisible());
 		for (auto* Child : Layers->GetAllChildren())
 		{
 			const auto* Layer = Cast<UOverlaySlot>(Child->Slot);
@@ -391,22 +391,24 @@ bool FTBGuideKeyCapTest::RunTest(const FString&)
 		TestTrue(TEXT("非表示中のBにも適用"), Hidden->GetBrushColor().A == 0);
 		View.bGamepad = false;
 		Widget->Show(View);
-		TestTrue(TEXT("同じ文字でもキーボードの枠に戻す"),
-		    !Face->IsVisible() && Cap->GetPadding() == Padding && Cap->Background.OutlineSettings.RoundingType == Rounding);
+		TestTrue(TEXT("同じ文字でもキーボードの枠に戻す"), !Icon->IsVisible() && Caption->IsVisible() &&
+		    Cap->GetPadding() == Padding && Cap->Background.OutlineSettings.RoundingType == Rounding);
 		View.bGamepad = true;
 		View.Lines[0].Key = TEXT("↑");
 		Widget->Show(View);
-		const auto Vertical = Face->GetBrush().GetImageSize();
-		const auto Horizontal = Arm->GetBrush().GetImageSize();
-		TestTrue(TEXT("十字は縦横の棒を重ねる"), Face->IsVisible() && Arm->IsVisible() &&
-		    Vertical.X < Vertical.Y && Vertical.X == Horizontal.Y && Vertical.Y == Horizontal.X);
-		for (const TCHAR* Key : {TEXT("LB"), TEXT("RB"), TEXT("LT"), TEXT("RT"), TEXT("L"), TEXT("R"), TEXT("L2"), TEXT("ZR")})
+		TestTrue(TEXT("十字に方向を重ねる"), Icon->IsVisible() && Caption->IsVisible() && Caption->GetText().ToString() == TEXT("↑"));
+		for (const TCHAR* Key : {TEXT("LB"), TEXT("RB"), TEXT("LT"), TEXT("RT"), TEXT("L"), TEXT("ZR"), TEXT("L2"), TEXT("×"), TEXT("X")})
 		{
 			View.Lines[0].Key = Key;
 			Widget->Show(View);
-			TestTrue(TEXT("肩ボタンは元の四角い枠"), !Face->IsVisible() && !Arm->IsVisible() &&
-			    Cap->GetBrushColor().A > 0 && Cap->Background.OutlineSettings.RoundingType == Rounding);
+			TestTrue(TEXT("各機種のアイコンを等倍描画"), Icon->IsVisible() && !Caption->IsVisible() &&
+			    Icon->GetRenderTransform().Scale == FVector2D(1.f, 1.f));
+			const bool bBumper = View.Lines[0].Key == TEXT("LB") || View.Lines[0].Key == TEXT("RB");
+			TestTrue(TEXT("LB・RBの文字を大きくし、切替後は元に戻す"), bBumper ? Icon->GetFont().Size > BaseSize : Icon->GetFont().Size == BaseSize);
 		}
+		View.Lines[0].Key = TEXT("RS ↑↓");
+		Widget->Show(View);
+		TestTrue(TEXT("複合表記は元の文字を使う"), !Icon->IsVisible() && Caption->IsVisible() && Caption->GetText().ToString() == View.Lines[0].Key);
 	}
 	return !HasAnyErrors();
 }
