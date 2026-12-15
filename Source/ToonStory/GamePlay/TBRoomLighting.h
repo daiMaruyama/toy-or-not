@@ -46,7 +46,7 @@ public:
 	void SetLightsOn(bool bOn);
 	void ResetLighting();
 	static void TurnOnAll(UWorld* World);
-	/** 家具のおうちとDemo+の読み込み時に、対象の照明の照射範囲を調整する。 */
+	/** ステージ読み込み時に個別の照射範囲を調整し、対象ライトの距離フェードを設定する。 */
 	static void ApplyStageLightRanges(ULevel& Level);
 	bool Contains(const FVector& Position) const;
 	// Overlapping volumes use the most restrictive rule: a lit room always wins.

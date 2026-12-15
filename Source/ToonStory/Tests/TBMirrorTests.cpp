@@ -14,6 +14,7 @@
 #include "Core/TBGameState.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameHelpers.h"
+#include "Core/TBLobbySettings.h"
 #include "Character/TBCharacterGeometry.h"
 #include "EngineUtils.h"
 #include "Components/BoxComponent.h"
@@ -268,26 +269,42 @@ bool FTBMirrorPlacementTest::RunTest(const FString&)
 {
 	UWorld* World=nullptr;
 	for(const auto& Context:GEngine->GetWorldContexts()) if(Context.WorldType==EWorldType::Game) World=Context.World();
-	if (!World || (!World->GetMapName().Contains(TEXT("TB_StylizedHouse")) &&
-	    !World->GetMapName().Contains(TEXT("TB_ToyWorldDemoExpanded")))) { AddInfo(TEXT("Placement requires House or Demo")); return true; }
+	const int32 Stage = TBLobbySettings::StageIndex(World);
+	if (!World || !TBLobbySettings::IsPlayableStageId(Stage)) { AddInfo(TEXT("試合ステージで配置を確認します。")); return true; }
+	const bool Residential = TBLobbySettings::IsResidentialStage(Stage);
+	const int32 Expected = Stage == TBLobbySettings::MapleHouseStageId ? 3 :
+	    Stage == TBLobbySettings::CornerFlatStageId ? 2 : 1;
 	int32 Count=0;
 	for(TActorIterator<ATBMirror> It(World);It;++It)
 	{
 		++Count; TestNotNull(TEXT("Saved tuning asset"),It->MirrorData.LoadSynchronous());
 		TestNotNull(TEXT("Reflective material"),It->GetData().MirrorMaterial.LoadSynchronous());
 		TestTrue(TEXT("Saved mirror exposes no interaction"),It->GetInteractionActions().IsEmpty());
-		FHitResult Floor; const FVector Front=It->GetActorLocation()+It->GetActorForwardVector()*150;
+		const FVector Forward = It->GetActorForwardVector();
+		const FVector Front = It->GetActorLocation() + Forward * (Residential ? TBTest::ResidentialMirrorEyeDistanceCm : 150.f);
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(MirrorPlacement));
 		Query.AddIgnoredActor(*It);
-		TestFalse(TEXT("Authored mirror surface is not hidden inside a wall or furniture"),
-		    World->LineTraceTestByChannel(Front, It->GetActorLocation()+It->GetActorForwardVector(), ECC_Visibility, Query));
+		TestFalse(*FString::Printf(TEXT("%s の正面から鏡面までに遮蔽物がない"), *It->GetName()),
+		    World->LineTraceTestByChannel(Front, It->GetActorLocation()+Forward*.2f, ECC_Visibility, Query));
+		if (Residential)
+		{
+			// 洗面台越しの鏡もあるため、撮影位置から見える側と反射判定を確認する。
+			if (!TestNotNull(TEXT("鏡面"), It->Surface.Get())) continue;
+			TestTrue(*FString::Printf(TEXT("%s の正面が鏡面の法線と一致する"), *It->GetName()),
+			    It->Surface->GetUpVector().Equals(Forward, .001));
+			FVector Hit;
+			TestTrue(*FString::Printf(TEXT("%s の正面から鏡の中心に反射する"), *It->GetName()),
+			    It->ReflectionPoint(Front, Front, Hit) && Hit.Equals(It->GetActorLocation(), .01));
+			continue;
+		}
+		FHitResult Floor;
 		if(TestTrue(TEXT("Floor in front of authored mirror"),World->LineTraceSingleByChannel(Floor,Front,Front-FVector(0,0,250),ECC_Visibility,Query)))
 		{
 			const FVector Standing=Floor.ImpactPoint+FVector(0,0,TBCharacterGeometry::HumanHalfHeight+2);
 			TestTrue(TEXT("Human can stand in front of mirror"),TB::SupportsCapsule(World,Standing,TBCharacterGeometry::HumanRadius,TBCharacterGeometry::HumanHalfHeight,ECC_Pawn,Query,.71f));
 		}
 	}
-	TestEqual(TEXT("One authored mirror per stage"),Count,1);
+	TestEqual(TEXT("ステージに配置した鏡の枚数"), Count, Expected);
 	return true;
 }
 #endif

@@ -470,7 +470,7 @@ bool FTBBoxEscapeAuthoredTest::RunTest(const FString&)
 	AStaticMeshActor* FirstStep = nullptr;
 	for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
 		if (It->GetName() == TEXT("StaticMeshActor_7") &&
-		    UWorld::RemovePIEPrefix(It->GetLevel()->GetOutermost()->GetName()) == TEXT("/Game/Maps/TB_ToyBoxRoom")) FirstStep = *It;
+		    UWorld::RemovePIEPrefix(It->GetLevel()->GetOutermost()->GetName()) == ATBBoxEscapeCourse::SharedRoomPackage) FirstStep = *It;
 	if (!TestNotNull(TEXT("Shared first-step collision"), FirstStep)) return false;
 	const FVector StepCenter = FirstStep->GetActorLocation();
 	auto* StepMesh = FirstStep->GetStaticMeshComponent();
