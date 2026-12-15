@@ -125,8 +125,10 @@ void UTBHudLobby::Show(ATBHUD* InOwner, const FTBHudLobbyView& View)
 	SetLobbyEnabled(UnreadyButton, View.bAvailable && View.bHasLocal);
 	SetLobbyShown(StartButton, View.bHost, ESlateVisibility::Visible);
 	SetLobbyEnabled(StartButton, View.bCanStart);
-	ReadyKeyText->SetText(FText::FromString(View.ReadyKey));
-	StartKeyText->SetText(FText::FromString(View.StartKey));
+	if (!bShownOnce || Shown.bGamepad != View.bGamepad || Shown.ReadyKey != View.ReadyKey)
+		ReadyCap.Set(ReadyKeyText, View.ReadyKey, View.bGamepad);
+	if (!bShownOnce || Shown.bGamepad != View.bGamepad || Shown.StartKey != View.StartKey)
+		StartCap.Set(StartKeyText, View.StartKey, View.bGamepad);
 	SetLobbyShown(StartKeyCap, View.bHost);
 	StartKeyCap->SetRenderOpacity(View.bCanStart ? 1.f : .45f);
 	SetLobbyShown(NoticePanel, !View.Notice.IsEmpty());

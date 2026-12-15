@@ -7,6 +7,7 @@
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
 #include "GameFramework/PlayerController.h"
+#include "Input/TBKeyLabels.h"
 #include "UI/TBUIText.h"
 
 namespace
@@ -25,11 +26,11 @@ void UTBHudControlsRow::NativeOnInitialized()
 	if (!bLayoutReady) UE_LOG(LogToonStory, Error, TEXT("WBP_HudControlsRow に、BindWidget の部品が足りないので、行を出さない"));
 }
 
-void UTBHudControlsRow::Set(const FTBGuideLine& Line)
+void UTBHudControlsRow::Set(const FTBGuideLine& Line, bool bGamepad)
 {
 	if (!bLayoutReady) return;
 	SetControlsShown(KeyCap, !Line.Key.IsEmpty());
-	KeyText->SetText(FText::FromString(Line.Key));
+	RowCap.Set(KeyText, Line.Key, bGamepad, Line.Action == TB::Keys::MoveForward);
 	LabelText->SetText(FText::FromString(Line.Text));
 	HoldText->SetText(TBText::Get(TEXT("Guide.Hold")));
 	SetControlsShown(HoldText, Line.bHold);
@@ -90,7 +91,7 @@ void UTBHudControls::Fill(UPanelWidget* Box, const TArray<FTBGuideLine>& Lines, 
 		UWidget* Child = Box->GetChildAt(Index);
 		const bool bUsed = Lines.IsValidIndex(Index);
 		SetControlsShown(Child, bUsed);
-		if (bUsed) Cast<UTBHudControlsRow>(Child)->Set(Lines[Index]);
+		if (bUsed) Cast<UTBHudControlsRow>(Child)->Set(Lines[Index], Shown.bGamepad);
 	}
 }
 
@@ -112,9 +113,9 @@ void UTBHudControls::Show(const FTBGuideView& View)
 		EmoteTitleText->SetText(TBText::Get(TEXT("Guide.Emote")));
 		SetControlsShown(GuidePanel, !View.bHidden);
 		SetControlsShown(HiddenPanel, View.bHidden);
-		HintKeyText->SetText(FText::FromString(View.ToggleKey));
+		HintCap.Set(HintKeyText, View.ToggleKey, View.bGamepad);
 		HintText->SetText(TBText::Get(TEXT("Guide.Hide")));
-		HiddenKeyText->SetText(FText::FromString(View.ToggleKey));
+		HiddenCap.Set(HiddenKeyText, View.ToggleKey, View.bGamepad);
 		HiddenText->SetText(TBText::Get(TEXT("Guide.Show")));
 	}
 	UpdateMic(bRefresh);
@@ -127,7 +128,7 @@ void UTBHudControls::UpdateMic(bool bForce)
 	if (!bForce && bNow == bSpeaking) return;
 	bSpeaking = bNow;
 	SetControlsShown(TalkKeyCap, !Shown.bOpenMic && !Shown.bMicMuted);
-	TalkKeyText->SetText(FText::FromString(Shown.TalkKey));
+	if (bForce) TalkCap.Set(TalkKeyText, Shown.TalkKey, Shown.bGamepad);
 	const TCHAR* Label = Shown.bOpenMic ? TEXT("Guide.OpenMic") : bSpeaking ? TEXT("Guide.Talking") : TEXT("Guide.PushToTalk");
 	TalkingText->SetText(TBText::Get(Shown.bMicMuted ? TEXT("Guide.MicMuted") : Label));
 	for (int32 Index = 0; Index < WaveBox->GetChildrenCount(); ++Index)

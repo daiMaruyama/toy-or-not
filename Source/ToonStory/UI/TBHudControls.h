@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "UI/TBGuideRow.h"
+#include "UI/TBKeyCap.h"
 #include "TBHudControls.generated.h"
 
 class APlayerController;
@@ -16,7 +17,7 @@ class TOONSTORY_API UTBHudControlsRow : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	void Set(const FTBGuideLine& Line);
+	void Set(const FTBGuideLine& Line, bool bGamepad);
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -27,6 +28,7 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Guide")
 	float DimOpacity = .45f;
 
+	FTBKeyCap RowCap;
 	// 札を出さない行（文言だけ）のために、札ごと隠す。
 	UPROPERTY(Transient, meta = (BindWidget))
 	TObjectPtr<UWidget> KeyCap;
@@ -60,6 +62,7 @@ protected:
 private:
 	bool bLayoutReady = false;
 	FTBGuideView Shown;
+	FTBKeyCap HintCap, HiddenCap, TalkCap;
 	bool bHasShown = false;
 	// 声が出ている（PTTは押している間、オープンマイクは音量が送る大きさを超えているとき）。
 	bool bSpeaking = false;

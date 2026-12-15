@@ -96,6 +96,6 @@ namespace TB
 	TOONSTORY_API bool FindKeyboardKey(const APlayerController* PC, FName MappingName, FKeyboardKey& Out);
 	/** 最後に使った機器のキー名。引けないときはIMCの既定のキーを返し、どこにも無いときだけ「?」。 */
 	TOONSTORY_API FString KeyLabel(const APlayerController* PC, FName MappingName);
-	/** 移動の4つをまとめた表示。4つとも1文字ならWASDのようにつなげ、そうでなければ/で区切る。全部引けなければ「?」。 */
+	/** パッドでは左スティック。キーボードの移動は4つとも1文字ならWASDのようにつなげ、そうでなければ/で区切る。 */
 	TOONSTORY_API FString MoveKeysLabel(const APlayerController* PC);
 }

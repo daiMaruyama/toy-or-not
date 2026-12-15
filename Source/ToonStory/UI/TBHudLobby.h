@@ -3,6 +3,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "UI/TBKeyCap.h"
 #include "TBHudLobby.generated.h"
 
 class ATBHUD;
@@ -36,6 +37,7 @@ struct FTBHudLobbyView
 	// ボタンの札に出すキー。今の割り当てから出す。
 	FString ReadyKey;
 	FString StartKey;
+	bool bGamepad = false;
 	FString Notice;
 };
 
@@ -79,6 +81,7 @@ private:
 	TWeakObjectPtr<ATBHUD> Owner;
 	// 毎フレーム呼ばれるので、変わったときだけ文字を入れ直す。
 	FTBHudLobbyView Shown;
+	FTBKeyCap ReadyCap, StartCap;
 	bool bShownOnce = false;
 
 	UPROPERTY(Transient, meta = (BindWidget))

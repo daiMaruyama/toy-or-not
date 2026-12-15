@@ -313,7 +313,7 @@ FString TB::KeyLabel(const APlayerController* PC, FName MappingName)
 
 FString TB::MoveKeysLabel(const APlayerController* PC)
 {
-	if (PC && UsingGamepad()) return FormatKey(EKeys::Gamepad_Left2D);
+	if (PC && UsingGamepad()) return TBText::GetLanguage() == TEXT("en") ? TEXT("Left Stick") : TEXT("左スティック");
 	const FString Labels[] = {KeyLabel(PC, Keys::MoveForward), KeyLabel(PC, Keys::MoveLeft), KeyLabel(PC, Keys::MoveBack),
 	                          KeyLabel(PC, Keys::MoveRight)};
 	bool bAllSingle = true;

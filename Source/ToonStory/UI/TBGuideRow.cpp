@@ -79,6 +79,7 @@ bool FTBGuideRow::AppliesTo(ETBGuideScene Scene) const
 FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* PC, const FTBGuideContext& Context)
 {
 	FTBGuideView View;
+	View.bGamepad = PC && TB::UsingGamepad();
 	View.bHidden = Context.bHidden;
 	View.ToggleKey = TB::KeyLabel(PC, TB::Keys::GuideToggle);
 	View.TalkKey = TB::KeyLabel(PC, TB::Keys::PushToTalk);
@@ -88,7 +89,7 @@ FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* 
 	View.VoiceLevel = Context.VoiceLevel;
 	if (!Table || Context.Scene == ETBGuideScene::None) return View;
 
-	const bool bPad = PC && TB::UsingGamepad();
+	const bool bPad = View.bGamepad;
 	bool bHasMenu = false;
 	TArray<const FTBGuideRow*> Rows;
 	Table->ForeachRow<FTBGuideRow>(TEXT("TBGuide"), [&](const FName&, const FTBGuideRow& Row)
