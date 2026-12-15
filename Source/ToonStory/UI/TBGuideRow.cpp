@@ -3,6 +3,7 @@
 #include "UI/TBGuideRow.h"
 #include "Input/TBKeyLabels.h"
 #include "UI/TBUIText.h"
+#include "Core/TBGameUserSettings.h"
 
 namespace TB::Guide::Tags
 {
@@ -78,6 +79,7 @@ bool FTBGuideRow::AppliesTo(ETBGuideScene Scene) const
 FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* PC, const FTBGuideContext& Context)
 {
 	FTBGuideView View;
+	View.bGamepad = PC && TB::UsingGamepad();
 	View.bHidden = Context.bHidden;
 	View.ToggleKey = TB::KeyLabel(PC, TB::Keys::GuideToggle);
 	View.TalkKey = TB::KeyLabel(PC, TB::Keys::PushToTalk);
@@ -87,6 +89,8 @@ FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* 
 	View.VoiceLevel = Context.VoiceLevel;
 	if (!Table || Context.Scene == ETBGuideScene::None) return View;
 
+	const bool bPad = View.bGamepad;
+	bool bHasMenu = false;
 	TArray<const FTBGuideRow*> Rows;
 	Table->ForeachRow<FTBGuideRow>(TEXT("TBGuide"), [&](const FName&, const FTBGuideRow& Row)
 	{
@@ -100,18 +104,35 @@ FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* 
 		// 濃さではなく有無で切り替える行。条件の札が無ければ、並べずに飛ばす。
 		if (Row->bHideUnlessCondition && Row->Condition.IsValid() && !Context.States.HasTag(Row->Condition)) continue;
 		FTBGuideLine Line;
-		if (!Row->Action.IsNone())
+		Line.Action = Row->Action;
+		if (Row->Group == ETBGuideGroup::Emote && bPad) Line.Key.Reset();
+		else if (!Row->Action.IsNone())
 		{
 			Line.Key = Row->Action == TB::Keys::MoveForward ? TB::MoveKeysLabel(PC) : TB::KeyLabel(PC, Row->Action);
 		}
 		else
 		{
 			Line.Key = Row->FixedKey;
+			if (bPad)
+			{
+				if (Line.Key == TEXT("Enter")) Line.Key = TB::FormatKey(EKeys::Gamepad_Special_Left);
+				else if (Line.Key == TEXT("Esc"))
+				{
+					bHasMenu = true;
+					Line.Key = TB::FormatKey(EKeys::Gamepad_Special_Right);
+				}
+			}
 		}
 		Line.Text = Row->Text.IsNone() ? FString() : TBText::String(*Row->Text.ToString());
 		Line.bHold = Row->bHold;
+		if (bPad && Row->Action == TB::Keys::ToySprint)
+			if (const auto* Settings = UTBGameUserSettings::Get()) Line.bHold = !Settings->UsesToggleSprint();
+		if (bPad && Row->Action == TB::Keys::ResultsNext)
+			View.Lines.Add({TB::FormatKey(EKeys::Gamepad_DPad_Left), TBText::GetLanguage() == TEXT("en") ? TEXT("Previous player") : TEXT("前のプレイヤー")});
 		Line.bDim = Row->Condition.IsValid() && !Context.States.HasTag(Row->Condition);
 		(Row->Group == ETBGuideGroup::Emote ? View.Emotes : View.Lines).Add(MoveTemp(Line));
 	}
+	if (bPad && !bHasMenu && Context.Scene != ETBGuideScene::Results)
+		View.Lines.Add({TB::FormatKey(EKeys::Gamepad_Special_Right), TBText::GetLanguage() == TEXT("en") ? TEXT("Menu") : TEXT("メニュー")});
 	return View;
 }

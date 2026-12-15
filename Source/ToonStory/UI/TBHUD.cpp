@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "TBHUD.h"
+#include "UI/TBTitleChoice.h"
+#include "Components/Button.h"
+#include "Input/TBKeyLabels.h"
 #include "Data/TBCinematicShots.h"
 #include "Data/TBPresentationData.h"
 #include "ToonStory.h"
@@ -154,6 +157,34 @@ bool ATBHUD::DismissConfirmation()
 		return true;
 	}
 	return false;
+}
+
+bool ATBHUD::HandleGamepadShortcut(const FKey& Key)
+{
+	if (GamepadEmotes.HandleShortcut(Key, Cast<ATBCharacter>(GetOwningPawn()))) return true;
+	if (Key != EKeys::Gamepad_FaceButton_Right) return false;
+	if (Options.IsValid() && Options->IsInViewport()) return false;
+	auto* PC = Cast<ATBController>(GetOwningPlayerController());
+	if (!PC || (!IsChatBlocked() && !IsStagePickerOpen() && !PC->IsLeaveMenuOpen())) return false;
+	PC->ToggleLeaveMenu();
+	return true;
+}
+
+void ATBHUD::FocusMenu(bool bLobby)
+{
+	if (Options.IsValid() && Options->IsInViewport()) return;
+	auto Focus = [](UUserWidget* Root, UButton* Button)
+	{
+		if (!Button || !Button->GetIsEnabled() || Root->HasFocusedDescendants()) return;
+		if (Button->GetIsFocusable()) Button->SetKeyboardFocus();
+		else if (auto* Choice = Button->GetTypedOuter<UTBTitleChoice>()) Choice->SetKeyboardFocus();
+	};
+	if (bConfirmWanted) Focus(ConfirmWidget, ConfirmWidget->GetCancelButton());
+	else if (bPlayersWanted) Focus(PlayersWidget, PlayersWidget->GetBackButton());
+	else if (bStagePickerWanted) Focus(StagePickerWidget, StagePickerWidget->GetSaveButton()->GetButton());
+	else if (bPauseWanted) Focus(PauseWidget, PauseWidget->GetResumeCard()->GetButton());
+	else if (bResultsWanted && ResultsWidget->GetRetryButton()->IsVisible()) Focus(ResultsWidget, ResultsWidget->GetRetryButton()->GetButton());
+	else if (bLobby && bLobbyWanted) Focus(LobbyWidget, LobbyWidget->GetOptionsButton()->GetButton());
 }
 
 bool ATBHUD::IsChatBlocked() const
@@ -324,7 +355,7 @@ void ATBHUD::DrawHUD()
 	{
 		DrawLobby();
 		// ステージ設定の画面を開いている間は、ガイドを出さない。
-		if (!bLobbySettingsOpen && !bStagePickerOpen) DrawControls(*State, *PC);
+		if (!bLobbySettingsOpen && !bStagePickerOpen) DrawControls(true);
 		return;
 	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted)
@@ -334,12 +365,12 @@ void ATBHUD::DrawHUD()
 		else
 			DrawResults(*State);
 		// 結果の札が出ているときだけ。
-		if (bResultsWanted) DrawControls(*State, *PC);
+		if (bResultsWanted) DrawControls();
 	}
 	else
 	{
 		DrawMatch(*State, *PC);
-		DrawControls(*State, *PC);
+		DrawControls();
 		if (PC->IsLeaveMenuOpen()) DrawPause();
 	}
 }
@@ -416,8 +447,26 @@ void ATBHUD::NotifyHitBoxBeginCursorOver(FName BoxName)
         if (auto* Audio = PC->GetGameInstance()->GetSubsystem<UTBAudioSubsystem>()) Audio->PlaySoundEvent(ETBSoundEvent::UIHover);
 }
 
-// 今の場面と状態の札を集めて、WBP_HudControls に渡す。どの行を出すかは表（DT_HudGuide）が決める。
-void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Controller)
+// 入力の更新は描画回数に依存させない。候補の順序は表示と同じ表から一度だけ作る。
+void ATBHUD::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	ControlsView.Reset();
+	const auto* State = TB::GS(GetWorld());
+	auto* PC = Cast<ATBController>(GetOwningPlayerController());
+	if (PC && State && GuideTable && bShowHUD && !bShowDebugInfo && !UTBGameViewportClient::IsUIHidden(GetWorld()) &&
+	    !PC->IsShowingEntranceApproach() && !State->IsIgniting() && !IsStagePickerOpen() && !IsChatBlocked())
+		PrepareControls(*State, *PC);
+	if (!ControlsView || !TB::UsingGamepad())
+	{
+		GamepadEmotes = {};
+		return;
+	}
+	GamepadEmotes.Tick(*PC, ControlsView->Emotes);
+	ShowEmoteHints(*ControlsView);
+}
+
+void ATBHUD::PrepareControls(const ATBGameState& MatchState, ATBController& Controller)
 {
 	FTBGuideContext Context;
 	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
@@ -461,14 +510,32 @@ void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Control
 	if (!Context.bOpenMic && !Context.bMicMuted) Context.States.AddTag(TB::Guide::Tags::PushToTalk);
 	Context.bHidden = Settings && Settings->IsGuideHidden();
 
-	// 表の読み込みが終わるまで（または表が無いとき）は出さない。
-	if (!GuideTable) return;
-	const bool bLobby = Context.Scene == ETBGuideScene::Lobby;
+	ControlsView = TB::Guide::Build(GuideTable, &Controller, Context);
+}
+
+void ATBHUD::DrawControls(bool bLobby)
+{
+	if (!ControlsView) return;
 	if (UTBHudControls* Controls = EnsureControlsWidget(bLobby))
 	{
-		Controls->Show(TB::Guide::Build(GuideTable, &Controller, Context));
+		Controls->Show(*ControlsView);
 		(bLobby ? bLobbyControlsWanted : bControlsWanted) = true;
 	}
+}
+
+void ATBHUD::ShowEmoteHints(FTBGuideView& View) const
+{
+	if (View.Emotes.IsEmpty()) return;
+	if (IsChoosingEmote())
+	{
+		View.bHidden = false;
+		View.Emotes[GamepadEmotes.Selection()].Key = TEXT(">");
+		View.Emotes.Add({TB::FormatKey(EKeys::Gamepad_FaceButton_Right), TBText::GetLanguage() == TEXT("en") ? TEXT("Cancel") : TEXT("取り消す")});
+		View.Emotes.Add({TEXT("RS ↑↓"), TBText::GetLanguage() == TEXT("en") ? TEXT("Choose, then release ↑") : TEXT("選んで十字キー↑を離す")});
+		return;
+	}
+	View.Emotes.Reset();
+	View.Emotes.Add({TB::FormatKey(EKeys::Gamepad_DPad_Up), TBText::String(TEXT("Guide.Emote")), true});
 }
 
 bool ATBHUD::HasInteractionTarget(ATBCharacter& Character)

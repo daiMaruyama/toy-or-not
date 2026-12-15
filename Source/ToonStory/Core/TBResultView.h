@@ -21,7 +21,7 @@ public:
 	bool IsSpectatingResults() const;
 	TArray<ATBCharacter*> ResultViewCandidates() const;
 	ATBCharacter* GetResultViewCharacter() const;
-	void ViewNextResultPlayer(bool bInputBlocked);
+	void ViewNextResultPlayer(bool bInputBlocked, bool bPrevious);
 	void UpdateResultView();
 	float ResultPresentationElapsed(const ATBGameState& State) const;
 	void EndResultPresentation();

@@ -115,6 +115,7 @@ struct TOONSTORY_API FTBGuideLine
 	FString Text;
 	bool bHold = false;
 	bool bDim = false;
+	FName Action;
 
 	bool operator==(const FTBGuideLine& Other) const
 	{
@@ -143,6 +144,7 @@ struct TOONSTORY_API FTBGuideView
 {
 	TArray<FTBGuideLine> Lines;
 	TArray<FTBGuideLine> Emotes;
+	bool bGamepad = false;
 	bool bHidden = false;
 	// 消す・出すを切り替えるキー。今の割り当てから出す。
 	FString ToggleKey;
@@ -157,7 +159,7 @@ struct TOONSTORY_API FTBGuideView
 	bool operator==(const FTBGuideView& Other) const
 	{
 		return Lines == Other.Lines && Emotes == Other.Emotes && bHidden == Other.bHidden && ToggleKey == Other.ToggleKey && TalkKey == Other.TalkKey &&
-		       bTalking == Other.bTalking && bOpenMic == Other.bOpenMic && bMicMuted == Other.bMicMuted;
+		       bGamepad == Other.bGamepad && bTalking == Other.bTalking && bOpenMic == Other.bOpenMic && bMicMuted == Other.bMicMuted;
 	}
 };
 

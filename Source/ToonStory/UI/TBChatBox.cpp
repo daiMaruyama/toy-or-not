@@ -2,6 +2,7 @@
 
 #include "TBChatBox.h"
 #include "UI/TBUIText.h"
+#include "Input/TBKeyLabels.h"
 #include "Audio/TBAudioSubsystem.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
@@ -20,6 +21,17 @@
 
 namespace
 {
+	FString ChatShortcut()
+	{
+		return TB::UsingGamepad() ? TB::FormatKey(EKeys::Gamepad_Special_Left) : FString();
+	}
+
+	// 先頭行は定型文。残りは十字キーの上下で行、左右で文字を選ぶ。
+	const TCHAR* const PadRows[] = {TEXT(""), TEXT("abcdefghijklm"), TEXT("nopqrstuvwxyz"), TEXT("ABCDEFGHIJKLM"),
+	    TEXT("NOPQRSTUVWXYZ"), TEXT("0123456789 !?.,-"), TEXT("あいうえおかきくけこ"), TEXT("さしすせそたちつてと"),
+	    TEXT("なにぬねのはひふへほ"), TEXT("まみむめもやゆよ"), TEXT("らりるれろわをん"), TEXT("がぎぐげござじずぜぞ"),
+	    TEXT("だぢづでどばびぶべぼ"), TEXT("ぱぴぷぺぽっゃゅょー"), TEXT("ぁぃぅぇぉ、。！？")};
+
 	const TCHAR* ChatBoxPath = TEXT("/Game/UI/Designer/WBP_ChatBox.WBP_ChatBox_C");
 
 	UClass* LoadChatBoxClass()
@@ -73,7 +85,8 @@ void UTBChatBox::ApplyTexts()
 {
 	Input->SetHintText(TBText::Get(TEXT("Root.Chat.Placeholder")));
 	SendCaption->SetText(TBText::Get(TEXT("Root.Chat.Send")));
-	OpenCaption->SetText(TBText::Get(TEXT("Root.Chat.EnterPrompt")));
+	OpenCaption->SetText(!PadChatKey.IsEmpty() ? FText::FromString(PadChatKey + TEXT("  ") + TBText::String(TEXT("Guide.Chat")))
+	                              : TBText::Get(TEXT("Root.Chat.EnterPrompt")));
 }
 
 void UTBChatBox::SetResultsLayout(bool bInResults)
@@ -102,6 +115,8 @@ void UTBChatBox::UpdatePanelLayout()
 void UTBChatBox::SetOpen(bool bInOpen)
 {
 	bOpen = bInOpen;
+	PadRow = PadColumn = 0;
+	UpdatePadHint();
 	UpdatePanelLayout();
 	Panel->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::SelfHitTestInvisible);
 	LogBack->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
@@ -176,6 +191,7 @@ void UTBChatBox::RefreshLines(const UTBChatLog& Log, double Now)
 	if (Log.GetRevision() != BuiltRevision || BuiltLanguageRevision != TBText::GetRevision())
 	{
 		Sync(Log);
+		if (bOpen && !PadChatKey.IsEmpty()) UpdatePadHint();
 		BuiltLanguageRevision = TBText::GetRevision();
 	}
 	const double ShowSeconds = TB::Rules().Chat.ShowSeconds;
@@ -211,6 +227,7 @@ void UTBChatBox::NativeTick(const FGeometry& Geometry, float DeltaTime)
 	{
 		return;
 	}
+	if (PadChatKey != ChatShortcut()) UpdatePadHint();
 	RefreshLines(*Log, FPlatformTime::Seconds());
 	if (ScrollRetryFrames > 0)
 	{
@@ -269,9 +286,78 @@ void UTBChatBox::OpenClicked()
 	if (auto* PC = Cast<ATBController>(GetOwningPlayer())) PC->OpenChat();
 }
 
+FString UTBChatBox::PadChoice() const
+{
+	if (PadRow) return FString::Chr(PadRows[PadRow][PadColumn]);
+	const auto& Phrases = TBText::GetLanguage() == TEXT("en") ? QuickEn : QuickJa;
+	return Phrases.IsValidIndex(PadColumn) ? Phrases[PadColumn] : FString();
+}
+
+void UTBChatBox::UpdatePadHint()
+{
+	PadChatKey = ChatShortcut();
+	ApplyTexts();
+	if (!bOpen || PadChatKey.IsEmpty() || !bLinesReady)
+	{
+		if (PadHint) PadHint->RemoveFromParent();
+		return;
+	}
+	if (!PadHint) PadHint = CreateWidget<UTBChatLine>(this, NoticeClass);
+	if (!PadHint) return;
+	const bool bEn = TBText::GetLanguage() == TEXT("en");
+	FString Choice = PadChoice();
+	if (PadRow)
+	{
+		const FString Row = PadRows[PadRow];
+		Choice = Row.Left(PadColumn) + TEXT("[") + Choice + TEXT("]") + Row.Mid(PadColumn + 1);
+	}
+	PadHint->SetLine({}, TEXT("↑↓  ← ") + Choice + TEXT(" →\n") +
+	    TB::FormatKey(EKeys::Gamepad_FaceButton_Bottom) + (bEn ? TEXT(" Add   ") : TEXT(" 入力   ")) +
+	    TB::FormatKey(EKeys::Gamepad_FaceButton_Left) + (bEn ? TEXT(" Delete   ") : TEXT(" 削除   ")) +
+	    TB::FormatKey(EKeys::Gamepad_FaceButton_Top) + (bEn ? TEXT(" Send   ") : TEXT(" 送信   ")) +
+	    TB::FormatKey(EKeys::Gamepad_FaceButton_Right) + (bEn ? TEXT(" Back") : TEXT(" 戻る")));
+	if (LineBox->GetChildIndex(PadHint) != LineBox->GetChildrenCount() - 1 || !PadHint->GetParent())
+	{
+		PadHint->RemoveFromParent();
+		LineBox->AddChildToVerticalBox(PadHint);
+	}
+	RequestScrollToEnd();
+}
+
+bool UTBChatBox::EditWithPad(const FKeyEvent& Event)
+{
+	const FKey Key = Event.GetKey();
+	const int32 Y = (Key == EKeys::Gamepad_DPad_Down) - (Key == EKeys::Gamepad_DPad_Up);
+	const int32 X = (Key == EKeys::Gamepad_DPad_Right) - (Key == EKeys::Gamepad_DPad_Left);
+	if (X || Y)
+	{
+		const int32 Rows = UE_ARRAY_COUNT(PadRows);
+		PadRow = (PadRow + Y + Rows) % Rows;
+		const int32 Count = PadRow ? FCString::Strlen(PadRows[PadRow]) : (TBText::GetLanguage() == TEXT("en") ? QuickEn : QuickJa).Num();
+		PadColumn = Y || !Count ? 0 : (PadColumn + X + Count) % Count;
+		UpdatePadHint();
+	}
+	else if (Key == EKeys::Gamepad_FaceButton_Bottom)
+	{
+		if (!Event.IsRepeat()) Input->SetText(FText::FromString(TB::Chat::Limit(Input->GetText().ToString() + PadChoice(), TB::Rules().Chat.MaxLength)));
+	}
+	else if (Key == EKeys::Gamepad_FaceButton_Left)
+	{
+		const FString Draft = Input->GetText().ToString();
+		Input->SetText(FText::FromString(TB::Chat::Limit(Draft, FMath::Max(0, Draft.Len() - 1))));
+	}
+	else if (Key == EKeys::Gamepad_FaceButton_Top)
+	{
+		if (!Event.IsRepeat()) SendClicked();
+	}
+	else return false;
+	return true;
+}
+
 FReply UTBChatBox::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent)
 {
-	if (bOpen && KeyEvent.GetKey() == EKeys::Escape)
+	if (bOpen && KeyEvent.GetKey().IsGamepadKey() && EditWithPad(KeyEvent)) return FReply::Handled();
+	if (bOpen && (KeyEvent.GetKey() == EKeys::Escape || KeyEvent.GetKey() == EKeys::Gamepad_FaceButton_Right))
 	{
 		Input->SetText(FText::GetEmpty());
 		if (auto* PC = Cast<ATBController>(GetOwningPlayer()))

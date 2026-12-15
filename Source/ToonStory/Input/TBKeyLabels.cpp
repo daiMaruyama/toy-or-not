@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "Input/TBKeyLabels.h"
+#include "Core/TBGameUserSettings.h"
+#include "GenericPlatform/InputDeviceRegistry.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Input/TBInputSettings.h"
 #include "UI/TBUIText.h"
 #include "Engine/LocalPlayer.h"
@@ -10,20 +13,67 @@
 #include "PlayerMappableKeySettings.h"
 #include "UserSettings/EnhancedInputUserSettings.h"
 
+#if WITH_TB_STEAM
+#include "OnlineSubsystem.h"
+#include "OnlineSubsystemNames.h"
+THIRD_PARTY_INCLUDES_START
+#include "steam/steam_api.h"
+THIRD_PARTY_INCLUDES_END
+#endif
+
 namespace
 {
+	bool bPadActive = false;
+	int32 DetectedStyle = 1;
+	FInputDeviceId LastPad = INPUTDEVICEID_NONE;
+
+#if WITH_TB_STEAM
+	bool bSteamLabels = false;
+
+	// UE に Xbox として届いたボタンの元の印字を調べる。複数台で特定できない時は手動設定を優先。
+	int32 SteamStyle()
+	{
+		auto* Input = bSteamLabels ? SteamInput() : nullptr;
+		if (!Input) return 1;
+		InputHandle_t Handles[STEAM_INPUT_MAX_COUNT];
+		if (Input->GetConnectedControllers(Handles) != 1) return 1;
+		auto Origin = Input->GetActionOriginFromXboxOrigin(Handles[0], k_EXboxOrigin_A);
+		// 同梱 SDK より新しい機種は、Steam に既知のボタンへ変換してもらう。
+		if (Origin >= k_EInputActionOrigin_Count)
+			Origin = Input->TranslateActionOrigin(k_ESteamInputType_Unknown, Origin);
+		if (Origin == k_EInputActionOrigin_Switch_B) return 3;
+		if (Origin == k_EInputActionOrigin_Switch_A) return 4;
+		if (Origin == k_EInputActionOrigin_PS4_X || Origin == k_EInputActionOrigin_PS5_X) return 2;
+		return 1;
+	}
+#endif
+
+	int32 DeviceStyle(FInputDeviceId Device)
+	{
+		const auto Info = FInputDeviceRegistry::FindDescriptor(Device);
+#if WITH_TB_STEAM
+		if (!Info || Info->HardwareDeviceIdentifier == TEXT("XInputController")) return SteamStyle();
+#endif
+		if (!Info) return 1;
+		const FString Id = Info->InputDeviceName.ToString() + Info->HardwareDeviceIdentifier.ToString();
+		if (Id.Contains(TEXT("Nintendo")) || Id.Contains(TEXT("Switch")) || Id.Contains(TEXT("Pro Controller"))) return 3;
+		if (Id.Contains(TEXT("DualSense")) || Id.Contains(TEXT("DualShock")) || Id.Contains(TEXT("PlayStation")) ||
+		    Id.Contains(TEXT("PS4")) || Id.Contains(TEXT("PS5"))) return 2;
+		return 1;
+	}
+
 	// 印の中身がこれより長ければ、印とみなさない。
 	constexpr int32 MaxTokenLength = 64;
 
 	// UserSettingsがまだ引けないとき（接続直後など）のために、IMCに書いた既定のキー（パッドでないもの）を返す。
-	FKey DefaultKeyboardKey(FName MappingName)
+	FKey DefaultKey(FName MappingName, bool bGamepad)
 	{
 		for (const UInputMappingContext* Context : GetDefault<UTBInputSettings>()->GetAllContexts())
 		{
 			for (const FEnhancedActionKeyMapping& Mapping : Context->GetMappings())
 			{
 				const UPlayerMappableKeySettings* Settings = Mapping.GetPlayerMappableKeySettings();
-				if (Settings && Settings->Name == MappingName && !Mapping.Key.IsGamepadKey())
+				if (Settings && Settings->Name == MappingName && Mapping.Key.IsGamepadKey() == bGamepad)
 				{
 					return Mapping.Key;
 				}
@@ -82,6 +132,39 @@ FString TB::FormatKey(const FKey& Key)
 	{
 		return TBText::String(TEXT("Keys.Unbound"));
 	}
+	if (Key.IsGamepadKey())
+	{
+		const auto* Settings = UTBGameUserSettings::Get();
+		const int32 Style = Settings ? Settings->GetButtonStyle() : 0;
+		const int32 Layout = Style == 0 ? DetectedStyle : Style;
+		// Steam Input の AB・XY 入れ替えは表記だけで吸収し、入力を二重に変換しない。
+		struct FLabels { const TCHAR* Xbox; const TCHAR* PS; const TCHAR* Nintendo; bool bFace = false; };
+		static const TMap<FKey, FLabels> Labels = {
+		    {EKeys::Gamepad_Left2D, {TEXT("LS"), TEXT("LS"), TEXT("LS")}},
+		    {EKeys::Gamepad_Right2D, {TEXT("RS"), TEXT("RS"), TEXT("RS")}},
+		    {EKeys::Gamepad_LeftThumbstick, {TEXT("LSB"), TEXT("L3"), TEXT("L3")}},
+		    {EKeys::Gamepad_RightThumbstick, {TEXT("RSB"), TEXT("R3"), TEXT("R3")}},
+		    {EKeys::Gamepad_DPad_Up, {TEXT("↑"), TEXT("↑"), TEXT("↑")}},
+		    {EKeys::Gamepad_DPad_Down, {TEXT("↓"), TEXT("↓"), TEXT("↓")}},
+		    {EKeys::Gamepad_DPad_Left, {TEXT("←"), TEXT("←"), TEXT("←")}},
+		    {EKeys::Gamepad_DPad_Right, {TEXT("→"), TEXT("→"), TEXT("→")}},
+		    {EKeys::Gamepad_LeftTrigger, {TEXT("LT"), TEXT("L2"), TEXT("ZL")}},
+		    {EKeys::Gamepad_RightTrigger, {TEXT("RT"), TEXT("R2"), TEXT("ZR")}},
+		    {EKeys::Gamepad_LeftShoulder, {TEXT("LB"), TEXT("L1"), TEXT("L")}},
+		    {EKeys::Gamepad_RightShoulder, {TEXT("RB"), TEXT("R1"), TEXT("R")}},
+		    {EKeys::Gamepad_FaceButton_Bottom, {TEXT("A"), TEXT("×"), TEXT("B"), true}},
+		    {EKeys::Gamepad_FaceButton_Right, {TEXT("B"), TEXT("○"), TEXT("A"), true}},
+		    {EKeys::Gamepad_FaceButton_Left, {TEXT("X"), TEXT("□"), TEXT("Y"), true}},
+		    {EKeys::Gamepad_FaceButton_Top, {TEXT("Y"), TEXT("△"), TEXT("X"), true}},
+		    {EKeys::Gamepad_Special_Left, {TEXT("−"), TEXT("Share"), TEXT("−")}},
+		    {EKeys::Gamepad_Special_Right, {TEXT("+"), TEXT("Options"), TEXT("+")}}};
+		if (const auto* Label = Labels.Find(Key))
+		{
+			if (Layout == 2) return Label->PS;
+			if (Layout == 3 || (Layout == 4 && !Label->bFace)) return Label->Nintendo;
+			return Label->Xbox;
+		}
+	}
 	if (Key == EKeys::LeftMouseButton) return TBText::String(TEXT("Keys.MouseLeft"));
 	if (Key == EKeys::RightMouseButton) return TBText::String(TEXT("Keys.MouseRight"));
 	if (Key == EKeys::SpaceBar)
@@ -119,6 +202,68 @@ FString TB::FormatKey(const FKey& Key)
 // キーボード側かどうかは今のキーではなく既定のキーで決める（外した枠もキーボード側のまま）。
 bool TB::FindKeyboardKey(const APlayerController* PC, FName MappingName, FKeyboardKey& Out)
 {
+	return FindDeviceKey(PC, MappingName, Out, false);
+}
+
+void TB::EnableSteamLabels(bool bEnable)
+{
+#if WITH_TB_STEAM
+	if (bEnable == bSteamLabels || !IsRunningGame()) return;
+	if (bEnable)
+	{
+		const auto* Online = IOnlineSubsystem::Get();
+		bSteamLabels = Online && Online->GetSubsystemName() == STEAM_SUBSYSTEM && SteamInput() && SteamInput()->Init(false);
+	}
+	else
+	{
+		if (SteamInput()) SteamInput()->Shutdown();
+		bSteamLabels = false;
+	}
+	LastPad = INPUTDEVICEID_NONE;
+#endif
+}
+
+bool TB::GamepadConnected()
+{
+	static uint64 LastFrame = MAX_uint64;
+	static bool bConnected = false;
+	if (LastFrame != GFrameCounter)
+	{
+		LastFrame = GFrameCounter;
+		const bool bAttached = FSlateApplication::IsInitialized() && FSlateApplication::Get().IsGamepadAttached();
+		if (bAttached != bConnected)
+		{
+			bPadActive = bConnected = bAttached;
+			LastPad = INPUTDEVICEID_NONE;
+			TArray<FInputDeviceId> Devices;
+			if (bAttached) IPlatformInputDeviceMapper::Get().GetAllConnectedInputDevices(Devices);
+			DetectedStyle = 1;
+			for (FInputDeviceId Device : Devices)
+				if ((DetectedStyle = DeviceStyle(Device)) != 1) break;
+		}
+	}
+	return bConnected;
+}
+
+bool TB::UsingGamepad()
+{
+	GamepadConnected();
+	return bPadActive;
+}
+
+void TB::NoteInputDevice(bool bPad, FInputDeviceId Device)
+{
+	GamepadConnected();
+	bPadActive = bPad;
+	if (bPad && Device.IsValid() && LastPad != Device)
+	{
+		DetectedStyle = DeviceStyle(Device);
+		LastPad = Device;
+	}
+}
+
+bool TB::FindDeviceKey(const APlayerController* PC, FName MappingName, FKeyboardKey& Out, bool bGamepad)
+{
 	const ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
 	const auto* Input = LocalPlayer ? ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LocalPlayer) : nullptr;
 	const auto* User = Input ? Input->GetUserSettings() : nullptr;
@@ -132,7 +277,7 @@ bool TB::FindKeyboardKey(const APlayerController* PC, FName MappingName, FKeyboa
 	const FPlayerKeyMapping* Empty = nullptr;
 	for (const FPlayerKeyMapping& Mapping : Row->Mappings)
 	{
-		if (Mapping.GetDefaultKey().IsGamepadKey())
+		if (Mapping.GetDefaultKey().IsGamepadKey() != bGamepad)
 		{
 			continue;
 		}
@@ -157,16 +302,18 @@ bool TB::FindKeyboardKey(const APlayerController* PC, FName MappingName, FKeyboa
 FString TB::KeyLabel(const APlayerController* PC, FName MappingName)
 {
 	FKeyboardKey Row;
-	if (FindKeyboardKey(PC, MappingName, Row))
+	const bool bGamepad = PC && UsingGamepad();
+	if (FindDeviceKey(PC, MappingName, Row, bGamepad))
 	{
 		return FormatKey(Row.Key);
 	}
-	const FKey Default = DefaultKeyboardKey(MappingName);
+	const FKey Default = DefaultKey(MappingName, bGamepad);
 	return Default.IsValid() ? FormatKey(Default) : FString(TEXT("?"));
 }
 
 FString TB::MoveKeysLabel(const APlayerController* PC)
 {
+	if (PC && UsingGamepad()) return TBText::GetLanguage() == TEXT("en") ? TEXT("Left Stick") : TEXT("左スティック");
 	const FString Labels[] = {KeyLabel(PC, Keys::MoveForward), KeyLabel(PC, Keys::MoveLeft), KeyLabel(PC, Keys::MoveBack),
 	                          KeyLabel(PC, Keys::MoveRight)};
 	bool bAllSingle = true;

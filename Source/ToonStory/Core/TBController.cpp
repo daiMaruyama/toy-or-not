@@ -179,9 +179,9 @@ ATBCharacter* ATBController::GetResultViewCharacter() const
 	return ResultView.GetResultViewCharacter();
 }
 
-void ATBController::ViewNextResultPlayer()
+void ATBController::ViewNextResultPlayer(bool bPrevious)
 {
-	ResultView.ViewNextResultPlayer(IsChatOpen() || bLobbyInput);
+	ResultView.ViewNextResultPlayer(IsChatOpen() || bLobbyInput, bPrevious);
 }
 
 void ATBController::UpdateResultView()
@@ -437,7 +437,11 @@ void ATBController::UpdateMenuInput(bool ShowMenu, bool LobbyPointer)
 	const bool ShowPointer = ShowMenu || LobbyPointer;
 	if (!bInputModeInitialized || bLobbyInput != ShowMenu || bShowMouseCursor != ShowPointer)
 	{
-		if (ShowMenu) TalkReleased();
+		if (ShowMenu)
+		{
+			TalkReleased();
+			if (auto* Body = GetPawn<ATBCharacter>()) Body->SetSprintRequested(false);
+		}
 		const bool WasMenuOpen = bLobbyInput;
 		bInputModeInitialized = true;
 		bLobbyInput = ShowMenu;
@@ -519,6 +523,7 @@ void ATBController::FlushPressedKeys()
 {
 	Super::FlushPressedKeys();
 	TalkReleased();
+	if (auto* Body = GetPawn<ATBCharacter>()) Body->SetSprintRequested(false);
 }
 
 void ATBController::UpdateVoiceTransmission()
@@ -593,7 +598,7 @@ void ATBController::SyncInputContexts()
 	TArray<TWeakObjectPtr<const UInputMappingContext>> Wanted;
 	for (const auto* Soft : {&Settings->CommonContext, &LobbyContext, &RoleContext})
 	{
-		if (const auto* Context = Soft->IsNull() ? nullptr : Soft->LoadSynchronous())
+		if (const auto* Context = Settings->ResolveContext(*Soft))
 		{
 			Wanted.Add(Context);
 		}
@@ -620,6 +625,7 @@ void ATBController::SyncInputContexts()
 void ATBController::ClearInputContexts()
 {
 	TalkReleased();
+	if (auto* Body = GetPawn<ATBCharacter>()) Body->SetSprintRequested(false);
 	if (auto* Input = AppliedContexts.IsEmpty() ? nullptr : ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
 	{
 		for (const auto& Context : AppliedContexts)
@@ -676,7 +682,7 @@ void ATBController::SetupInputComponent()
 	}
 	if (const UInputAction* Next = Settings->ResultNextAction.LoadSynchronous())
 	{
-		Enhanced->BindAction(Next, ETriggerEvent::Started, this, &ATBController::ViewNextResultPlayer);
+		Enhanced->BindAction(Next, ETriggerEvent::Started, this, &ATBController::ViewNextResultPlayer, false);
 	}
 }
 

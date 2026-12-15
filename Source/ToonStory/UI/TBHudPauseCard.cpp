@@ -3,12 +3,20 @@
 #include "UI/TBHudPauseCard.h"
 #include "ToonStory.h"
 #include "Components/Border.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
 
 void UTBHudPauseCard::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+	Apply();
+}
+
+void UTBHudPauseCard::UpdateKeyHint(const FString& Override)
+{
+	if (!bShowKeyHint || Override == ShownKey) return;
+	ShownKey = Override;
 	Apply();
 }
 
@@ -36,8 +44,27 @@ void UTBHudPauseCard::Apply()
 		if (UWidget* Badge = Find(S, TEXT("KeyHint")))
 		{
 			Badge->SetVisibility(bShowKeyHint ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+			// 戻る札は外枠と塗りが別。WBP の高さと縁の太さを保って、中央に円を置く。
+			auto* Area = Cast<UCanvasPanelSlot>(Badge->Slot);
+			if (bShowKeyHint && Area && !IsDesignTime())
+			{
+				const bool bPad = !ShownKey.IsEmpty();
+				for (const TCHAR* Part : {TEXT("KeyHintEdge"), TEXT("KeyHintFill")})
+				{
+					auto* Layer = Cast<UBorder>(Find(S, Part));
+					auto* Box = Layer ? Cast<UCanvasPanelSlot>(Layer->Slot) : nullptr;
+					if (!Box) continue;
+					const double Height = Box->GetSize().Y;
+					const double Width = bPad ? Height : Area->GetSize().X - (Area->GetSize().Y - Height);
+					Box->SetSize({Width, Height});
+					Box->SetPosition({(Area->GetSize().X - Width) * .5, Box->GetPosition().Y});
+					FSlateBrush Brush = Layer->Background;
+					Brush.OutlineSettings.RoundingType = bPad ? ESlateBrushRoundingType::HalfHeightRadius : ESlateBrushRoundingType::FixedRadius;
+					Layer->SetBrush(Brush);
+				}
+			}
 		}
-		if (auto* Text = Cast<UTextBlock>(Find(S, TEXT("KeyHintText")))) Text->SetText(KeyHint);
+		if (auto* Text = Cast<UTextBlock>(Find(S, TEXT("KeyHintText")))) Text->SetText(ShownKey.IsEmpty() ? KeyHint : FText::FromString(ShownKey));
 		if (!bResting) continue;
 		if (UWidget* Back = Find(S, TEXT("BackGroup"))) Back->SetRenderTransformAngle(Tilt);
 		if (UWidget* Layer = Find(S, TEXT("LayerGroup"))) Layer->SetRenderTransformAngle(Tilt);

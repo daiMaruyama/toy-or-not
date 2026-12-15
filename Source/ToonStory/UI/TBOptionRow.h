@@ -21,6 +21,7 @@ class TOONSTORY_API UTBOptionRow : public UUserWidget
 public:
 	void SetLabel(const FText& Label);
 	void Refresh();
+	TFunction<bool()> VisibleFor;
 	TFunction<FString()> Value;
 	TFunction<TArray<FString>()> Choices;
 	TFunction<void(int32 Index)> Select;

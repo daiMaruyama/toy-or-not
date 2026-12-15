@@ -19,11 +19,17 @@ public:
 	void ToggleUI();
 	bool IsUIHidden() const { return bUIHidden; }
 	static bool IsUIHidden(const UWorld* World);
+	// 十字キー・キーボードの選択と、マウス・左スティックの指す位置を区別する。
+	bool ShowsMenuFocus() const { return bShowMenuFocus; }
+	void SetShowMenuFocus(bool bShow);
+	FSimpleMulticastDelegate& OnMenuFocusModeChanged() { return MenuFocusModeChanged; }
 private:
 	void ReleaseShortcut();
 	void ReleaseScreenMessagePolicy();
 	bool bOwnsScreenMessagePolicy = false;
 	bool bUIHidden = false;
+	bool bShowMenuFocus = false;
+	FSimpleMulticastDelegate MenuFocusModeChanged;
 	TSharedPtr<class IInputProcessor> UIShortcut;
 	TWeakPtr<class SWidget> FocusBeforeHiding;
 };

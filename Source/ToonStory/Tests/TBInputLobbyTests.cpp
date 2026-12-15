@@ -46,11 +46,12 @@ namespace
 		PC->PlayerInput->InputKey(Args);
 	}
 
-	// ロビーのRで準備完了、ロビーのEscは何も起きず、試合中のEscで退出メニューが開閉することを確かめる。F5は結びだけ別のテストで見る。
+	// キーボードとパッドで、準備、ステージ設定、試合中のメニュー開閉を同じ順で確認する。
 	class FTBLobbyKeysCommand : public IAutomationLatentCommand
 	{
 	public:
-		FTBLobbyKeysCommand(ATBController* InPC, FAutomationTestBase* InTest) : PC(InPC), Test(InTest)
+		FTBLobbyKeysCommand(ATBController* InPC, FAutomationTestBase* InTest, bool bPad = false) : PC(InPC), Test(InTest),
+		    ReadyKey(bPad ? EKeys::Gamepad_DPad_Right : EKeys::R), MenuKey(bPad ? EKeys::Gamepad_Special_Right : EKeys::Escape)
 		{
 		}
 
@@ -95,18 +96,19 @@ namespace
 			switch (Frame)
 			{
 			case PressReadyFrame:
-				SendLobbyKey(PC.Get(), EKeys::R, IE_Pressed);
+				SendLobbyKey(PC.Get(), ReadyKey, IE_Pressed);
 				break;
 			case CheckReadyFrame:
-				Test->TestTrue(TEXT("Lobby: R toggles ready"), Info->bReady != OriginalReady);
-				SendLobbyKey(PC.Get(), EKeys::R, IE_Released);
+				Test->TestTrue(TEXT("準備状態が切り替わる"), Info->bReady != OriginalReady);
+				SendLobbyKey(PC.Get(), ReadyKey, IE_Released);
 				break;
 			case PressMenuInLobbyFrame:
-				SendLobbyKey(PC.Get(), EKeys::Escape, IE_Pressed);
+				SendLobbyKey(PC.Get(), MenuKey, IE_Pressed);
 				break;
 			case CheckMenuInLobbyFrame:
-				Test->TestFalse(TEXT("Lobby: Esc does not open the leave menu"), PC->IsLeaveMenuOpen());
-				SendLobbyKey(PC.Get(), EKeys::Escape, IE_Released);
+				Test->TestTrue(TEXT("ロビーではステージ設定を開く"), PC->GetHUD<ATBHUD>() && PC->GetHUD<ATBHUD>()->IsStagePickerOpen());
+				Test->TestFalse(TEXT("ロビーで退出メニューは開かない"), PC->IsLeaveMenuOpen());
+				SendLobbyKey(PC.Get(), MenuKey, IE_Released);
 				// ロビーの Esc は退出メニューではなく、ステージ設定の画面を開く。開いたままだと、あとのテストで話すキーが効かなくなるので閉じる。
 				if (auto* HUD = PC->GetHUD<ATBHUD>(); HUD && HUD->IsLobbySettingsOpen()) PC->ToggleLeaveMenu();
 				break;
@@ -114,17 +116,17 @@ namespace
 				PC->SyncInputContexts();
 				break;
 			case PressMenuOpenFrame:
-				SendLobbyKey(PC.Get(), EKeys::Escape, IE_Pressed);
+				SendLobbyKey(PC.Get(), MenuKey, IE_Pressed);
 				break;
 			case CheckMenuOpenFrame:
-				Test->TestTrue(TEXT("Playing: Esc opens the leave menu"), PC->IsLeaveMenuOpen());
-				SendLobbyKey(PC.Get(), EKeys::Escape, IE_Released);
+				Test->TestTrue(TEXT("試合中は退出メニューを開く"), PC->IsLeaveMenuOpen());
+				SendLobbyKey(PC.Get(), MenuKey, IE_Released);
 				break;
 			case PressMenuCloseFrame:
-				SendLobbyKey(PC.Get(), EKeys::Escape, IE_Pressed);
+				SendLobbyKey(PC.Get(), MenuKey, IE_Pressed);
 				break;
 			case CheckMenuCloseFrame:
-				Test->TestFalse(TEXT("Playing: Esc again closes the leave menu"), PC->IsLeaveMenuOpen());
+				Test->TestFalse(TEXT("再度押すと退出メニューを閉じる"), PC->IsLeaveMenuOpen());
 				Finish();
 				return true;
 			default:
@@ -139,8 +141,8 @@ namespace
 		void Finish()
 		{
 			if (!PC.IsValid()) return;
-			SendLobbyKey(PC.Get(), EKeys::R, IE_Released);
-			SendLobbyKey(PC.Get(), EKeys::Escape, IE_Released);
+			SendLobbyKey(PC.Get(), ReadyKey, IE_Released);
+			SendLobbyKey(PC.Get(), MenuKey, IE_Released);
 			auto* State = PC->GetWorld()->GetGameState<ATBGameState>();
 			if (State && PC->IsLeaveMenuOpen())
 			{
@@ -166,6 +168,7 @@ namespace
 
 		TWeakObjectPtr<ATBController> PC;
 		FAutomationTestBase* Test;
+		FKey ReadyKey, MenuKey;
 		int32 Frame = 0;
 		double CurtainWaitStart = -1;
 		ETBTeam OriginalTeam = ETBTeam::None;
@@ -187,6 +190,7 @@ bool FTBLobbyKeysTest::RunTest(const FString& Parameters)
 	auto* PC = World ? Cast<ATBController>(World->GetFirstPlayerController()) : nullptr;
 	if (!TestNotNull(TEXT("Standalone game"), PC)) return false;
 	ADD_LATENT_AUTOMATION_COMMAND(FTBLobbyKeysCommand(PC, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FTBLobbyKeysCommand(PC, this, true));
 	return true;
 }
 

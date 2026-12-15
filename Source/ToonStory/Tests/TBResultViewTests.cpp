@@ -108,6 +108,12 @@ bool FTBResultViewTest::RunTest(const FString&)
 	PC->UpdateResultView();
 	TestTrue(TEXT("Choice is kept when a new winner appears"), PC->GetResultViewCharacter() == Second.Body);
 
+	PC->ViewNextResultPlayer(true);
+	TestTrue(TEXT("前の勝者に戻る"), PC->GetResultViewCharacter() == First.Body);
+	PC->ViewNextResultPlayer(true);
+	PC->ViewNextResultPlayer(true);
+	TestTrue(TEXT("先頭から前に戻ると最後の勝者に移る"), PC->GetResultViewCharacter() == Second.Body);
+
 	// 選んだ相手が抜けたら、最初の勝者に選び直す。
 	Remove(Second);
 	PC->UpdateResultView();

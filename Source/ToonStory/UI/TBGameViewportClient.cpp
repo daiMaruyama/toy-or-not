@@ -2,10 +2,11 @@
 
 #include "UI/TBGameViewportClient.h"
 #include "Core/TBController.h"
+#include "Input/TBKeyLabels.h"
 #include "Engine/World.h"
 #include "EngineGlobals.h"
 #include "HAL/IConsoleManager.h"
-#include "Framework/Application/IInputProcessor.h"
+#include "Input/TBGamepadInput.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Layout/WidgetPath.h"
 #include "Slate/SGameLayerManager.h"
@@ -54,23 +55,13 @@ namespace
 	    {
 		    GameScreenMessages.Apply(ShowGameEngineWarnings != 0);
 	    }));
+}
 
-	class FTBUIShortcut : public IInputProcessor
-	{
-	public:
-		explicit FTBUIShortcut(UTBGameViewportClient* InViewport) : Viewport(InViewport) {}
-		virtual void Tick(float, FSlateApplication&, TSharedRef<ICursor>) override {}
-		virtual bool HandleKeyDownEvent(FSlateApplication&, const FKeyEvent& Event) override
-		{
-			auto* Client = Viewport.Get();
-			const auto Widget = Client ? Client->GetGameViewportWidget() : nullptr;
-			if (Event.GetKey() != EKeys::F9 || !Widget || (!Widget->HasKeyboardFocus() && !Widget->HasFocusedDescendants())) return false;
-			if (!Event.IsRepeat()) Client->ToggleUI();
-			return true;
-		}
-	private:
-		TWeakObjectPtr<UTBGameViewportClient> Viewport;
-	};
+void UTBGameViewportClient::SetShowMenuFocus(bool bShow)
+{
+	if (bShowMenuFocus == bShow) return;
+	bShowMenuFocus = bShow;
+	MenuFocusModeChanged.Broadcast();
 }
 
 void UTBGameViewportClient::Init(FWorldContext& WorldContext, UGameInstance* OwningGameInstance, bool bCreateNewAudioDevice)
@@ -83,7 +74,8 @@ void UTBGameViewportClient::Init(FWorldContext& WorldContext, UGameInstance* Own
 	Super::Init(WorldContext, OwningGameInstance, bCreateNewAudioDevice);
 	if (FSlateApplication::IsInitialized())
 	{
-		UIShortcut = MakeShared<FTBUIShortcut>(this);
+		TB::EnableSteamLabels(true);
+		UIShortcut = MakeShared<FTBGamepadInput>(this);
 		FSlateApplication::Get().RegisterInputPreProcessor(UIShortcut, 0);
 	}
 }
@@ -112,6 +104,7 @@ void UTBGameViewportClient::ReleaseScreenMessagePolicy()
 void UTBGameViewportClient::ReleaseShortcut()
 {
 	if (UIShortcut && FSlateApplication::IsInitialized()) FSlateApplication::Get().UnregisterInputPreProcessor(UIShortcut);
+	if (UIShortcut) TB::EnableSteamLabels(false);
 	UIShortcut.Reset();
 	FocusBeforeHiding.Reset();
 }

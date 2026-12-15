@@ -40,6 +40,9 @@ EDataValidationResult UTBConfigData::IsDataValid(FDataValidationContext& Context
 	CheckVolume(Audio.Voice, LOCTEXT("Voice", "音量（ボイスチャット）"));
 	CheckNumber(Display.ResolutionScale, LOCTEXT("ResolutionScale", "描画解像度"));
 	CheckNumber(Display.Brightness, LOCTEXT("Brightness", "明るさ"));
+	CheckNumber(Controls.StickSensitivity, LOCTEXT("StickSensitivity", "右スティック感度"));
+	CheckNumber(Controls.StickDeadZone, LOCTEXT("StickDeadZone", "デッドゾーン"));
+	CheckNumber(Controls.Rumble, LOCTEXT("Rumble", "振動の強さ"));
 	CheckNumber(Controls.MouseSensitivity, LOCTEXT("MouseSensitivity", "マウス感度"));
 	// 設定で得をさせない。上限はここで止め、ゲーム側でも 100% より上にはしない。
 	if (Display.ResolutionScale.Max > 100.f)

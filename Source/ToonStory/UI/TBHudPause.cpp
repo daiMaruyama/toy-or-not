@@ -6,6 +6,7 @@
 #include "Components/TextBlock.h"
 #include "GameFramework/PlayerController.h"
 #include "UI/TBHUD.h"
+#include "Input/TBKeyLabels.h"
 #include "UI/TBHudPauseCard.h"
 #include "UI/TBTitleChoice.h"
 #include "UI/TBUIText.h"
@@ -56,6 +57,8 @@ void UTBHudPause::Show(ATBHUD* InOwner)
 {
 	if (!bLayoutReady) return;
 	Owner = InOwner;
+	if (auto* Card = Cast<UTBHudPauseCard>(ResumeCard))
+		Card->UpdateKeyHint(TB::UsingGamepad() ? TB::FormatKey(EKeys::Gamepad_FaceButton_Right) : FString());
 	if (GetVisibility() != ESlateVisibility::SelfHitTestInvisible) SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }
 

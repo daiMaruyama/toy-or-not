@@ -50,6 +50,7 @@ public:
 	static UTBHudStagePicker* Create(APlayerController* Owner);
 	void Show(ATBHUD* InOwner, const FTBHudStageView& View);
 	void Hide();
+	UTBTitleChoice* GetSaveButton() const { return SaveButton; }
 	UTBTitleChoice* GetMoreNPCHumansButton() const { return MoreNPCHumansButton; }
 	UTBTitleChoice* GetMoreNPCToysButton() const { return MoreNPCToysButton; }
 

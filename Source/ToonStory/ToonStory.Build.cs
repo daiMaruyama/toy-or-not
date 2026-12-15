@@ -11,7 +11,7 @@ public class ToonStory : ModuleRules
 		PrivateDependencyModuleNames.Add("CinematicCamera");
 		PrivateDependencyModuleNames.Add("Renderer");
 		// ロード画面（UI/Loading）。マップの読み込み中も絵を出し続ける。
-		PrivateDependencyModuleNames.AddRange(new string[] { "MoviePlayer", "MediaAssets", "EngineSettings", "RHI" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore", "MoviePlayer", "MediaAssets", "EngineSettings", "RHI" });
 
 		PublicDependencyModuleNames.AddRange(new string[] {
 			"Core",
@@ -51,6 +51,10 @@ public class ToonStory : ModuleRules
 		PrivateDefinitions.Add("WITH_TB_STEAM=" + (bSteam ? "1" : "0"));
 		if (Target.ProjectFile != null)
 		{
+			// 操作ガイドのアイコンフォントと配布元のライセンスを体験版にも含める。
+			RuntimeDependencies.Add("$(ProjectDir)/Resources/InputPrompts/*.ttf", StagedFileType.NonUFS);
+			RuntimeDependencies.Add("$(ProjectDir)/Resources/InputPrompts/License.txt", StagedFileType.NonUFS);
+
 			// The media decoder and its first-frame fallback both open loose files.
 			foreach (string Edition in new[] { "ComicDuck", "ComicDinosaur", "ComicCar" })
 			{

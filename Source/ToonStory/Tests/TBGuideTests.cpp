@@ -4,7 +4,10 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Core/TBController.h"
 #include "Audio/TBMicLevel.h"
+#include "Components/Border.h"
 #include "Components/Image.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
 #include "Core/TBGameUserSettings.h"
@@ -180,6 +183,15 @@ bool FTBGuideKeysTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Fixed key"), Before.Lines[2].Key, FString(TEXT("Esc")));
 	TestTrue(TEXT("No key, text only"), Before.Lines[3].Key.IsEmpty() && !Before.Lines[3].Text.IsEmpty());
 
+	TB::NoteInputDevice(true, INPUTDEVICEID_NONE);
+	const auto Pad = TB::Guide::Build(Table, PC, Human);
+	TB::NoteInputDevice(false, INPUTDEVICEID_NONE);
+	TestTrue(TEXT("操作ガイドにパッド使用中と伝える"), Pad.bGamepad);
+	TestTrue(TEXT("移動は省略せず左スティックと表示"), Pad.Lines.IsValidIndex(0) &&
+	    Pad.Lines[0].Key == (TBText::GetLanguage() == TEXT("en") ? TEXT("Left Stick") : TEXT("左スティック")));
+	TestEqual(TEXT("既存のメニュー行を重ねない"), Pad.Lines.Num(), Before.Lines.Num());
+	TestTrue(TEXT("メニュー行をパッド表記にする"), Pad.Lines.IsValidIndex(2) && Pad.Lines[2].Key == TB::FormatKey(EKeys::Gamepad_Special_Right));
+
 	FTBKeyRemapper Remapper(*this, User);
 	Remapper.Remap(TB::Keys::HumanInteract, EKeys::Y);
 	const FTBGuideView After = TB::Guide::Build(Table, PC, Human);
@@ -264,7 +276,7 @@ bool FTBGuideToggleTest::RunTest(const FString& Parameters)
 			Settings->SaveSettings();
 		};
 		// 入力の状態は、ゲームと同じく PlayerTick に決めさせる。
-		auto Press = [&]
+		auto Press = [&](FKey Key = EKeys::H)
 		{
 			PC->PlayerTick(0.f);
 			FModifyContextOptions Options;
@@ -273,7 +285,7 @@ bool FTBGuideToggleTest::RunTest(const FString& Parameters)
 			const TArray<UInputComponent*> Stack = {PC->InputComponent};
 			for (const EInputEvent Event : {IE_Pressed, IE_Released})
 			{
-				FInputKeyEventArgs Args(nullptr, FInputDeviceId::CreateFromInternalId(0), EKeys::H, Event == IE_Released ? 0.0 : 1.0, .016f, 1, 0);
+				FInputKeyEventArgs Args(nullptr, FInputDeviceId::CreateFromInternalId(0), Key, Event == IE_Released ? 0.0 : 1.0, .016f, 1, 0);
 				Args.Event = Event;
 				PC->PlayerInput->InputKey(Args);
 				PC->PlayerInput->ProcessInputStack(Stack, .016f, false);
@@ -304,12 +316,21 @@ bool FTBGuideToggleTest::RunTest(const FString& Parameters)
 		};
 
 		Toggles(TEXT("Lobby"));
+		Press(EKeys::Gamepad_FaceButton_Right);
+		TestTrue(TEXT("通常時のBでガイドを閉じる"), Settings->IsGuideHidden());
+		Press(EKeys::Gamepad_FaceButton_Right);
+		TestFalse(TEXT("もう一度Bでガイドを表示"), Settings->IsGuideHidden());
 		HUD->NotifyHitBoxClick(TEXT("OpenSettings"));
 		if (TestTrue(TEXT("Stage settings open"), HUD->IsStagePickerOpen())) Ignored(TEXT("Stage settings"));
 		HUD->NotifyHitBoxClick(TEXT("CancelStage"));
 		PC->PlayerTick(0.f);
 		PC->OpenChat();
-		if (TestTrue(TEXT("Chat opens"), PC->IsChatOpen())) Ignored(TEXT("Chat"));
+		if (TestTrue(TEXT("Chat opens"), PC->IsChatOpen()))
+		{
+			Ignored(TEXT("Chat"));
+			Press(EKeys::Gamepad_FaceButton_Right);
+			TestFalse(TEXT("チャット中はBでガイドを閉じない"), Settings->IsGuideHidden());
+		}
 		PC->CloseChat();
 		Toggles(TEXT("Lobby after closing"));
 
@@ -319,11 +340,77 @@ bool FTBGuideToggleTest::RunTest(const FString& Parameters)
 			Toggles(TEXT("Match"));
 			PC->bLeaveMenuOpen = true;
 			Ignored(TEXT("Pause menu"));
+			Press(EKeys::Gamepad_FaceButton_Right);
+			TestFalse(TEXT("ポーズ中はBでガイドを閉じない"), Settings->IsGuideHidden());
 			PC->bLeaveMenuOpen = false;
 		}
 		return true;
 	}));
 	return true;
+}
+
+// 同じ「A」をキーボードとパッドで切り替えても、使い回す行の枠と余白が戻る。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBGuideKeyCapTest, "ToonStory.UI.Guide.KeyCap",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBGuideKeyCapTest::RunTest(const FString&)
+{
+	UWorld* World = nullptr;
+	auto* PC = FindController(World);
+	for (bool bLobby : {false, true})
+	{
+		auto* Widget = UTBHudControls::Create(PC, bLobby);
+		if (!TestNotNull(TEXT("操作ガイド"), Widget)) return false;
+		// IsVisible は Slate の実体を参照するため、表示を切り替えている間も保持する。
+		const auto Slate = Widget->TakeWidget();
+		FTBGuideView View;
+		View.Lines.Add({TEXT("A"), TEXT("ジャンプ")});
+		View.ToggleKey = TEXT("B");
+		Widget->Show(View);
+		auto* Rows = Cast<UPanelWidget>(Widget->GetWidgetFromName(TEXT("RowBox")));
+		auto* RowWidget = Rows ? Cast<UUserWidget>(Rows->GetChildAt(0)) : nullptr;
+		auto* Cap = RowWidget ? Cast<UBorder>(RowWidget->GetWidgetFromName(TEXT("KeyCap"))) : nullptr;
+		auto* Hidden = Cast<UBorder>(Widget->GetWidgetFromName(TEXT("HiddenKeyCap")));
+		if (!TestNotNull(TEXT("行の枠"), Cap) || !TestNotNull(TEXT("非表示中の枠"), Hidden)) return false;
+		const auto Padding = Cap->GetPadding();
+		const auto Rounding = Cap->Background.OutlineSettings.RoundingType;
+		View.bGamepad = true;
+		Widget->Show(View);
+		auto* Layers = Cast<UOverlay>(Cap->GetContent());
+		auto* Icon = Layers ? Cast<UTextBlock>(Layers->GetChildAt(0)) : nullptr;
+		auto* Caption = Layers ? Cast<UTextBlock>(Layers->GetChildAt(1)) : nullptr;
+		if (!TestNotNull(TEXT("アイコン"), Icon) || !TestNotNull(TEXT("キー名"), Caption)) return false;
+		Slate->SlatePrepass(1.f);
+		const float BaseSize = Icon->GetFont().Size;
+		TestTrue(TEXT("Aは文字込みのアイコンだけを表示"), Icon->IsVisible() && Icon->GetDesiredSize().X > 0 &&
+		    Icon->GetText().ToString() == FString::Chr(0xE004) && !Caption->IsVisible());
+		for (auto* Child : Layers->GetAllChildren())
+		{
+			const auto* Layer = Cast<UOverlaySlot>(Child->Slot);
+			TestTrue(TEXT("文字と枠は同じ中心"), Layer && Layer->GetHorizontalAlignment() == HAlign_Center && Layer->GetVerticalAlignment() == VAlign_Center);
+		}
+		TestTrue(TEXT("非表示中のBにも適用"), Hidden->GetBrushColor().A == 0);
+		View.bGamepad = false;
+		Widget->Show(View);
+		TestTrue(TEXT("同じ文字でもキーボードの枠に戻す"), !Icon->IsVisible() && Caption->IsVisible() &&
+		    Cap->GetPadding() == Padding && Cap->Background.OutlineSettings.RoundingType == Rounding);
+		View.bGamepad = true;
+		View.Lines[0].Key = TEXT("↑");
+		Widget->Show(View);
+		TestTrue(TEXT("十字に方向を重ねる"), Icon->IsVisible() && Caption->IsVisible() && Caption->GetText().ToString() == TEXT("↑"));
+		for (const TCHAR* Key : {TEXT("LB"), TEXT("RB"), TEXT("LT"), TEXT("RT"), TEXT("L"), TEXT("ZR"), TEXT("L2"), TEXT("×"), TEXT("X")})
+		{
+			View.Lines[0].Key = Key;
+			Widget->Show(View);
+			TestTrue(TEXT("各機種のアイコンを等倍描画"), Icon->IsVisible() && !Caption->IsVisible() &&
+			    Icon->GetRenderTransform().Scale == FVector2D(1.f, 1.f));
+			const bool bBumper = View.Lines[0].Key == TEXT("LB") || View.Lines[0].Key == TEXT("RB");
+			TestTrue(TEXT("LB・RBの文字を大きくし、切替後は元に戻す"), bBumper ? Icon->GetFont().Size > BaseSize : Icon->GetFont().Size == BaseSize);
+		}
+		View.Lines[0].Key = TEXT("RS ↑↓");
+		Widget->Show(View);
+		TestTrue(TEXT("複合表記は元の文字を使う"), !Icon->IsVisible() && Caption->IsVisible() && Caption->GetText().ToString() == View.Lines[0].Key);
+	}
+	return !HasAnyErrors();
 }
 
 // 消している間は一覧を隠して札だけにする。声の行はいつも出し、キーの札と状態の文言と波の色を切り替える。試合用とロビー用の両方。

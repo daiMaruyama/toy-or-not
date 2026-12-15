@@ -270,7 +270,6 @@ private:
 	void RequestLeaveVehicle();
 	void Yaw(float V);
 	void Pitch(float V);
-	static FVector2D LookScale();
 	void JumpPressed();
 	void JumpReleased();
 	void UpdateFirstPersonHands(FMinimalViewInfo& View, float DeltaTime);
@@ -308,8 +307,6 @@ private:
 	FTBCharacterCamera CharacterCamera{*this};
 	void CrouchPressed();
 	void CrouchReleased();
-	void SprintPressed();
-	void SprintReleased();
 	void GazePressed();
 	void GazeReleased();
 	double LastRequest = -1000;

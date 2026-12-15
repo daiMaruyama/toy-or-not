@@ -47,13 +47,14 @@ ATBCharacter* FTBResultView::GetResultViewCharacter() const
 	return nullptr;
 }
 
-void FTBResultView::ViewNextResultPlayer(bool bInputBlocked)
+void FTBResultView::ViewNextResultPlayer(bool bInputBlocked, bool bPrevious)
 {
 	const auto* State = TB::GS(Owner.GetWorld());
 	const auto Candidates = ResultViewCandidates();
 	if (Candidates.Num() < 2 || bInputBlocked || !State || !bResultRevealed) return;
 	const int32 Current = Candidates.IndexOfByKey(GetResultViewCharacter());
-	ResultViewPlayer = Candidates[(Current + 1) % Candidates.Num()]->TBPS();
+	const int32 Step = bPrevious ? Candidates.Num() - 1 : 1;
+	ResultViewPlayer = Candidates[(Current + Step) % Candidates.Num()]->TBPS();
 	UpdateResultView();
 }
 

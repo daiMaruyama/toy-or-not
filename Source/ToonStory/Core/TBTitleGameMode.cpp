@@ -122,7 +122,8 @@ void ATBTitleController::BeginPlay()
 	{
 		Menu->AddToViewport();
 		FInputModeGameAndUI Input;
-		Input.SetWidgetToFocus(Menu->TakeWidget());
+		// 寸劇を飛ばして戻ったときは、メニューが選んだ先頭のボタンにフォーカスを残す。
+		if (!Menu->HasFocusedDescendants()) Input.SetWidgetToFocus(Menu->TakeWidget());
 		Input.SetHideCursorDuringCapture(false);
 		Input.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		SetInputMode(Input);

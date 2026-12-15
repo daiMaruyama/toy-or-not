@@ -66,8 +66,8 @@ public:
 	TArray<class ATBCharacter*> ResultViewCandidates() const;
 	/** 観戦中に映している勝者。いなければnull */
 	class ATBCharacter* GetResultViewCharacter() const;
-	/** 観戦で次の勝者へ切り替える。最後の次は最初に戻る */
-	void ViewNextResultPlayer();
+	/** 観戦する勝者を前後に巡回する。 */
+	void ViewNextResultPlayer(bool bPrevious = false);
 	/** このPCで見えているリザルトの演出の経過秒。車の演出は、降ろして並べた様子が届くのを待った分だけ遅れる */
 	float ResultPresentationElapsed(const class ATBGameState& State) const;
 	/** このPCで演出が抜けて、結果の画面を出してよい */
