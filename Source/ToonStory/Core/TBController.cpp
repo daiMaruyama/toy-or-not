@@ -530,7 +530,9 @@ void ATBController::UpdateVoiceTransmission()
 {
 	if (!bVoiceInitialized || !GetLocalPlayer()) return;
 	const auto* Settings = UTBGameUserSettings::Get();
-	const bool bTransmit = Settings && Settings->ShouldTransmitVoice(bOpenMicAllowed, bTalkKeyHeld);
+	// ロード中（幕を出している間）は送らない。
+	const bool bTransmit = Settings && Settings->ShouldTransmitVoice(bOpenMicAllowed, bTalkKeyHeld) &&
+	    !UTBLoadingScreenSubsystem::IsCovering(GetGameInstance());
 	// マイクの起動は重いので、部屋に入った直後は幕が閉じきってから。止めるほうは待たない。
 	if (auto* Gate = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>() : nullptr; bTransmit && Gate && Gate->IsHeld())
 	{
@@ -570,6 +572,8 @@ void ATBController::BeginPlay()
 void ATBController::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (auto* Settings = UTBGameUserSettings::Get()) Settings->OnVoiceModeChanged.RemoveAll(this);
+	if (auto* Loading = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTBLoadingScreenSubsystem>() : nullptr)
+		Loading->OnCoveringChanged.RemoveAll(this);
 	bTalkKeyHeld = false;
 	if (bVoiceInitialized && GetLocalPlayer()) StopTalking();
 	bVoiceInitialized = false;
@@ -645,6 +649,9 @@ void ATBController::ReceivedPlayer()
 		UTBInputSettings::RegisterContexts(GetLocalPlayer());
 		if (auto* Settings = UTBGameUserSettings::Get(); Settings && !Settings->OnVoiceModeChanged.IsBoundToObject(this))
 			Settings->OnVoiceModeChanged.AddUObject(this, &ATBController::UpdateVoiceTransmission);
+		if (auto* Loading = GetGameInstance()->GetSubsystem<UTBLoadingScreenSubsystem>();
+		    Loading && !Loading->OnCoveringChanged.IsBoundToObject(this))
+			Loading->OnCoveringChanged.AddUObject(this, &ATBController::UpdateVoiceTransmission);
 		UpdateVoiceTransmission();
 	}
 }

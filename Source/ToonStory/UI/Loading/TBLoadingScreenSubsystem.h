@@ -34,6 +34,8 @@ public:
 
 	virtual void Tick(float DeltaTime) override;
 	bool IsCoveringViewport() const { return bHardLoad || Overlay.IsValid(); }
+	// 幕を出しはじめたときと、開ききって外したときに呼ぶ。幕を出している間は声を送らない（コントローラーが受ける）。
+	FSimpleMulticastDelegate OnCoveringChanged;
 #if WITH_DEV_AUTOMATION_TESTS
 	bool IsViewportMoviePlayingForReview() const;
 #endif
@@ -53,6 +55,9 @@ public:
 
 private:
 	FSimpleDelegate PendingDeparture;
+	// ロード中は、ほかの人の声も鳴らさない。幕を出しているかが変わったら、声の出力を切り替えて知らせる。
+	void UpdateVoiceOff();
+	bool bVoiceOff = false;
 	void SealDeparture(UWorld* World);
 	void PreLoadMap(const FWorldContext& Context, const FString& MapName);
 	void PostLoadMap(UWorld* World);

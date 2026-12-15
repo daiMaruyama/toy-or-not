@@ -22,7 +22,9 @@
 #include "EngineUtils.h"
 #include "Async/Async.h"
 #include "ImageUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "MoviePlayer.h"
@@ -199,6 +201,17 @@ bool UTBLoadingScreenSubsystem::UpdateWorldHold(double Now, float DeltaTime)
 	return true;
 }
 
+void UTBLoadingScreenSubsystem::UpdateVoiceOff()
+{
+	const bool bOff = IsCoveringViewport();
+	if (bOff == bVoiceOff) return;
+	bVoiceOff = bOff;
+	// エンジンが用意している、ほかの人の声の出力を無音にする設定。声の部品が作り直されても効く。
+	if (auto* Mute = IConsoleManager::Get().FindConsoleVariable(TEXT("voice.MuteAudioEngineOutput")))
+		Mute->Set(bOff ? 1 : 0, ECVF_SetByCode);
+	OnCoveringChanged.Broadcast();
+}
+
 bool UTBLoadingScreenSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
 	return !CastChecked<UGameInstance>(Outer)->IsDedicatedServerInstance() && GetDefault<UTBLoadingScreenSettings>()->bEnabled;
@@ -247,6 +260,8 @@ void UTBLoadingScreenSubsystem::Deinitialize()
 	}
 	StopMovie();
 	RemoveOverlay();
+	bHardLoad = false;
+	UpdateVoiceOff();
 	Screen.Reset();
 	MovieScreen.Reset();
 	for (auto& Future : PendingPosters)
@@ -490,6 +505,7 @@ bool UTBLoadingScreenSubsystem::ArrivalReady(UWorld* World, float DeltaTime)
 
 void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 {
+	ON_SCOPE_EXIT { UpdateVoiceOff(); };
 	FinishPostersIfReady();
 	const auto* Settings = GetDefault<UTBLoadingScreenSettings>();
 	UWorld* World = GetGameInstance()->GetWorld();

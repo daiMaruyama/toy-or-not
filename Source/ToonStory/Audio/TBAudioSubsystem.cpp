@@ -74,14 +74,20 @@ void UTBAudioSubsystem::ReloadAudioSettings()
 void UTBAudioSubsystem::OnWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources)
 {
 	if (PlaybackWorld.Get() != World) return;
-	UAudioComponent* KeepMusic = MusicState == ETBMusicState::Results && MusicComponent.IsValid() && MusicComponent->IsPlaying()
-	    ? MusicComponent.Get() : nullptr;
+	UAudioComponent* KeepMusic = MusicToCarry();
 	StopOwnedAudio(KeepMusic);
 	ReleaseVoiceTracking(); // Voice components are owned/stopped by their talkers.
 	PlaybackWorld.Reset();
 	ToyActionMasks.Reset();
-	if (!KeepMusic) MusicState = ETBMusicState::None;
+	if (!KeepMusic || MusicState != ETBMusicState::Results) MusicState = ETBMusicState::None;
 	bSawPlaying = bResultCuePlayed = false;
+}
+
+// 移動の間も曲を止めない。曲が決まらないうち（つなぎのマップやGameStateの届く前）は鳴らし続け、
+// 決まったら同じ曲はそのまま、違う曲は切り替える。ワールドに属さない曲だけが、マップの読み直しをまたげる。
+UAudioComponent* UTBAudioSubsystem::MusicToCarry() const
+{
+	return MusicComponent.IsValid() && MusicComponent->IsPlaying() && !MusicComponent->GetWorld() ? MusicComponent.Get() : nullptr;
 }
 
 void UTBAudioSubsystem::StopOwnedAudio(UAudioComponent* KeepMusic)
@@ -119,14 +125,13 @@ void UTBAudioSubsystem::EnsurePlaybackWorld(UWorld* World)
 {
 	if (PlaybackWorld.Get() != World)
 	{
-		UAudioComponent* KeepMusic = MusicState == ETBMusicState::Results && MusicComponent.IsValid() && MusicComponent->IsPlaying()
-		    ? MusicComponent.Get() : nullptr;
+		UAudioComponent* KeepMusic = MusicToCarry();
 		StopOwnedAudio(KeepMusic);
 		ReleaseVoiceTracking();
 		PlaybackWorld = World;
 		LobbyCountedAt = -1;
 		ToyActionMasks.Reset();
-		if (!KeepMusic) MusicState = ETBMusicState::None;
+		if (!KeepMusic || MusicState != ETBMusicState::Results) MusicState = ETBMusicState::None;
 		bSawPlaying = bResultCuePlayed = false;
 		LastLobbyCount = LastRemainingSecond = -1;
 		bFirstLobbyTick = true;
@@ -254,8 +259,7 @@ UAudioComponent* UTBAudioSubsystem::CreateAudio(const FTBAudioClip& Clip, ETBAud
 		if (Count >= FMath::Clamp(Clip.MaxInstances, 1, 64)) return nullptr;
 	}
 	UObject* Outer = AttachTo && AttachTo->GetOwner() ? static_cast<UObject*>(AttachTo->GetOwner()) : static_cast<UObject*>(World);
-	const bool bPersistentMusic = Category == ETBAudioCategory::Music &&
-	    (MusicState == ETBMusicState::Results || MusicState == ETBMusicState::Lobby) && GEngine && GEngine->UseSound();
+	const bool bPersistentMusic = Category == ETBAudioCategory::Music && GEngine && GEngine->UseSound();
 	auto* Audio = bPersistentMusic
 	    ? UGameplayStatics::CreateSound2D(World, Clip.Sound.Get(), 1.f, 1.f, 0.f, nullptr, true, false)
 	    : NewObject<UAudioComponent>(Outer);
@@ -368,7 +372,7 @@ void UTBAudioSubsystem::ChangeMusic(ETBMusicState Next)
 	if (MusicState == Next) return;
 	// Results and lobby may deliberately share the same music. Keep playing it
 	// through the transition instead of restarting the song.
-	const FTBAudioClip* PreviousClip = MusicClips.Find(MusicState);
+	const FTBAudioClip* PreviousClip = MusicClips.Find(MusicTrack);
 	const FTBAudioClip* NextClip = MusicClips.Find(Next);
 	if (MusicComponent.IsValid() && MusicComponent->IsPlaying() && PreviousClip && NextClip &&
 	    !PreviousClip->Sound.IsNull() && PreviousClip->Sound.ToSoftObjectPath() == NextClip->Sound.ToSoftObjectPath() &&
@@ -393,6 +397,7 @@ void UTBAudioSubsystem::ChangeMusic(ETBMusicState Next)
 	{
 		auto* Audio = CreateAudio(*Clip, ETBAudioCategory::Music, ETBSoundEvent::UIClick, FVector::ZeroVector, nullptr, Next != ETBMusicState::Story);
 		MusicComponent = Audio;
+		MusicTrack = Next;
 		if (Audio) Audio->FadeIn(MusicFadeSeconds, 1.f);
 	}
 }
