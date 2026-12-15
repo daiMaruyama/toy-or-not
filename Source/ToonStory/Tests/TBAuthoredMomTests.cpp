@@ -10,6 +10,7 @@
 #include "Core/TBGameState.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBController.h"
+#include "Core/TBLobbySettings.h"
 #include "Data/TBRuleData.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/Engine.h"
@@ -25,10 +26,9 @@ bool FTBAuthoredMomTest::RunTest(const FString&)
 	UWorld* World = nullptr;
 	for (const auto& Context : GEngine->GetWorldContexts())
 		if (Context.WorldType == EWorldType::Game) World = Context.World();
-	if (!World || (!World->GetMapName().Contains(TEXT("TB_StylizedHouse")) &&
-	    !World->GetMapName().Contains(TEXT("TB_ToyWorldDemoExpanded"))))
+	if (!World || !TBLobbySettings::IsPlayableStageId(TBLobbySettings::StageIndex(World)))
 	{
-		AddError(TEXT("Run on an authored House or Demo stage")); return false;
+		AddError(TEXT("プレイ可能なステージで実行してください。")); return false;
 	}
 	auto* PC = Cast<ATBController>(World->GetFirstPlayerController());
 	auto* Human = PC ? PC->GetPawn<ATBCharacter>() : nullptr;

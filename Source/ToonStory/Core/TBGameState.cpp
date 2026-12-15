@@ -76,7 +76,10 @@ static void ConfigureFixtureFade(ALight& Fixture)
 		Light->AttenuationRadius <= 0.f || Fixture.GetAttachParentActor()) return;
 
 	constexpr float FadeCm = 250.f;
-	const float EndCm = FMath::Max(1000.f, Light->AttenuationRadius + 500.f);
+	// UE 5.8 の低・中画質では描画距離とフェード幅が共に半分になる。
+	// プレイ中に画質を変えても、照射半径に入る前にフェードを終える。
+	constexpr float MinDistanceScale = .5f;
+	const float EndCm = FMath::Max(1000.f, Light->AttenuationRadius / MinDistanceScale + FadeCm);
 	Light->SetMaxDistanceFadeRange(FadeCm);
 	Light->SetMaxDrawDistance(EndCm);
 }
@@ -86,10 +89,12 @@ void ATBGameState::ConfigureStageActors(ULevel* Level, UWorld* World)
 	if (!Level || World != GetWorld()) return;
 	const bool bRenderLights = World->GetNetMode() != NM_DedicatedServer;
 	if (bRenderLights) ATBRoomLighting::ApplyStageLightRanges(*Level);
+	const bool bFadeFixtures = bRenderLights && TBLobbySettings::IsPlayableStageId(TBLobbySettings::StageIndex(World)) &&
+	    UWorld::RemovePIEPrefix(Level->GetOutermost()->GetName()) != TEXT("/Game/Maps/TB_ToyBoxRoom");
 	const auto PropSelection = TBPushableProps::SelectionForLevel(*Level);
 	for (AActor* Actor : Level->Actors)
 	{
-		if (bRenderLights)
+		if (bFadeFixtures)
 		{
 			if (auto* Fixture = Cast<ALight>(Actor)) ConfigureFixtureFade(*Fixture);
 		}

@@ -4,6 +4,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "GamePlay/Items/TBMirror.h"
 #include "Core/TBController.h"
+#include "Core/TBLobbySettings.h"
 #include "Core/TBGameState.h"
 #include "Core/TBPlayerState.h"
 #include "Tests/TBTestMatch.h"
@@ -39,11 +40,13 @@ bool FTBMirrorCaptureTest::RunTest(const FString&)
 	const bool ModeTick=Mode->IsActorTickEnabled(); Mode->SetActorTickEnabled(false);
 	auto* PreviousView=PC->GetViewTarget();
 	ATBMirror* Mirror=nullptr;
-	const bool Authored=World->GetMapName().Contains(TEXT("TB_StylizedHouse"));
+	const bool Residential = TBLobbySettings::IsResidentialStage(TBLobbySettings::StageIndex(World));
+	const bool Authored = Residential || World->GetMapName().Contains(TEXT("TB_StylizedHouse"));
 	if(Authored) { if(TActorIterator<ATBMirror> It(World);It) Mirror=*It; }
 	else Mirror=World->SpawnActor<ATBMirror>(FVector(0,0,10000),FRotator::ZeroRotator);
 	if(!Mirror) { Mode->SetActorTickEnabled(ModeTick); Player->Team=OldTeam; PC->ClientPreparationRole(OldRound,OldTeam); return false; }
-	const FVector Eye=Authored ? FVector(260,-430,150) : FVector(220,15,10015);
+	const FVector Eye = Residential ? Mirror->GetActorLocation() + Mirror->GetActorForwardVector() * 95.f
+	    : (Authored ? FVector(260,-430,150) : FVector(220,15,10015));
 	auto* Camera=World->SpawnActor<ACameraActor>(Eye,(Mirror->GetActorLocation()-Eye).Rotation());
 	Camera->GetCameraComponent()->FieldOfView=65;
 	auto* Wall=World->SpawnActor<AStaticMeshActor>();
@@ -51,6 +54,7 @@ bool FTBMirrorCaptureTest::RunTest(const FString&)
 	Wall->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube")));
 	Wall->GetStaticMeshComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Wall->SetActorLocation((Eye+Mirror->GetActorLocation())*.5);
+	if (Residential) Wall->SetActorRotation(Mirror->GetActorRotation());
 	Wall->SetActorScale3D(FVector(.1,4,5)); Wall->SetActorHiddenInGame(true);
 	struct FMeasurement { int32 Phase=0,Frames=0; double Start=FPlatformTime::Seconds(),Capture=0; };
 	auto Measurement=MakeShared<FMeasurement>();
