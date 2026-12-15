@@ -22,7 +22,7 @@
 
 struct FTBGamepadEmoteCheck
 {
-	static void Run(FAutomationTestBase& Test, ATBHUD& HUD, ATBController& PC, ATBCharacter& Pawn)
+	static void Run(FAutomationTestBase& Test, ATBHUD& HUD, ATBCharacter& Pawn)
 	{
 		const float Hold = GetDefault<UTBInputSettings>()->EmoteHoldSeconds;
 		auto Frame = [&](float Seconds, float Y, bool Released)
@@ -31,7 +31,8 @@ struct FTBGamepadEmoteCheck
 			View.bHidden = true;
 			View.Emotes = {{TEXT(""), TEXT("手ふり"), false, false, TB::Keys::EmoteWave},
 			               {TEXT(""), TEXT("よろこび"), false, false, TB::Keys::EmoteCheer}};
-			HUD.UpdateGamepadEmotes(View, PC, &Pawn, Seconds, Y, Released);
+			HUD.GamepadEmotes.Update(Pawn, View.Emotes, Seconds, Y, Released);
+			HUD.ShowEmoteHints(View);
 			return View;
 		};
 		Frame(Hold * .5f, 0, false);
@@ -46,10 +47,10 @@ struct FTBGamepadEmoteCheck
 		Frame(0, 0, true);
 		Test.TestFalse(TEXT("取り消した候補を再生しない"), Pawn.GetEmoteSample(Sample));
 		Test.TestFalse(TEXT("長押しで折り畳んだガイドにも候補を出す"), Frame(Hold, 0, false).bHidden);
-		Test.TestTrue(TEXT("先頭の候補を選択"), HUD.SelectedEmote == 0);
+		Test.TestTrue(TEXT("先頭の候補を選択"), HUD.GamepadEmotes.Selection() == 0);
 		Frame(Hold, -1, false);
 		Frame(Hold, -1, false);
-		Test.TestTrue(TEXT("スティックを倒したままでも1候補だけ進む"), HUD.SelectedEmote == 1);
+		Test.TestTrue(TEXT("スティックを倒したままでも1候補だけ進む"), HUD.GamepadEmotes.Selection() == 1);
 		Frame(0, 0, true);
 		Test.TestTrue(TEXT("離したときに選んだエモートが始まる"), Pawn.GetEmoteSample(Sample) && Sample.Kind == ETBEmoteKind::Cheer);
 		Test.TestFalse(TEXT("再生後に候補を閉じる"), HUD.IsChoosingEmote());
@@ -140,7 +141,7 @@ bool FTBLobbyExplorationTest::RunTest(const FString&)
 	TestTrue(TEXT("Lobby movement changes the host position"), Pawn->GetActorLocation().X > Before.X + 1);
 	Movement->StopMovementImmediately(); Movement->SetMovementMode(MOVE_Walking);
 	TestTrue(TEXT("Unassigned lobby character supports emotes"), Pawn->CanRequestEmote());
-	FTBGamepadEmoteCheck::Run(*this, *HUD, *PC, *Pawn);
+	FTBGamepadEmoteCheck::Run(*this, *HUD, *Pawn);
 	TestTrue(TEXT("Lobby emote starts with no match countdown"), Pawn->RequestEmote(ETBEmoteKind::Wave));
 	FTBEmoteSample Sample;
 	TestTrue(TEXT("Lobby emote produces a presentation sample"), Pawn->GetEmoteSample(Sample));

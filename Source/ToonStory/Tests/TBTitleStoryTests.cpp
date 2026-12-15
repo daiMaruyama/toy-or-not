@@ -21,6 +21,8 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Input/TBGamepadInput.h"
+#include "Input/TBKeyLabels.h"
 #include "LevelSequence.h"
 #include "LevelSequenceActor.h"
 #include "LevelSequencePlayer.h"
@@ -527,6 +529,64 @@ bool FTBTitleToyEmoteTest::RunTest(const FString& Parameters)
 	return true;
 }
 // タイトルの選択肢は、カーソル・押下・押せない状態に合った層（WBP が持つ見た目）を出す。切り替えは Button の状態が変わったときだけ。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBTitleCursorTest, "ToonStory.Title.GamepadCursor",
+                                EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBTitleCursorTest::RunTest(const FString&)
+{
+	auto* PC = StoryTestController();
+	auto* Client = PC ? Cast<UTBGameViewportClient>(PC->GetWorld()->GetGameViewport()) : nullptr;
+	if (!Client || !FSlateApplication::IsInitialized()) return false;
+	auto& App = FSlateApplication::Get();
+	if (!App.GetPlatformCursor()) return false;
+	const bool bPad = TB::UsingGamepad();
+	ON_SCOPE_EXIT { TB::NoteInputDevice(bPad, INPUTDEVICEID_NONE); };
+	struct FCursorCheck : FTBGamepadInput
+	{
+		using FTBGamepadInput::FTBGamepadInput;
+		bool Stopped() const
+		{
+			return GetAnalogValues().IsZero() && GetAnalogValues(EAnalogStick::Right).IsZero() && CurrentSpeed.IsZero() && CurrentOffset.IsZero();
+		}
+		void StartMoving() { CurrentSpeed.X = 120; CurrentOffset.X = .5; }
+	} Input(Client);
+	for (FKey Key : {EKeys::Gamepad_LeftX, EKeys::Gamepad_RightY})
+		TestTrue(TEXT("左右のスティック入力を受け取る"), Input.HandleAnalogInputEvent(App, FAnalogInputEvent(Key, {}, 0, false, 0, 0, 1.f)));
+	TestFalse(TEXT("スティックを倒した状態"), Input.Stopped());
+	Input.StartMoving();
+	// 切断時と同じく軸のゼロ入力を送らず、パッド使用状態を解除する。
+	TB::NoteInputDevice(false, INPUTDEVICEID_NONE);
+	Input.Tick(.016f, App, App.GetPlatformCursor().ToSharedRef());
+	TestTrue(TEXT("移動、スクロール、慣性を残さない"), Input.Stopped());
+	return true;
+}
+
+static bool CheckTitleSelection(FAutomationTestBase& Test, UTBTitleMenu* Menu)
+{
+	using EFace = UTBTitleChoice::EFace;
+	// カーソルを別の選択肢に残したまま操作を切り替える。
+	auto* Host = Cast<UTBTitleChoice>(Menu->WidgetTree->FindWidget(TEXT("HostButton")));
+	auto* Find = Cast<UTBTitleChoice>(Menu->WidgetTree->FindWidget(TEXT("FindButton")));
+	if (!Host || !Find) return false;
+	auto& App = FSlateApplication::Get();
+	const bool bPad = TB::UsingGamepad();
+	ON_SCOPE_EXIT { TB::NoteInputDevice(bPad, INPUTDEVICEID_NONE); };
+	Host->GetButton()->SetKeyboardFocus();
+	const auto Other = StaticCastSharedPtr<SButton>(Find->GetButton()->GetCachedWidget());
+	if (!Other) return false;
+	Other->OnMouseEnter(Other->GetCachedGeometry(), FPointerEvent());
+	const FKeyEvent Down(EKeys::Gamepad_DPad_Down, FModifierKeysState(), 0, false, 0, 0);
+	App.ProcessKeyDownEvent(Down);
+	App.ProcessKeyUpEvent(Down);
+	Host->GetButton()->SetKeyboardFocus();
+	Test.TestTrue(TEXT("十字キーではフォーカス先だけを強調"), Host->GetFace() == EFace::Hover && Find->GetFace() == EFace::Normal);
+	const FVector2D Pos = App.GetCursorPos();
+	App.ProcessMouseMoveEvent(FPointerEvent(0, Pos, Pos - FVector2D(2, 0), {}, EKeys::Invalid, 0.f, FModifierKeysState()));
+	Other->OnMouseEnter(Other->GetCachedGeometry(), FPointerEvent());
+	Test.TestTrue(TEXT("マウスに戻すとカーソル下だけを強調"), Host->GetFace() == EFace::Normal && Find->GetFace() == EFace::Hover);
+	Other->OnMouseLeave(FPointerEvent());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBTitleChoiceFacesTest, "ToonStory.Title.ChoiceFaces",
                                  EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBTitleChoiceFacesTest::RunTest(const FString& Parameters)
@@ -604,7 +664,7 @@ bool FTBTitleChoiceFacesTest::RunTest(const FString& Parameters)
 		Choice->SetIsEnabled(true);
 		Check(EFace::Normal, TEXT("enabled again"));
 	}
-	return true;
+	return CheckTitleSelection(*this, Menu);
 }
 
 #endif

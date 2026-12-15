@@ -4,6 +4,8 @@
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
 #include "Data/TBTypes.h"
+#include "Input/TBGamepadEmotes.h"
+#include "UI/TBGuideRow.h"
 #include "TBHUD.generated.h"
 
 /** 同期された状態を読み取り、操作説明と進捗を画面に表示する。 */
@@ -15,6 +17,7 @@ public:
 	ATBHUD();
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void PostRender() override;
 	virtual void DrawHUD() override;
 	virtual void NotifyHitBoxClick(FName BoxName) override;
@@ -22,7 +25,7 @@ public:
 	bool IsStagePickerOpen() const { return bStagePickerOpen; }
 	// 設定・参加者一覧・オプションを開いている間は、チャットを出さない。
 	bool IsChatBlocked() const;
-	bool IsChoosingEmote() const { return SelectedEmote != INDEX_NONE; }
+	bool IsChoosingEmote() const { return GamepadEmotes.Selection() != INDEX_NONE; }
 	bool HandleGamepadShortcut(const FKey& Key);
 	void FocusMenu(bool bLobby);
 	bool DismissConfirmation();
@@ -140,12 +143,11 @@ private:
 	bool bGuidesWidgetFailed = false;
 	TWeakObjectPtr<class ATBEscapeExit> EscapeGuideExit;
 	// 操作ガイド。ロビーと試合で WBP（見た目と位置）が違うので、別々に持つ。行は表（DT_HudGuide）から選ぶ。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
-	int32 SelectedEmote = INDEX_NONE;
-	bool bEmoteCanceled = false;
-	bool bEmoteStickTilted = false;
-	void UpdateGamepadEmotes(struct FTBGuideView& View, class ATBController& Controller, class ATBCharacter* Character,
-	                         float HeldSeconds, float StickY, bool bReleased);
-	void DrawControls(const class ATBGameState& MatchState, class ATBController& Controller);
+	FTBGamepadEmotes GamepadEmotes;
+	TOptional<FTBGuideView> ControlsView;
+	void PrepareControls(const class ATBGameState& MatchState, class ATBController& Controller);
+	void ShowEmoteHints(FTBGuideView& View) const;
+	void DrawControls(bool bLobby = false);
 	class UTBHudControls* EnsureControlsWidget(bool bLobby);
 	UPROPERTY(Transient)
 	TObjectPtr<class UTBHudControls> ControlsWidget;

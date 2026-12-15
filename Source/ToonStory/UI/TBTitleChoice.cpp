@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Mochilist. All Rights Reserved.
 
 #include "UI/TBTitleChoice.h"
+#include "UI/TBGameViewportClient.h"
+#include "Engine/World.h"
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
 
@@ -14,6 +16,8 @@ void UTBTitleChoice::NativeOnInitialized()
 	Button->OnUnhovered.AddDynamic(this, &ThisClass::ButtonStateChanged);
 	Button->OnPressed.AddDynamic(this, &ThisClass::ButtonStateChanged);
 	Button->OnReleased.AddDynamic(this, &ThisClass::ButtonStateChanged);
+	if (auto* Client = GetWorld() ? Cast<UTBGameViewportClient>(GetWorld()->GetGameViewport()) : nullptr)
+		Client->OnMenuFocusModeChanged().AddUObject(this, &ThisClass::ShowFace);
 	ShowFace();
 }
 
@@ -64,8 +68,9 @@ void UTBTitleChoice::NativeOnRemovedFromFocusPath(const FFocusEvent& Event)
 
 void UTBTitleChoice::ShowFace()
 {
-	// Slate のボタンと同じ優先順位: 押せない、押している、カーソルが乗っている、の順。
-	Face = !Button->GetIsEnabled() ? EFace::Disabled : Button->IsPressed() ? EFace::Pressed : (bFocused || Button->IsHovered()) ? EFace::Hover : EFace::Normal;
+	const auto* Client = GetWorld() ? Cast<UTBGameViewportClient>(GetWorld()->GetGameViewport()) : nullptr;
+	const bool bSelected = Client && Client->ShowsMenuFocus() ? bFocused : Button->IsHovered();
+	Face = !Button->GetIsEnabled() ? EFace::Disabled : Button->IsPressed() ? EFace::Pressed : bSelected ? EFace::Hover : EFace::Normal;
 	auto Show = [this](UWidget* Back, UWidget* Layer, EFace Which)
 	{
 		const ESlateVisibility Visibility = Face == Which ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;

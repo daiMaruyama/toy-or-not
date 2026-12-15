@@ -3,7 +3,6 @@
 #include "TBHUD.h"
 #include "UI/TBTitleChoice.h"
 #include "Components/Button.h"
-#include "Input/TBInputSettings.h"
 #include "Input/TBKeyLabels.h"
 #include "Data/TBCinematicShots.h"
 #include "Data/TBPresentationData.h"
@@ -162,17 +161,8 @@ bool ATBHUD::DismissConfirmation()
 
 bool ATBHUD::HandleGamepadShortcut(const FKey& Key)
 {
-	// 0 キーの隠しダンス。候補を開いた間だけ受け取り、手放す・挑発には渡さない。
-	const bool bSecretDance = IsChoosingEmote() && Key == EKeys::Gamepad_FaceButton_Top;
-	if (!bSecretDance && Key != EKeys::Gamepad_FaceButton_Right) return false;
-	if (IsChoosingEmote())
-	{
-		SelectedEmote = INDEX_NONE;
-		bEmoteCanceled = true;
-		if (bSecretDance)
-			if (auto* Pawn = Cast<ATBCharacter>(GetOwningPawn())) Pawn->RequestEmote(ETBEmoteKind::WildDance);
-		return true;
-	}
+	if (GamepadEmotes.HandleShortcut(Key, Cast<ATBCharacter>(GetOwningPawn()))) return true;
+	if (Key != EKeys::Gamepad_FaceButton_Right) return false;
 	if (Options.IsValid() && Options->IsInViewport()) return false;
 	auto* PC = Cast<ATBController>(GetOwningPlayerController());
 	if (!PC || (!IsChatBlocked() && !IsStagePickerOpen() && !PC->IsLeaveMenuOpen())) return false;
@@ -239,7 +229,6 @@ void ATBHUD::PostRender()
 	if (LobbyWidget && !bLobbyWanted) LobbyWidget->Hide();
 	if (StagePickerWidget && !bStagePickerWanted) StagePickerWidget->Hide();
 	if (GuidesWidget && !bGuidesWanted) GuidesWidget->Hide();
-	if (!bControlsWanted && !bLobbyControlsWanted) SelectedEmote = INDEX_NONE;
 	if (ControlsWidget && !bControlsWanted) ControlsWidget->Hide();
 	if (LobbyControlsWidget && !bLobbyControlsWanted) LobbyControlsWidget->Hide();
 	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
@@ -366,7 +355,7 @@ void ATBHUD::DrawHUD()
 	{
 		DrawLobby();
 		// ステージ設定の画面を開いている間は、ガイドを出さない。
-		if (!bLobbySettingsOpen && !bStagePickerOpen) DrawControls(*State, *PC);
+		if (!bLobbySettingsOpen && !bStagePickerOpen) DrawControls(true);
 		return;
 	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted)
@@ -376,12 +365,12 @@ void ATBHUD::DrawHUD()
 		else
 			DrawResults(*State);
 		// 結果の札が出ているときだけ。
-		if (bResultsWanted) DrawControls(*State, *PC);
+		if (bResultsWanted) DrawControls();
 	}
 	else
 	{
 		DrawMatch(*State, *PC);
-		DrawControls(*State, *PC);
+		DrawControls();
 		if (PC->IsLeaveMenuOpen()) DrawPause();
 	}
 }
@@ -458,8 +447,26 @@ void ATBHUD::NotifyHitBoxBeginCursorOver(FName BoxName)
         if (auto* Audio = PC->GetGameInstance()->GetSubsystem<UTBAudioSubsystem>()) Audio->PlaySoundEvent(ETBSoundEvent::UIHover);
 }
 
-// 今の場面と状態の札を集めて、WBP_HudControls に渡す。どの行を出すかは表（DT_HudGuide）が決める。
-void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Controller)
+// 入力の更新は描画回数に依存させない。候補の順序は表示と同じ表から一度だけ作る。
+void ATBHUD::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	ControlsView.Reset();
+	const auto* State = TB::GS(GetWorld());
+	auto* PC = Cast<ATBController>(GetOwningPlayerController());
+	if (PC && State && GuideTable && bShowHUD && !bShowDebugInfo && !UTBGameViewportClient::IsUIHidden(GetWorld()) &&
+	    !PC->IsShowingEntranceApproach() && !State->IsIgniting() && !IsStagePickerOpen() && !IsChatBlocked())
+		PrepareControls(*State, *PC);
+	if (!ControlsView || !TB::UsingGamepad())
+	{
+		GamepadEmotes = {};
+		return;
+	}
+	GamepadEmotes.Tick(*PC, ControlsView->Emotes);
+	ShowEmoteHints(*ControlsView);
+}
+
+void ATBHUD::PrepareControls(const ATBGameState& MatchState, ATBController& Controller)
 {
 	FTBGuideContext Context;
 	const auto* Player = Controller.GetPlayerState<ATBPlayerState>();
@@ -503,67 +510,32 @@ void ATBHUD::DrawControls(const ATBGameState& MatchState, ATBController& Control
 	if (!Context.bOpenMic && !Context.bMicMuted) Context.States.AddTag(TB::Guide::Tags::PushToTalk);
 	Context.bHidden = Settings && Settings->IsGuideHidden();
 
-	// 表の読み込みが終わるまで（または表が無いとき）は出さない。
-	if (!GuideTable) return;
-	const bool bLobby = Context.Scene == ETBGuideScene::Lobby;
+	ControlsView = TB::Guide::Build(GuideTable, &Controller, Context);
+}
+
+void ATBHUD::DrawControls(bool bLobby)
+{
+	if (!ControlsView) return;
 	if (UTBHudControls* Controls = EnsureControlsWidget(bLobby))
 	{
-		auto View = TB::Guide::Build(GuideTable, &Controller, Context);
-		if (TB::UsingGamepad())
-		{
-			const FKey Hold = EKeys::Gamepad_DPad_Up;
-			UpdateGamepadEmotes(View, Controller, Character, Controller.GetInputKeyTimeDown(Hold),
-			                    Controller.GetInputAnalogKeyState(EKeys::Gamepad_RightY), Controller.WasInputKeyJustReleased(Hold));
-		}
-		else { SelectedEmote = INDEX_NONE; bEmoteCanceled = false; }
-		Controls->Show(View);
+		Controls->Show(*ControlsView);
 		(bLobby ? bLobbyControlsWanted : bControlsWanted) = true;
 	}
 }
 
-void ATBHUD::UpdateGamepadEmotes(FTBGuideView& View, ATBController& Controller, ATBCharacter* Character,
-                                float HeldSeconds, float StickY, bool bReleased)
+void ATBHUD::ShowEmoteHints(FTBGuideView& View) const
 {
-	static const TMap<FName, ETBEmoteKind> Kinds = {{TB::Keys::EmoteWave, ETBEmoteKind::Wave}, {TB::Keys::EmoteCheer, ETBEmoteKind::Cheer},
-	    {TB::Keys::EmoteDance, ETBEmoteKind::Dance}, {TB::Keys::EmoteSurprise, ETBEmoteKind::Surprise}, {TB::Keys::EmoteHairDisappear, ETBEmoteKind::HairDisappear}};
-	View.Emotes.RemoveAll([Character](const FTBGuideLine& Line)
+	if (View.Emotes.IsEmpty()) return;
+	if (IsChoosingEmote())
 	{
-		const auto* Kind = Kinds.Find(Line.Action);
-		return !Character || !Kind || !Character->SupportsEmoteKind(*Kind);
-	});
-	if (View.Emotes.IsEmpty() || Controller.IsChatOpen() || Controller.IsLeaveMenuOpen() || IsChatBlocked() || !Character->CanRequestEmote())
-	{
-		SelectedEmote = INDEX_NONE;
-		View.Emotes.Reset();
-		return;
-	}
-	const FKey Hold = EKeys::Gamepad_DPad_Up;
-	if (HeldSeconds <= 0.f || bReleased) bEmoteCanceled = false;
-	if (!bEmoteCanceled && HeldSeconds >= FMath::Max(.1f, GetDefault<UTBInputSettings>()->EmoteHoldSeconds))
-	{
-		if (!View.Emotes.IsValidIndex(SelectedEmote))
-		{
-			SelectedEmote = 0;
-			bEmoteStickTilted = false;
-		}
-		if (!bEmoteStickTilted && FMath::Abs(StickY) > .6f)
-		{
-			const int32 Count = View.Emotes.Num();
-			SelectedEmote = (SelectedEmote + (StickY > 0 ? -1 : 1) + Count) % Count;
-			bEmoteStickTilted = true;
-		}
-		if (FMath::Abs(StickY) < .3f) bEmoteStickTilted = false;
 		View.bHidden = false;
-		View.Emotes[SelectedEmote].Key = TEXT(">");
+		View.Emotes[GamepadEmotes.Selection()].Key = TEXT(">");
 		View.Emotes.Add({TB::FormatKey(EKeys::Gamepad_FaceButton_Right), TBText::GetLanguage() == TEXT("en") ? TEXT("Cancel") : TEXT("取り消す")});
 		View.Emotes.Add({TEXT("RS ↑↓"), TBText::GetLanguage() == TEXT("en") ? TEXT("Choose, then release ↑") : TEXT("選んで十字キー↑を離す")});
 		return;
 	}
-	if (View.Emotes.IsValidIndex(SelectedEmote) && bReleased)
-		Character->RequestEmote(Kinds.FindChecked(View.Emotes[SelectedEmote].Action));
-	SelectedEmote = INDEX_NONE;
 	View.Emotes.Reset();
-	View.Emotes.Add({TB::FormatKey(Hold), TBText::String(TEXT("Guide.Emote")), true});
+	View.Emotes.Add({TB::FormatKey(EKeys::Gamepad_DPad_Up), TBText::String(TEXT("Guide.Emote")), true});
 }
 
 bool ATBHUD::HasInteractionTarget(ATBCharacter& Character)

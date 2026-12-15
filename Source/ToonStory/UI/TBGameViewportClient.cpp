@@ -2,16 +2,11 @@
 
 #include "UI/TBGameViewportClient.h"
 #include "Core/TBController.h"
-#include "Core/TBGameState.h"
-#include "Core/TBGameUserSettings.h"
 #include "Input/TBKeyLabels.h"
-#include "UI/TBHUD.h"
 #include "Engine/World.h"
 #include "EngineGlobals.h"
 #include "HAL/IConsoleManager.h"
-#include "Framework/Application/AnalogCursor.h"
-#include "Slate/SObjectWidget.h"
-#include "UI/TBOptionsMenu.h"
+#include "Input/TBGamepadInput.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Layout/WidgetPath.h"
 #include "Slate/SGameLayerManager.h"
@@ -60,160 +55,13 @@ namespace
 	    {
 		    GameScreenMessages.Apply(ShowGameEngineWarnings != 0);
 	    }));
+}
 
-	class FTBUIShortcut : public FAnalogCursor
-	{
-	public:
-		explicit FTBUIShortcut(UTBGameViewportClient* InViewport) : Viewport(InViewport) {}
-		virtual void Tick(float Delta, FSlateApplication& App, TSharedRef<ICursor> Cursor) override
-		{
-			auto* PC = Player(App);
-			if (!PC || !PC->bShowMouseCursor || PC->IsMoveInputIgnored() || !TB::UsingGamepad()) bLobbyPointer = false;
-			if (!CanPoint(App))
-			{
-				ClearAnalogValues();
-				CurrentSpeed = FVector2D::ZeroVector;
-				bUseCursorClick = false;
-				return;
-			}
-			if (!bUseCursorClick && TB::UsingGamepad())
-				if (auto* HUD = Cast<ATBHUD>(PC->GetHUD())) HUD->FocusMenu(bLobbyPointer);
-			TGuardValue<bool> Guard(bSynthetic, true);
-			FAnalogCursor::Tick(Delta, App, Cursor);
-			// カーソル下のスクロール欄へ、右スティックの傾きに合わせてホイール入力を渡す。
-			const float Scroll = -GetAnalogValues(EAnalogStick::Right).Y;
-			if (FMath::Abs(Scroll) > FMath::Max(.12f, DeadZone)) App.OnMouseWheel(Scroll * 12.f * Delta);
-		}
-		virtual bool HandleMouseWheelOrGestureEvent(FSlateApplication& App, const FPointerEvent& Event, const FPointerEvent*) override
-		{
-			return HandleMouseButtonDownEvent(App, Event);
-		}
-		virtual bool HandleMouseMoveEvent(FSlateApplication& App, const FPointerEvent& Event) override
-		{
-			if (!Event.GetCursorDelta().IsNearlyZero()) HandleMouseButtonDownEvent(App, Event);
-			return false;
-		}
-		virtual bool HandleMouseButtonDownEvent(FSlateApplication& App, const FPointerEvent& Event) override
-		{
-			if (!bSynthetic && Player(App))
-			{
-				TB::NoteInputDevice(false, Event.GetInputDeviceId());
-				bUseCursorClick = false;
-			}
-			return false;
-		}
-		virtual bool HandleAnalogInputEvent(FSlateApplication& App, const FAnalogInputEvent& Event) override
-		{
-			if (!Event.GetKey().IsGamepadKey() || !Player(App) || !IsRelevantInput(Event)) return false;
-			const auto* Settings = UTBGameUserSettings::Get();
-			const float Threshold = Settings ? Settings->GetStickDeadZone() : .25f;
-			const bool bTilt = FMath::Abs(Event.GetAnalogValue()) > FMath::Max(.12f, Threshold);
-			if (bTilt) TB::NoteInputDevice(true, Event.GetInputDeviceId());
-			if (!CanPoint(App)) return false;
-			if (Event.GetKey() == EKeys::Gamepad_RightY) return FAnalogCursor::HandleAnalogInputEvent(App, Event);
-			if (Event.GetKey() != EKeys::Gamepad_LeftX && Event.GetKey() != EKeys::Gamepad_LeftY) return false;
-			SetDeadZone(Threshold);
-			if (bTilt) bUseCursorClick = true;
-			return FAnalogCursor::HandleAnalogInputEvent(App, Event);
-		}
-		virtual bool HandleKeyUpEvent(FSlateApplication& App, const FKeyEvent& Event) override
-		{
-			if (!IsRelevantInput(Event)) return false;
-			if (Event.GetKey() != EKeys::Virtual_Gamepad_Accept.GetVirtualKey())
-				return Event.GetKey().IsGamepadKey() && CanPoint(App) && FAnalogCursor::HandleKeyUpEvent(App, Event);
-			if (!bClickHeld) return false;
-			bClickHeld = false;
-			TGuardValue<bool> Guard(bSynthetic, true);
-			return FAnalogCursor::HandleKeyUpEvent(App, Event);
-		}
-		virtual bool HandleKeyDownEvent(FSlateApplication& App, const FKeyEvent& Event) override
-		{
-			auto* PC = Player(App);
-			if (!PC || !IsRelevantInput(Event)) return false;
-			const FKey Key = Event.GetKey();
-			if (!Event.IsRepeat()) TB::NoteInputDevice(Key.IsGamepadKey(), Event.GetInputDeviceId());
-			if (Key == EKeys::F9)
-			{
-				if (!Event.IsRepeat()) Viewport->ToggleUI();
-				return true;
-			}
-			if (!Key.IsGamepadKey()) return false;
-			auto* HUD = Cast<ATBHUD>(PC->GetHUD());
-			auto* Controller = Cast<ATBController>(PC);
-			if (HUD && HUD->IsChatBlocked()) bLobbyPointer = false;
-			if (Controller && Controller->IsChatOpen()) return false;
-			const bool bBack = Key == EKeys::Gamepad_FaceButton_Right;
-			const bool bMenu = Key == EKeys::Gamepad_Special_Right;
-			if (Event.IsRepeat() && (bBack || bMenu || Key == EKeys::Gamepad_Special_Left)) return true;
-			if (Controller && Key == EKeys::Gamepad_Special_Left && Controller->CanUseChat())
-			{
-				bLobbyPointer = false;
-				Controller->OpenChat();
-				return true;
-			}
-			if (Key == EKeys::Gamepad_DPad_Left && Controller && Controller->IsSpectatingResults() && !PC->IsMoveInputIgnored() && HUD && !HUD->IsChatBlocked())
-			{
-				if (!Event.IsRepeat()) Controller->ViewNextResultPlayer(true);
-				return true;
-			}
-			if (HUD && !Event.IsRepeat() && HUD->HandleGamepadShortcut(Key)) return true;
-			if (bLobbyPointer && (bBack || bMenu))
-			{
-				bLobbyPointer = false;
-				App.SetAllUserFocusToGameViewport();
-				return true;
-			}
-			// ロビーでは＋で画面上のボタンへ移り、試合中は既存のメニュー入力に渡す。
-			if (bMenu && HUD && PC->bShowMouseCursor && !PC->IsMoveInputIgnored() && !HUD->IsChatBlocked())
-			{
-				const auto* State = PC->GetWorld()->GetGameState<ATBGameState>();
-				if (!State || State->Phase != ETBPhase::Lobby) return false;
-				bLobbyPointer = true;
-				bUseCursorClick = false;
-				HUD->FocusMenu(true);
-				return true;
-			}
-			if (!CanPoint(App)) return false;
-			if (Key == EKeys::Gamepad_DPad_Up || Key == EKeys::Gamepad_DPad_Down || Key == EKeys::Gamepad_DPad_Left || Key == EKeys::Gamepad_DPad_Right)
-			{
-				bUseCursorClick = false;
-				if (HUD) HUD->FocusMenu(bLobbyPointer);
-				// ロビー画面がまだ組み上がっていない間、方向入力を準備・開始に流さない。
-				if (bLobbyPointer && !Viewport->GetGameViewportWidget()->HasFocusedDescendants()) return true;
-			}
-			if (Key != EKeys::Virtual_Gamepad_Accept.GetVirtualKey()) return FAnalogCursor::HandleKeyDownEvent(App, Event);
-			if (!bUseCursorClick) return false;
-			if (!Event.IsRepeat()) bClickHeld = true;
-			TGuardValue<bool> Guard(bSynthetic, true);
-			return FAnalogCursor::HandleKeyDownEvent(App, Event);
-		}
-	private:
-		APlayerController* Player(FSlateApplication& App) const
-		{
-			const auto* Client = Viewport.Get();
-			const auto Widget = Client ? Client->GetGameViewportWidget() : nullptr;
-			if (!App.IsActive() || !Widget || (!Widget->HasKeyboardFocus() && !Widget->HasFocusedDescendants())) return nullptr;
-			return Client->GetWorld() ? Client->GetWorld()->GetFirstPlayerController() : nullptr;
-		}
-		bool CanPoint(FSlateApplication& App) const
-		{
-			const auto* PC = Player(App);
-			if (!PC || !PC->bShowMouseCursor) return false;
-			if (const auto* Controller = Cast<ATBController>(PC); Controller && Controller->IsChatOpen()) return false;
-			const auto Focus = App.GetUserFocusedWidget(GetOwnerUserIndex());
-			if (Focus && Focus->GetType() == TEXT("SObjectWidget"))
-			{
-				const auto* Menu = Cast<UTBOptionsMenu>(StaticCastSharedPtr<SObjectWidget>(Focus)->GetWidgetObject());
-				if (Menu && Menu->IsCapturing()) return false;
-			}
-			return !PC->IsA<ATBController>() || PC->IsMoveInputIgnored() || bLobbyPointer;
-		}
-		bool bSynthetic = false;
-		bool bUseCursorClick = false;
-		bool bClickHeld = false;
-		bool bLobbyPointer = false;
-		TWeakObjectPtr<UTBGameViewportClient> Viewport;
-	};
+void UTBGameViewportClient::SetShowMenuFocus(bool bShow)
+{
+	if (bShowMenuFocus == bShow) return;
+	bShowMenuFocus = bShow;
+	MenuFocusModeChanged.Broadcast();
 }
 
 void UTBGameViewportClient::Init(FWorldContext& WorldContext, UGameInstance* OwningGameInstance, bool bCreateNewAudioDevice)
@@ -227,7 +75,7 @@ void UTBGameViewportClient::Init(FWorldContext& WorldContext, UGameInstance* Own
 	if (FSlateApplication::IsInitialized())
 	{
 		TB::EnableSteamLabels(true);
-		UIShortcut = MakeShared<FTBUIShortcut>(this);
+		UIShortcut = MakeShared<FTBGamepadInput>(this);
 		FSlateApplication::Get().RegisterInputPreProcessor(UIShortcut, 0);
 	}
 }
