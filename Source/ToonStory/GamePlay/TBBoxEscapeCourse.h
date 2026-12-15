@@ -18,6 +18,8 @@ class TOONSTORY_API ATBBoxEscapeCourse : public AActor
 {
 	GENERATED_BODY()
 public:
+	static constexpr const TCHAR* SharedRoomPackage = TEXT("/Game/Maps/TB_ToyBoxRoom");
+
 	ATBBoxEscapeCourse();
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -34,7 +36,7 @@ public:
 	UPROPERTY(EditInstanceOnly, Category = "Course")
 	FName FinalSupportTag = TEXT("TBBoxEscapeFinalSupport");
 	UPROPERTY(EditInstanceOnly, Category = "Course")
-	FName FinalSupportLevelPackage = TEXT("/Game/Maps/TB_ToyBoxRoom");
+	FName FinalSupportLevelPackage = SharedRoomPackage;
 	UPROPERTY(EditInstanceOnly, Category = "Course", meta = (ClampMin = "1", ClampMax = "2"))
 	int32 ExpectedFinalSupportCount = 2;
 	UPROPERTY(EditInstanceOnly, Category = "Course", meta = (ClampMin = "0", ClampMax = "5"))
