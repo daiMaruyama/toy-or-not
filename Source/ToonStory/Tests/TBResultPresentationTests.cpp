@@ -193,7 +193,7 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 		TestTrue(TEXT("Rematch restores the placed car scale"), Vehicle->GetActorScale3D().Equals(PlacedScale));
 		Vehicle->Destroy();
 		Exit->Destroy();
-		Mode->ClearResultPresentation();
+		Mode->Results.Clear(Mode->GetWorld());
 		State->bEscapePhase = false;
 		State->bVehicleEscapeResult = false;
 		State->EscapedPlayers.Reset();
@@ -273,13 +273,13 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGardenDrive::GateCoverSeconds * .5f;
 	PC->UpdateResultView();
 	const FVector IndoorEye = PC->GetViewTarget()->GetActorLocation();
-	TestTrue(TEXT("The indoor framing holds while the gate darkens"), PC->bResultFade &&
+	TestTrue(TEXT("The indoor framing holds while the gate darkens"), PC->ResultView.IsFading() &&
 	    FVector::Dist(IndoorEye, Garden->CameraPose(0.f).GetLocation()) > 1000.);
 	State->ResultGarden = nullptr;
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - MidDrive;
 	PC->UpdateResultView();
 	TestTrue(TEXT("Missing garden stream keeps the covered view indoors"),
-	    PC->GetViewTarget()->GetActorLocation().Equals(IndoorEye) && PC->bResultFade);
+	    PC->GetViewTarget()->GetActorLocation().Equals(IndoorEye) && PC->ResultView.IsFading());
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGardenDrive::ParkTime;
 	PC->UpdateResultView();
 	TestTrue(TEXT("Missing garden stream keeps the parked view indoors"),
@@ -290,8 +290,8 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	const auto* Shot = Cast<ACameraActor>(PC->GetViewTarget());
 	TestTrue(TEXT("Garden camera follows the road"), Shot && Garden->IsStageVisible() && Shot->GetActorLocation().Equals(Garden->CameraPose(2.).GetLocation(), 1.));
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGardenDrive::ParkTime;
-	Mode->PlaceResults();
-	Mode->DismountGardenPassengers();
+	Mode->Results.PlaceWinners(Mode->GetWorld());
+	Mode->Results.DismountGardenPassengers(Mode->GetWorld());
 	TestNull(TEXT("Escaped toy leaves the car"), Toy->EscapeVehicle.Get());
 	TestTrue(TEXT("The hop starts at the car before crossing to the sidewalk"), FVector::Dist2D(Toy->GetActorLocation(), Park.GetLocation()) < 12.);
 	TestTrue(TEXT("The hop carries the toy toward their landing mark"),
@@ -317,7 +317,7 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	PC->EndResultPresentation();
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - MidDrive;
 	PC->UpdateResultView();
-	TestTrue(TEXT("Pending scenery keeps the last view covered during the drive"), PC->bResultFade &&
+	TestTrue(TEXT("Pending scenery keeps the last view covered during the drive"), PC->ResultView.IsFading() &&
 	    !PC->GetViewTarget()->GetActorTransform().Equals(IndoorResultShot));
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - ATBGardenDrive::FreeTime;
 	PC->UpdateResultView();
@@ -382,15 +382,15 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	TestTrue(TEXT("Human also gets free time"), !Toy->IsMovementLocked() && !PC->IsSpectatingResults());
 
 	// ロビーに戻ると演出は残らない。
-	Mode->ClearResultPresentation();
+	Mode->Results.Clear(Mode->GetWorld());
 	TestEqual(TEXT("Cleared style"), State->ResultStyle, ETBResultStyle::None);
 	auto* Walk = UGameplayStatics::GetStreamingLevel(World, TEXT("TB_GardenExit_Instance"));
 	if (!TestNotNull(TEXT("Walk prepared for this round"), Walk)) return false;
 	Mode->ResetStageInteractions();
-	TestTrue(TEXT("Lobby reset releases the walk"), !Mode->GardenStage.IsValid() && Walk->GetIsRequestingUnloadAndRemoval());
-	Mode->PrepareGarden(Exit);
-	TestTrue(TEXT("A rematch can reclaim a walk still unloading"), Mode->GardenStage.IsValid() &&
-	    Mode->GardenStage->HasStage() && !Walk->GetIsRequestingUnloadAndRemoval());
+	TestTrue(TEXT("Lobby reset releases the walk"), !IsValid(Mode->Results.GetGarden()) && Walk->GetIsRequestingUnloadAndRemoval());
+	Mode->Results.PrepareGarden(Mode->GetWorld(), Exit);
+	TestTrue(TEXT("A rematch can reclaim a walk still unloading"), IsValid(Mode->Results.GetGarden()) &&
+	    Mode->Results.GetGarden()->HasStage() && !Walk->GetIsRequestingUnloadAndRemoval());
 	Mode->ResetStageInteractions();
 	return true;
 }

@@ -94,11 +94,9 @@ void ATBCharacter::UpdateFirstPersonHands(FMinimalViewInfo& View, float DeltaTim
 	const auto* PC = Cast<APlayerController>(GetController());
 	const auto* Info = TBPS();
 	const auto* Match = TB::GS(GetWorld());
-	const bool bCarryTransition = CarryBlendStarted >= 0 &&
-	    GetWorld()->GetTimeSeconds() - CarryBlendStarted < CarryBlendDuration;
 	if (!PC || !PC->IsLocalPlayerController() || PC->GetPawn() != this || !Info || !Match ||
 	    Match->Phase != ETBPhase::Playing || Match->IsIgniting() || Match->bTravelPending ||
-	    Carrier || bCarryView || bCarryTransition ||
+	    Carrier || IsCarryViewActive() || CharacterCamera.IsBlendingCarryView() ||
 	    (Info->Team == ETBTeam::Toy && Info->ToyState != ETBToyState::Free))
 	{
 		HideFirstPersonHands();
@@ -227,7 +225,7 @@ void ATBCharacter::AnimateFirstPersonHands(FMinimalViewInfo& View, float DeltaTi
 		{
 			const float Swing = bIsCrouched ? .55f * HandTuning.WalkSwing : FMath::Lerp(HandTuning.WalkSwing, HandTuning.SprintSwing, Motion.Run);
 			Position += FVector(Step * 1.8f * Swing * Forward, Side * HandTuning.HandSpread - Strafe, -2.2f + .65f * Bob + Step * .65f * Swing);
-			Position.Z += 1.4f * Air - 2.6f * Motion.Landing - (bIsCrouched ? 1.2f : 0.f) - 2.f * GazeZoom;
+			Position.Z += 1.4f * Air - 2.6f * Motion.Landing - (bIsCrouched ? 1.2f : 0.f) - 2.f * GetGazeZoom();
 			Rotation += FRotator(3.f * Step * Swing + 3.f * Air - 4.f * Motion.Landing, -2.f * Strafe, Side * Motion.Run * 4.f);
 			if (HasCarriedToy() || StoreStarted >= 0)
 			{

@@ -568,7 +568,7 @@ bool FTBEmoteTest::RunTest(const FString&)
 	// Synchronous pose/state test: payload delivery and elapsed time are injected, never reported as network/input proof.
 	auto Start = [&](ETBEmoteKind Kind)
 	{
-		Source->CancelEmote(); Source->Emote.NextAllowedAt = 0; Source->LastEmoteCancelFrame = MAX_uint64;
+		Source->CancelEmote(); Source->Emote.NextAllowedAt = 0; Source->Emotes.LastEmoteCancelFrame = MAX_uint64;
 		Source->GetCharacterMovement()->Velocity = FVector::ZeroVector; Source->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 		Source->UpdateHumanLook();
 		return TestTrue(TEXT("Eligible authority accepts a fresh emote"), Source->TryEmote(Kind));
@@ -653,7 +653,7 @@ bool FTBEmoteTest::RunTest(const FString&)
 		if (Part->GetFName() == TEXT("Hair"))
 			TestTrue(TEXT("Appearance replacement restores the new hair and its reflection support"),
 			    !Part->bHiddenInGame && Part->bCastHiddenShadow);
-	TestTrue(TEXT("Appearance replacement releases saved groom state"), Proxy->EmoteHairVisibility.IsEmpty());
+	TestTrue(TEXT("Appearance replacement releases saved groom state"), Proxy->Emotes.EmoteHairVisibility.IsEmpty());
 	// Lobby avatars use the human appearance before a match assigns a team.
 	State->Phase = ETBPhase::Lobby; Player->Team = ETBTeam::None;
 	Source->ApplyState(); Proxy->ApplyState(); Stand(Source); Stand(Proxy);
@@ -686,7 +686,7 @@ bool FTBEmoteTest::RunTest(const FString&)
 	TestFalse(TEXT("A pending crouch immediately suppresses the emote pose"), Source->GetEmoteSample(Sample));
 	Move->Crouch(false);
 	TestTrue(TEXT("The character crouches and cancels the dance"), Source->bIsCrouched && !Source->Emote.bActive);
-	Source->Emote.NextAllowedAt = 0; Source->LastEmoteCancelFrame = MAX_uint64;
+	Source->Emote.NextAllowedAt = 0; Source->Emotes.LastEmoteCancelFrame = MAX_uint64;
 	TestFalse(TEXT("A crouched character cannot start an emote"), Source->TryEmote(ETBEmoteKind::Wave));
 	Source->CrouchReleased(); Move->UnCrouch(false);
 	TestFalse(TEXT("Standing again does not resume the dance"), Source->Emote.bActive);
@@ -757,10 +757,10 @@ bool FTBEmoteTest::RunTest(const FString&)
 	auto* Carried = World->SpawnActor<ATBDummyToy>(); Fixtures.Add(Carried);
 	Start(ETBEmoteKind::Cheer); Source->CarriedDummy = Carried; Source->UpdateEmote();
 	TestFalse(TEXT("Starting to carry cancels an emote"), Source->Emote.bActive);
-	Source->LastEmoteCancelFrame = MAX_uint64; Source->Emote.NextAllowedAt = 0;
+	Source->Emotes.LastEmoteCancelFrame = MAX_uint64; Source->Emote.NextAllowedAt = 0;
 	TestFalse(TEXT("Carrying cannot start a new emote"), Source->TryEmote(ETBEmoteKind::Cheer)); Source->CarriedDummy = nullptr;
 	auto* HumanAsset = Source->GetMesh()->GetSkeletalMeshAsset();
-	Source->GetMesh()->SetSkeletalMesh(nullptr); Source->LastEmoteCancelFrame = MAX_uint64;
+	Source->GetMesh()->SetSkeletalMesh(nullptr); Source->Emotes.LastEmoteCancelFrame = MAX_uint64;
 	TestFalse(TEXT("Missing model is explicitly unsupported"), Source->SupportsEmotes());
 	TestFalse(TEXT("Unsupported presentation is not accepted as a silent emote success"), Source->TryEmote(ETBEmoteKind::Wave));
 	Source->GetMesh()->SetSkeletalMesh(HumanAsset);
@@ -912,7 +912,7 @@ bool FTBEmoteTest::RunTest(const FString&)
 	const FName Names[] = {TB::Keys::EmoteWave, TB::Keys::EmoteCheer, TB::Keys::EmoteDance, TB::Keys::EmoteSurprise, TB::Keys::EmoteHairDisappear};
 	auto ResetInputEmote = [&]()
 	{
-		Source->CancelEmote(); Source->Emote.NextAllowedAt = 0; Source->LastEmoteCancelFrame = MAX_uint64;
+		Source->CancelEmote(); Source->Emote.NextAllowedAt = 0; Source->Emotes.LastEmoteCancelFrame = MAX_uint64;
 	};
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Actions); ++Index)
 	{
@@ -950,7 +950,7 @@ bool FTBEmoteTest::RunTest(const FString&)
 			AddInfo(FString::Printf(TEXT("Emote input kind=%d eligible=%d request=%d crouched=%d wants=%d movement=%d cancelFrame=%llu frame=%llu hudStage=%d hudBlocked=%d"),
 			    int32(Kinds[Index]), Source->EmoteEligible(), Source->CanRequestEmote(), Source->bIsCrouched,
 			    Source->GetCharacterMovement()->bWantsToCrouch, int32(Source->GetCharacterMovement()->MovementMode),
-			    Source->LastEmoteCancelFrame, GFrameCounter, InputHUD && InputHUD->IsStagePickerOpen(), InputHUD && InputHUD->IsChatBlocked()));
+			    Source->Emotes.LastEmoteCancelFrame, GFrameCounter, InputHUD && InputHUD->IsStagePickerOpen(), InputHUD && InputHUD->IsChatBlocked()));
 			return false;
 		}
 		const uint32 AcceptedRevision = Source->Emote.Revision;

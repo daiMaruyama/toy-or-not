@@ -36,9 +36,6 @@
 #include "Data/TBCharacterData.h"
 #include "Data/TBRuleData.h"
 #include "Core/TBGameHelpers.h"
-#include "Core/TBLobbyArrivalGate.h"
-#include "Engine/AssetManager.h"
-#include "Engine/StreamableManager.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/ChildActorComponent.h"
@@ -51,7 +48,6 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/SpringArmComponent.h"
-#include "Kismet/KismetMathLibrary.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -274,80 +270,29 @@ void ATBCharacter::InvalidateHumanLook()
 	ForceNetUpdate();
 }
 
-namespace
-{
-	bool NewerEmoteRevision(uint32 A, uint32 B)
-	{
-		return A != 0 && (B == 0 || (A != B && uint32(A - B) <= uint32(MAX_int32)));
-	}
-}
-
 double ATBCharacter::EmoteDuration(ETBEmoteKind Kind)
 {
-	switch (Kind)
-	{
-	case ETBEmoteKind::Wave: return 1.6;
-	case ETBEmoteKind::Cheer: return 2.;
-	case ETBEmoteKind::Dance: return 3.;
-	case ETBEmoteKind::WildDance: return 6.;
-	case ETBEmoteKind::Surprise: return 2.4;
-	case ETBEmoteKind::HairDisappear: return 3.;
-	default: return 0;
-	}
-}
-
-int32 ATBCharacter::EmoteVisualIndex() const
-{
-	const auto* Toy = Cast<ATBToyCharacter>(this);
-	return TBPS() && TBPS()->Team == ETBTeam::Toy && Toy ? Toy->SelectedToyIndex : INDEX_NONE;
+	return FTBCharacterEmotes::EmoteDuration(Kind);
 }
 
 bool ATBCharacter::SupportsEmotes() const
 {
-	if (TBPS() && TBPS()->Team != ETBTeam::Toy) return TBToyPresentation::SupportsEmoteMesh(GetMesh()->GetSkeletalMeshAsset());
-	const auto* Toy = Cast<ATBToyCharacter>(this);
-	if (!Toy || !Toy->ToyCatalogue.IsValidIndex(Toy->SelectedToyIndex) ||
-	    !TBToyPresentation::SupportsEmoteClass(Toy->ToyCatalogue[Toy->SelectedToyIndex].Get())) return false;
-	if (GetNetMode() == NM_DedicatedServer) return true;
-	auto* Visual = Toy->ToyVisual->GetChildActor();
-	if (!IsValid(Visual)) return false;
-	if (Visual->IsA<ATBToyCarVisual>()) return true;
-	TInlineComponentArray<USkeletalMeshComponent*> Parts(Visual);
-	for (auto* Part : Parts)
-		if (!Part->LeaderPoseComponent.IsValid() && TBToyPresentation::SupportsEmoteMesh(Part->GetSkeletalMeshAsset())) return true;
-	return false;
+	return Emotes.SupportsEmotes();
 }
 
 bool ATBCharacter::EmoteGameplayEligible() const
 {
-	const auto* State = TB::GS(GetWorld());
-	const auto* Movement = GetCharacterMovement();
-	const auto* Player = TBPS();
-	const auto* OwnerController = GetController();
-	const double Now = State ? State->GetServerWorldTimeSeconds() : 0;
-	const bool Lobby = State && State->Phase == ETBPhase::Lobby && !State->bTravelPending;
-	const bool Playing = State && CanAct() && FMath::IsFinite(State->EndTime) && State->EndTime > Now;
-	const bool Results = State && IsCelebrating() && !State->bTravelPending;
-	if (!State || !IsValid(Player) || (!Lobby && !Playing && !Results) || IsMovementLocked() || IsActorBeingDestroyed() ||
-	    !State->PlayerArray.Contains(Player) || !FMath::IsFinite(Now) ||
-	    !Movement || bIsCrouched || Movement->bWantsToCrouch || !Movement->IsMovingOnGround() || GetVelocity().ContainsNaN() || GetVelocity().Size2D() > 2.f ||
-	    Carrier || HasCarriedToy() || bHoldingInteract || bRescuing || StoreStarted >= 0) return false;
-	if ((HasAuthority() || IsLocallyControlled()) && (!IsValid(OwnerController) || OwnerController->GetPawn() != this ||
-	    OwnerController->GetPlayerState<ATBPlayerState>() != Player)) return false;
-	return true;
+	return Emotes.EmoteGameplayEligible();
 }
 
 bool ATBCharacter::EmoteEligible() const
 {
-	return EmoteGameplayEligible() && SupportsEmotes();
+	return Emotes.EmoteEligible();
 }
 
 bool ATBCharacter::CanRequestEmote() const
 {
-	if (!IsLocallyControlled() || !EmoteEligible()) return false;
-	const auto* State = TB::GS(GetWorld());
-	return (HasAuthority() || (Emote.Player == TBPS() && Emote.Round == State->HidePreparation.Round &&
-	      Emote.Possession != 0 && Emote.Possession == HumanLook.Possession && !bEmoteRejected));
+	return Emotes.CanRequestEmote();
 }
 
 bool ATBCharacter::RequestEmote(ETBEmoteKind Kind)
@@ -361,12 +306,7 @@ bool ATBCharacter::RequestEmote(ETBEmoteKind Kind)
 
 bool ATBCharacter::SupportsEmoteKind(ETBEmoteKind Kind) const
 {
-	const auto* Player = TBPS();
-	const auto* State = TB::GS(GetWorld());
-	const bool HumanAppearance = Player && (Player->Team == ETBTeam::Human ||
-	    (Player->Team == ETBTeam::None && State && State->Phase == ETBPhase::Lobby));
-	return EmoteDuration(Kind) > 0 &&
-	    (Kind != ETBEmoteKind::HairDisappear || HumanAppearance);
+	return Emotes.SupportsEmoteKind(Kind);
 }
 
 void ATBCharacter::ServerEmote_Implementation(ETBEmoteKind Kind, uint32 ExpectedRound, uint32 ExpectedPossession)
@@ -378,144 +318,37 @@ void ATBCharacter::ServerEmote_Implementation(ETBEmoteKind Kind, uint32 Expected
 
 bool ATBCharacter::TryEmote(ETBEmoteKind Kind)
 {
-	if (!HasAuthority() || !SupportsEmoteKind(Kind)) return false;
-	UpdateEmote(); // Cancellation always precedes a new request in the same frame.
-	const auto* State = TB::GS(GetWorld());
-	const double Duration = EmoteDuration(Kind);
-	if (!EmoteEligible() || LastEmoteCancelFrame == GFrameCounter ||
-	    (Emote.bActive && Emote.Kind == Kind)) return false;
-	Emote.bActive = true; Emote.Kind = Kind;
-	if (++Emote.Revision == 0) ++Emote.Revision;
-	Emote.Player = TBPS(); Emote.Team = TBPS()->Team; Emote.Round = State->HidePreparation.Round;
-	Emote.Phase = State->Phase;
-	Emote.Possession = HumanLookPossession; Emote.Visual = EmoteVisualIndex();
-	Emote.StartsAt = State->GetServerWorldTimeSeconds(); Emote.EndsAt = Emote.StartsAt + Duration;
-	Emote.NextAllowedAt = 0; // Different gestures can replace this one; expiry has no recovery delay.
-	ForceNetUpdate(); return true;
+	return Emotes.TryEmote(Kind);
 }
 
 void ATBCharacter::CancelEmote(bool bInterrupted)
 {
-	if (!HasAuthority() || !Emote.bActive) return;
-	Emote.bActive = false; Emote.Kind = ETBEmoteKind::None;
-	if (++Emote.Revision == 0) ++Emote.Revision;
-	if (bInterrupted) LastEmoteCancelFrame = GFrameCounter;
-	ForceNetUpdate();
+	Emotes.CancelEmote(bInterrupted);
 }
 
 void ATBCharacter::UpdateEmote()
 {
-	if (!HasAuthority())
-	{
-		// GT safety observation is independent of visibility, animation evaluation and bPauseAnims.
-		FTBEmoteSample Ignored;
-		GetEmoteSample(Ignored);
-		return;
-	}
-	const auto* State = TB::GS(GetWorld());
-	const uint32 Round = State ? State->HidePreparation.Round : 0;
-	const ETBTeam Team = TBPS() ? TBPS()->Team : ETBTeam::None;
-	const ETBPhase Phase = State ? State->Phase : ETBPhase::Lobby;
-	const bool Changed = Emote.Player != TBPS() || Emote.Team != Team || Emote.Round != Round ||
-	    Emote.Phase != Phase || Emote.Possession != HumanLookPossession || Emote.Visual != EmoteVisualIndex();
-	if (Emote.bActive)
-	{
-		if (Changed || !EmoteEligible() || !State) CancelEmote();
-		else if (State->GetServerWorldTimeSeconds() >= Emote.EndsAt) CancelEmote(false);
-	}
-	if (Changed)
-	{
-		if (++Emote.Revision == 0) ++Emote.Revision;
-		Emote.Player = TBPS(); Emote.Team = Team; Emote.Round = Round; Emote.Possession = HumanLookPossession;
-		Emote.Phase = Phase;
-		Emote.Visual = EmoteVisualIndex(); Emote.NextAllowedAt = 0;
-		ForceNetUpdate();
-	}
+	Emotes.UpdateEmote();
 }
 
 void ATBCharacter::OnRep_Emote()
 {
-	bEmoteRejected = Emote.Revision == 0 || (Emote.Revision != ObservedEmoteRevision && !NewerEmoteRevision(Emote.Revision, ObservedEmoteRevision));
-	if (!bEmoteRejected) ObservedEmoteRevision = Emote.Revision;
-	if (!Emote.bActive && NewerEmoteRevision(Emote.Revision, BlockedEmoteRevision)) BlockedEmoteRevision = Emote.Revision;
+	Emotes.OnRep_Emote();
 }
 
 bool ATBCharacter::GetEmoteSample(FTBEmoteSample& Out) const
 {
-	Out = FTBEmoteSample();
-	if (!Emote.bActive || !SupportsEmoteKind(Emote.Kind)) return false;
-	const auto* State = TB::GS(GetWorld());
-	const double Now = State ? State->GetServerWorldTimeSeconds() : 0;
-	if (bEmoteRejected || (!HasAuthority() && Emote.Revision != ObservedEmoteRevision) || !NewerEmoteRevision(Emote.Revision, BlockedEmoteRevision)) return false;
-	const bool Ready = State && IsValid(TBPS()) && State->PlayerArray.Contains(TBPS()) && IsValid(Emote.Player) && Emote.Player == TBPS() &&
-	    Emote.Team == TBPS()->Team && Emote.Round == State->HidePreparation.Round &&
-	    Emote.Possession != 0 && (HasAuthority() ? Emote.Possession == HumanLookPossession : Emote.Possession == HumanLook.Possession) &&
-	    Emote.Phase == State->Phase && !State->IsPreparing() &&
-	    (State->Phase == ETBPhase::Playing || ((State->Phase == ETBPhase::Lobby || IsCelebrating()) && !State->bTravelPending));
-	if (!Ready)
-	{
-		// Actor/PS/round properties may arrive in either order. Wait before first presentation,
-		// but an already presented revision must never return after a local interruption.
-		if (PresentedEmoteRevision == Emote.Revision) BlockedEmoteRevision = Emote.Revision;
-		return false;
-	}
-	if (!FMath::IsFinite(Now) || !FMath::IsFinite(Emote.StartsAt) || !FMath::IsFinite(Emote.EndsAt) ||
-	    Emote.EndsAt <= Emote.StartsAt || EmoteDuration(Emote.Kind) <= 0 || Now >= Emote.EndsAt)
-	{
-		if (NewerEmoteRevision(Emote.Revision, BlockedEmoteRevision)) BlockedEmoteRevision = Emote.Revision;
-		return false;
-	}
-	if (Now < Emote.StartsAt) return false; // Clock smoothing is not a cancellation.
-	if (!EmoteGameplayEligible())
-	{
-		// Movement/role replication may trail the first emote payload. Once presented,
-		// a local interruption remains final even if eligibility later recovers.
-		if (PresentedEmoteRevision == Emote.Revision) BlockedEmoteRevision = Emote.Revision;
-		return false;
-	}
-	if (Emote.Visual != EmoteVisualIndex() || !SupportsEmotes())
-	{
-		// A first relevance snapshot can precede child-actor/mesh creation. Do not poison it.
-		if (PresentedEmoteRevision == Emote.Revision) BlockedEmoteRevision = Emote.Revision;
-		return false;
-	}
-	PresentedEmoteRevision = Emote.Revision;
-	Out.Kind = Emote.Kind; Out.Progress = float((Now - Emote.StartsAt) / (Emote.EndsAt - Emote.StartsAt));
-	Out.Weight = FMath::SmoothStep(0.f, .15f, Out.Progress) * (1.f - FMath::SmoothStep(.85f, 1.f, Out.Progress));
-	return true;
+	return Emotes.GetEmoteSample(Out);
 }
 
 void ATBCharacter::RestoreEmoteHair()
 {
-	for (const auto& Entry : EmoteHairVisibility)
-		if (auto* Hair = Entry.Key.Get())
-		{
-			Hair->SetHiddenInGame(Entry.Value.bHiddenInGame);
-			Hair->SetCastHiddenShadow(Entry.Value.bCastHiddenShadow);
-		}
-	EmoteHairVisibility.Reset();
+	Emotes.RestoreEmoteHair();
 }
 
 void ATBCharacter::UpdateHairEmote()
 {
-	FTBEmoteSample Sample;
-	auto* Assembly = HumanVisual->GetChildActor();
-	if (!Assembly || !TBPS() || TBPS()->Team == ETBTeam::Toy ||
-	    !GetEmoteSample(Sample) || Sample.Kind != ETBEmoteKind::HairDisappear)
-	{
-		RestoreEmoteHair();
-		return;
-	}
-	// Hide only scalp hair, preserving eyebrows, lashes and the original visibility.
-	// Use the replicated emote clock so every viewer restores it on expiry/cancellation.
-	for (auto* Part : TInlineComponentArray<UPrimitiveComponent*>(Assembly))
-		if (Part->GetFName() == TEXT("Hair"))
-		{
-			if (!EmoteHairVisibility.Contains(Part))
-				EmoteHairVisibility.Add(Part, FEmoteHairState{bool(Part->bHiddenInGame), bool(Part->bCastHiddenShadow)});
-			Part->SetCastHiddenShadow(false);
-			Part->SetHiddenInGame(true);
-		}
+	Emotes.UpdateHairEmote();
 }
 
 void ATBCharacter::OnEmoteVisualEndPlay(AActor* Visual, EEndPlayReason::Type Reason)
@@ -625,101 +458,14 @@ void ATBCharacter::ApplyState()
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_GameTraceChannel1, Toy ? ECR_Block : ECR_Ignore);
 	ApplyComfortBody(Toy);
 	UpdateAppearance(Toy);
-	UClass* Look = nullptr;
-	if (!Toy && GetNetMode() != NM_DedicatedServer)
-	{
-		const TSoftClassPtr<AActor>& Wanted = ToyPlayerInfo->HumanAppearance;
-		auto* Gate = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTBLobbyArrivalGate>() : nullptr;
-		if (Gate && Gate->IsHeld())
-		{
-			// 止められている間は素材だけ非同期で読み、付けるのは許されてから。
-			if (!Wanted.IsNull() && !Wanted.Get() && LookLoadPath != Wanted.ToSoftObjectPath())
-			{
-				LookLoadPath = Wanted.ToSoftObjectPath();
-				LookLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(LookLoadPath);
-			}
-			if (!ArrivalGateHandle.IsValid())
-				ArrivalGateHandle = Gate->OnReleased.AddWeakLambda(this, [this]()
-				{
-					ArrivalGateHandle.Reset();
-					ApplyState();
-				});
-			Look = HumanVisual->GetChildActorClass();
-		}
-		else
-		{
-			Look = Wanted.LoadSynchronous();
-			LookLoad.Reset();
-			LookLoadPath.Reset();
-		}
-	}
+	UClass* Look = !Toy && GetNetMode() != NM_DedicatedServer
+	    ? HumanAppearance.ResolveLook(*this, ToyPlayerInfo->HumanAppearance) : nullptr;
 	if (HumanVisual->GetChildActorClass() != Look)
 	{
 		RestoreEmoteHair();
-		HumanVisual->SetChildActorClass(Look);
-		if (AActor* Assembly = HumanVisual->GetChildActor())
-		{
-			Assembly->SetOwner(this);
-			Assembly->SetActorEnableCollision(false);
-			TInlineComponentArray<UPrimitiveComponent*> Parts(Assembly);
-			for (auto* Part : Parts)
-			{
-				// MetaHuman's Hair component inherits the face-only bounds by default.
-				// Use its own groom bounds so hair outside the face is not culled at view edges.
-				if (Part->GetFName() == TEXT("Hair"))
-				{
-					// OwnerNoSee hides this groom in first person. Keep its shadow resources
-					// updated so secondary views (mirrors/TV) still render the scalp hair.
-					Part->SetCastHiddenShadow(true);
-					Part->bUseAttachParentBound = false;
-					Part->SetBoundsScale(1.2f);
-					Part->UpdateBounds();
-				}
-				auto* Skinned = Cast<USkeletalMeshComponent>(Part);
-				// The player's camera hides their outfit with OwnerNoSee. Its visible meshes
-				// still cast the walking silhouette on the floor in first person.
-				if (Skinned && Skinned->CastShadow && Skinned->IsVisible() && !Skinned->bHiddenInGame)
-					Skinned->SetCastHiddenShadow(true);
-				if (Skinned && Skinned->GetFName() == TEXT("Face"))
-				{
-					// The entrance camera sees the back of the head. Groom bindings still
-					// need current face bones when the face itself is occluded or offscreen.
-					Skinned->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-					Skinned->bEnableUpdateRateOptimizations = false;
-				}
-				if (Skinned && Skinned->GetSkeletalMeshAsset() && LoadedChildMesh && Skinned->GetName().Equals(TEXT("Body"), ESearchCase::IgnoreCase))
-				{
-					// Clothing follows this hidden/occluded body. Its bones must update even
-					// when only the garment (or a TV capture) is visible.
-					Skinned->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-					Skinned->AddTickPrerequisiteComponent(GetMesh());
-					Skinned->SetAnimInstanceClass(UTBHumanBodyPose::StaticClass());
-					// Body meshes are modular and may omit the head. Size the entire assembly by its skeleton.
-					const auto& Ref = Skinned->GetSkeletalMeshAsset()->GetRefSkeleton();
-					auto RestPosition = [&Ref](int32 Bone)
-					{
-						FTransform Rest = FTransform::Identity;
-						for (; Bone != INDEX_NONE; Bone = Ref.GetParentIndex(Bone))
-							Rest *= Ref.GetRefBonePose()[Bone];
-						return Rest.GetLocation();
-					};
-					const int32 Head = Ref.FindBoneIndex(TEXT("head")), Foot = Ref.FindBoneIndex(TEXT("foot_l"));
-					if (Head != INDEX_NONE && Foot != INDEX_NONE)
-					{
-						HumanVisual->SetRelativeScale3D(FVector::OneVector);
-						const FVector Span = Skinned->GetComponentTransform().TransformVector(RestPosition(Head) - RestPosition(Foot));
-						if (Span.Z > 1.) HumanVisual->SetRelativeScale3D(FVector(106. / Span.Z));
-					}
-				}
-			}
-		}
+		FTBHumanAppearance::ReplaceModel(*this, Look, LoadedChildMesh != nullptr);
 	}
-	if (auto* Assembly = HumanVisual->GetChildActor())
-		for (auto* Part : TInlineComponentArray<UPrimitiveComponent*>(Assembly))
-			Part->SetOwnerNoSee(IsHuman() && !IsCelebrating());
-	const bool bUseFallbackHumanMesh = !Toy && LoadedChildMesh && !HumanVisual->GetChildActor();
-	if (!Toy && LoadedChildMesh) GetMesh()->SetVisibility(bUseFallbackHumanMesh);
-	GetMesh()->SetCastHiddenShadow(bUseFallbackHumanMesh);
+	FTBHumanAppearance::UpdateVisibility(*this, Toy, LoadedChildMesh != nullptr);
 	UpdateHairEmote();
 	const bool Held = EscapeVehicle || ToyPlayerInfo->ToyState == ETBToyState::Grabbed ||
 	                  ToyPlayerInfo->ToyState == ETBToyState::Carried ||
@@ -851,227 +597,24 @@ void ATBCharacter::OnRep_Carrier()
 }
 
 // 降ろす・収納はサーバーでCarrierを直接書くため、OnRepではなく毎フレーム差分を見る。
-void ATBCharacter::UpdateCarryCamera()
-{
-	if (!IsLocallyControlled())
-	{
-		return;
-	}
-	ATBCharacter* NewCarrier = IsValid(Carrier) ? Carrier.Get() : nullptr;
-	const bool bCarried = NewCarrier != nullptr;
-	if (bCarried == bCarryView && NewCarrier == CarryViewCarrier.Get())
-	{
-		return;
-	}
-	// 掴まれた・降ろされた・運ぶ人が替わった、のいずれも直前の視点からつなぐ。
-	const auto& CarryView = TB::CharacterData().CarryCamera;
-	CarryBlendDuration = bCarried ? CarryView.BlendTime : CarryView.ReleaseBlendTime;
-	CarryBlendFrom = LastView;
-	CarryBlendStarted = bHasLastView && CarryBlendDuration > 0 ? GetWorld()->GetTimeSeconds() : -1;
-	AController* PlayerController = GetController();
-	if (bCarried)
-	{
-		// 運ぶ人が入れ替わった場合も付け直す。視点はそのまま引き継ぐ。
-		CarryCameraArm->AttachToComponent(NewCarrier->GetMesh(),
-		                                  FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-		// 掴まれる前に見ていた方角を保ち、以降はマウス左右だけで回り込む。
-		if (!bCarryView && PlayerController)
-		{
-			PlayerController->SetControlRotation(
-			    FRotator(CarryView.ViewPitch, PlayerController->GetControlRotation().Yaw, 0));
-		}
-	}
-	else
-	{
-		// 見ていた方向のまま、水平に戻して一人称へ。
-		if (PlayerController)
-		{
-			PlayerController->SetControlRotation(FRotator(0, PlayerController->GetControlRotation().Yaw, 0));
-		}
-		CarryCameraArm->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-	}
-	CarryViewCarrier = NewCarrier;
-	if (bCarried == bCarryView)
-	{
-		return;
-	}
-	bCarryView = bCarried;
-	Camera->SetActive(!bCarried);
-	CarryCamera->SetActive(bCarried);
-	// 抱えられている自分も画面に入れる。
-	Body->SetOwnerNoSee(!bCarried);
-	GetMesh()->SetOwnerNoSee(!bCarried);
-	UpdateAppearance(TBPS() && TBPS()->Team == ETBTeam::Toy);
-}
-
 void ATBCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
 	if (IsValid(EscapeVehicle))
 	{
 		HideFirstPersonHands();
-		const float CarScale = FMath::Max(.01f, float(EscapeVehicle->GetActorScale3D().GetAbsMin()));
-		const FVector BodyCentre = EscapeVehicle->Mesh->Bounds.Origin;
-		const FRotator View(-16.f, EscapeVehicle->GetActorRotation().Yaw - 22.f, 0.f);
-		FCollisionQueryParams Query(SCENE_QUERY_STAT(TBEscapeVehicleCamera), false, this);
-		Query.AddIgnoredActor(EscapeVehicle);
-		// Give the sightline some width so thin chair legs cannot fill the foreground.
-		const FCollisionShape Probe = FCollisionShape::MakeSphere(8.f);
-		// Keep the original chase distance even on stages that scale down the toy car.
-		const FVector Focus = EscapeVehicle->GetActorLocation() + FVector::UpVector * 45.f;
-		const FVector Desired = Focus - View.Vector() * 250.f;
-		FHitResult Hit;
-		const bool bHit = GetWorld()->SweepSingleByChannel(Hit, BodyCentre, Desired, FQuat::Identity, ECC_Camera, Probe, Query);
-		const FVector Origin = EscapeVehicle->GetActorLocation();
-		const bool bCameraCut = DrivingCameraVehicle.Get() != EscapeVehicle ||
-			FVector::DistSquared(Origin, LastDrivingCameraOrigin) > FMath::Square(500.);
-		DrivingCameraVehicle = EscapeVehicle;
-		LastDrivingCameraOrigin = Origin;
-		if (bCameraCut || bHit == bDrivingCameraBlocked)
-		{
-			bDrivingCameraBlocked = bHit;
-			DrivingCameraSwitchTime = 0.f;
-		}
-		else
-		{
-			DrivingCameraSwitchTime += FMath::Max(DeltaTime, 0.f);
-			if (DrivingCameraSwitchTime >= (bHit ? .05f : .12f))
-			{
-				bDrivingCameraBlocked = bHit;
-				DrivingCameraSwitchTime = 0.f;
-			}
-		}
-		FVector Target = Desired;
-		float TargetAimBlend = 1.f;
-		if (bHit && bDrivingCameraBlocked)
-		{
-			// A wall behind the bumper leaves room above it. Keep the whole vehicle in frame
-			// as the arm retracts, and test the elevated sightline against shelves and ceilings.
-			const float Extension = Hit.Time;
-			const double HalfFov = FMath::DegreesToRadians(OutResult.FOV * .5);
-			const double HalfVerticalFov = FMath::Atan(FMath::Tan(HalfFov) / FMath::Max(16.f / 9.f, OutResult.AspectRatio));
-			const FVector LocalExtent = EscapeVehicle->Mesh->CalcLocalBounds().BoxExtent;
-			const double BodyRadius = (LocalExtent * EscapeVehicle->Mesh->GetComponentScale()).Size();
-			const double FramingDistance = BodyRadius * 1.2 / FMath::Sin(HalfVerticalFov);
-			const double RearDistanceSq = FVector::DistSquared2D(Hit.Location, BodyCentre);
-			FVector Raised = Hit.Location;
-			Raised.Z = FMath::Max(Raised.Z, BodyCentre.Z + FMath::Sqrt(FMath::Max(0., FMath::Square(FramingDistance) - RearDistanceSq)));
-			Target = GetWorld()->SweepSingleByChannel(Hit, BodyCentre, Raised, FQuat::Identity, ECC_Camera, Probe, Query)
-			    ? Hit.Location : Raised;
-			TargetAimBlend = Extension * Extension;
-		}
-		// Filter only the collision correction in car space, so steering stays responsive.
-		if (bHit == bDrivingCameraBlocked)
-		{
-			const float Alpha = bCameraCut ? 1.f : 1.f - FMath::Exp(-FMath::Max(0.f, DeltaTime) * (bHit ? 8.f : 5.f));
-			DrivingCameraOffset = FMath::Lerp(DrivingCameraOffset, View.UnrotateVector(Target - Desired), Alpha);
-			DrivingCameraAimBlend = FMath::Lerp(DrivingCameraAimBlend, TargetAimBlend, Alpha);
-		}
-		OutResult.Location = Desired + View.RotateVector(DrivingCameraOffset);
-		const FVector Aim = FMath::Lerp(BodyCentre, Focus, DrivingCameraAimBlend) - OutResult.Location;
-		OutResult.Rotation = Aim.IsNearlyZero() ? View : Aim.Rotation();
-		OutResult.PerspectiveNearClipPlane = 2.f * CarScale;
+		CharacterCamera.ApplyDrivingView(DeltaTime, OutResult);
 		return;
 	}
-	DrivingCameraVehicle.Reset();
 	if (IsCelebrating())
 	{
 		HideFirstPersonHands();
-		const FVector Focus = GetActorLocation() + FVector(0, 0, BaseEyeHeight * .5f);
-		const auto* Match = TB::GS(GetWorld());
-		const bool bAfterBook = Match && Match->ResultStyle == ETBResultStyle::PictureBook;
-		const FRotator View = bAfterBook
-		    ? FRotator(TB::BookShot::EmotePitch, GetActorRotation().Yaw + TB::BookShot::EmoteYawOffset, 0.f)
-		    : GetBaseAimRotation();
-		float Distance = IsHuman() ? 240.f : 130.f;
-		if (bAfterBook)
-		{
-			using namespace TB::BookShot;
-			const float RevealAt = ATBGameState::BookSeconds();
-			Distance *= FMath::Lerp(.8f, 1.f, FMath::SmoothStep(RevealAt, RevealAt + EmotePullSeconds, float(Match->ResultElapsed())));
-		}
-		const FVector Desired = Focus - View.Vector() * Distance;
-		FCollisionQueryParams Query(SCENE_QUERY_STAT(TBCelebrationCamera), false, this);
-		if (HumanVisual->GetChildActor()) Query.AddIgnoredActor(HumanVisual->GetChildActor());
-		FHitResult Hit;
-		GetWorld()->SweepSingleByChannel(Hit, Focus, Desired, FQuat::Identity, ECC_Camera,
-		    FCollisionShape::MakeSphere(8.f), Query);
-		OutResult.Location = Hit.bBlockingHit ? Hit.Location : Desired;
-		OutResult.Rotation = View;
+		CharacterCamera.ApplyCelebrationView(OutResult);
 		return;
 	}
-	// カメラの画面比（BeginPlay で基準の画面比にしてある）より横長の画面は、左右に黒帯を出して見えすぎを防ぐ。
-	// 1366×768 など、ほぼ同じ比率の画面に細い黒帯が出ないよう、1% までの差は許す。
-	const auto* Player = Cast<ATBController>(GetController());
-	if (Player && Player->ViewAspect > OutResult.AspectRatio * 1.01f)
-	{
-		OutResult.bConstrainAspectRatio = true;
-	}
-	// 凝視中は視野を寄せる。揺らさず、なめらかに寄って戻る。運ばれている間（運搬カメラ）は変えない。
-	const auto& Gaze = TB::Rules().Gaze;
-	GazeZoom = TBRuleMath::AdvanceZoom(GazeZoom, IsGazing() && !Carrier, DeltaTime, Gaze.ZoomSeconds);
-	if (GazeZoom > 0.f)
-	{
-		OutResult.FOV = FMath::Lerp(OutResult.FOV, Gaze.FieldOfView, FMath::SmoothStep(0.f, 1.f, GazeZoom));
-	}
-	// 止まった本人の視点は淡いモノクロへ移る。試合が終われば通常色に戻す。
-	const auto* Match = TB::GS(GetWorld());
-	const bool bFrozenView = IsGazeFrozen() && Match && Match->Phase == ETBPhase::Playing;
-	FrozenViewBlend = TBRuleMath::AdvanceShade(FrozenViewBlend, bFrozenView ? 1.f : 0.f, DeltaTime, .2f, .4f);
-	if (FrozenViewBlend > 0.f)
-	{
-		const float Saturation = FMath::Lerp(1.f, Gaze.FrozenSaturation, FrozenViewBlend);
-		OutResult.PostProcessSettings.bOverride_ColorSaturation = true;
-		OutResult.PostProcessSettings.ColorSaturation = FVector4(Saturation, Saturation, Saturation, 1.f);
-		OutResult.PostProcessSettings.bOverride_SceneColorTint = true;
-		OutResult.PostProcessSettings.SceneColorTint =
-		    FMath::Lerp(FLinearColor::White, Gaze.FrozenTint, FrozenViewBlend);
-		OutResult.PostProcessSettings.bOverride_VignetteIntensity = true;
-		OutResult.PostProcessSettings.VignetteIntensity =
-		    FMath::Lerp(OutResult.PostProcessSettings.VignetteIntensity, .52f, FrozenViewBlend);
-	}
-	// 箱への収納など瞬間移動を伴う切替はつながず、壁越しに視点が流れるのを防ぐ。降ろす位置は1m程度。
-	const FVector ActorLocation = GetActorLocation();
-	const bool bTeleported =
-	    bHasLastView && FVector::DistSquared(ActorLocation, LastActorLocation) > FMath::Square(300.f);
-	if (bTeleported)
-	{
-		CarryBlendStarted = -1;
-	}
-	// 段差の上り下りで目線が一気に跳ねて酔わないよう、速度では説明できない高さの変化（段差でのワープ）だけ少し遅らせる。
-	// 高い段差は一瞬空中扱いを挟むので、地面にいるかでは判定しない。ジャンプや落下は速度どおりなので遅らせない。
-	// 運ばれている間と降ろされた直後（手元から落下位置へのワープ）は比べない。しゃがみの切替で体が上下した分も数えない。
-	const bool bCompareStep = bHasLastView && !bTeleported && !Carrier && !bLastViewCarried;
-	const float StepZ = bCompareStep && bIsCrouched == bLastViewCrouched
-	                        ? ActorLocation.Z - LastActorLocation.Z - GetVelocity().Z * DeltaTime
-	                        : 0.f;
-	const auto& Feel = TB::CharacterData();
-	StepOffset = bCompareStep ? TBRuleMath::SmoothStepOffset(StepOffset, StepZ, DeltaTime, Feel.View.StepSmoothSpeed,
-	                                                         Feel.View.StepSmoothMax)
-	                          : 0.f;
-	OutResult.Location.Z += StepOffset;
-	LastActorLocation = ActorLocation;
-	bLastViewCarried = Carrier != nullptr;
-	bLastViewCrouched = bIsCrouched;
-	const double Elapsed = GetWorld()->GetTimeSeconds() - CarryBlendStarted;
-	if (CarryBlendStarted >= 0 && Elapsed < CarryBlendDuration)
-	{
-		const float Alpha = UKismetMathLibrary::Ease(0.f, 1.f, Elapsed / CarryBlendDuration, Feel.CarryCamera.BlendEase,
-		                                             Feel.CarryCamera.BlendExp);
-		OutResult.Location = FMath::Lerp(CarryBlendFrom.Location, OutResult.Location, Alpha);
-		OutResult.Rotation =
-		    FQuat::Slerp(CarryBlendFrom.Rotation.Quaternion(), OutResult.Rotation.Quaternion(), Alpha).Rotator();
-		OutResult.FOV = FMath::Lerp(CarryBlendFrom.FOV, OutResult.FOV, Alpha);
-	}
-	// 倒れる・起きる間は、体の傾きに合わせて真上（うつ伏せなら真下）へ回す。立っているときの向きはコントローラーに残す。
-	if (const float Fall = GetFallenAlpha(); Fall > 0.f)
-	{
-		const FQuat Fallen = FRotator(GetFallenViewPitch(), GetControlRotation().Yaw, 0.f).Quaternion();
-		OutResult.Rotation = FQuat::Slerp(OutResult.Rotation.Quaternion(), Fallen, FMath::SmoothStep(0.f, 1.f, Fall)).Rotator();
-	}
+	CharacterCamera.ApplyGameplayView(DeltaTime, OutResult);
 	UpdateFirstPersonHands(OutResult, DeltaTime);
-	LastView = OutResult;
-	bHasLastView = true;
+	CharacterCamera.RememberGameplayView(OutResult);
 }
 
 void ATBCharacter::EndViewTarget(APlayerController* PC)
@@ -1102,7 +645,7 @@ void ATBCharacter::Tick(float DeltaSeconds)
 	UpdateHumanLook();
 	UpdateEmote();
 	ApplyState();
-	UpdateCarryCamera();
+	if (CharacterCamera.UpdateCarryCamera()) UpdateAppearance(TBPS() && TBPS()->Team == ETBTeam::Toy);
 	if (IsCelebrating())
 	{
 		Body->SetOwnerNoSee(false);
