@@ -2,6 +2,8 @@
 
 #include "TBRoomLighting.h"
 #include "TBRuleMath.h"
+#include "Core/TBLobbySettings.h"
+#include "GamePlay/TBBoxEscapeCourse.h"
 #include "GamePlay/TBLocalIllumination.h"
 #include "Data/TBRuleData.h"
 #include "Components/BoxComponent.h"
@@ -20,6 +22,23 @@ void ATBRoomLighting::TurnOnAll(UWorld* World)
 {
 	for (TActorIterator<ATBRoomLighting> Room(World); Room; ++Room)
 		if (!Room->bLightsOn) Room->SetLightsOn(true);
+}
+
+// 照射範囲の奥に余裕を持たせ、画面外から手前を照らす光も残す。
+// カメラごとのフェードはレンダラーが行う。スイッチや照度判定には触れない。
+static void ConfigureFixtureFade(ALight& Fixture)
+{
+	auto* Light = Cast<ULocalLightComponent>(Fixture.GetLightComponent());
+	if (!Light || Light->Mobility != EComponentMobility::Movable || Light->MaxDrawDistance > 0.f ||
+		Light->AttenuationRadius <= 0.f || Fixture.GetAttachParentActor()) return;
+
+	constexpr float FadeCm = 250.f;
+	// UE 5.8 の低・中画質では描画距離とフェード幅が共に半分になる。
+	// プレイ中に画質を変えても、照射半径に入る前にフェードを終える。
+	constexpr float MinDistanceScale = .5f;
+	const float EndCm = FMath::Max(1000.f, Light->AttenuationRadius / MinDistanceScale + FadeCm);
+	Light->SetMaxDistanceFadeRange(FadeCm);
+	Light->SetMaxDrawDistance(EndCm);
 }
 
 void ATBRoomLighting::ApplyStageLightRanges(ULevel& Level)
@@ -46,7 +65,6 @@ void ATBRoomLighting::ApplyStageLightRanges(ULevel& Level)
 	TConstArrayView<FFixtureRange> Fixtures;
 	if (Package == TEXT("/Game/Maps/TB_StylizedHouse")) Fixtures = HouseLights;
 	else if (Package == TEXT("/Game/Maps/TB_ToyWorldDemoExpanded")) Fixtures = DemoLights;
-	else return;
 
 	for (const FFixtureRange& Fixture : Fixtures)
 	{
@@ -67,6 +85,11 @@ void ATBRoomLighting::ApplyStageLightRanges(ULevel& Level)
 				Spot->SetOuterConeAngle(Fixture.MaxOuterConeDegrees);
 		}
 	}
+	// 最終的な照射半径を使う。住宅のサブレベルも対象にし、箱内室は除く。
+	if (Package == ATBBoxEscapeCourse::SharedRoomPackage ||
+	    !TBLobbySettings::IsPlayableStageId(TBLobbySettings::StageIndex(Level.GetWorld()))) return;
+	for (AActor* Actor : Level.Actors)
+		if (auto* Fixture = Cast<ALight>(Actor)) ConfigureFixtureFade(*Fixture);
 }
 
 ATBRoomLighting::ATBRoomLighting()

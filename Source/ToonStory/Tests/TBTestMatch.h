@@ -9,6 +9,8 @@
 
 namespace TBTest
 {
+	inline constexpr float ResidentialMirrorEyeDistanceCm = 95.f;
+
 	// 準備の済んだ試合中にして、抜けるときに元へ戻す。
 	// Phaseだけ入れると、準備の情報が無いので準備中扱いになり、キャラが動けない。
 	// 戻さないと、ロビーなのに準備の期限が有効という状態が、後のテストへ流れる。

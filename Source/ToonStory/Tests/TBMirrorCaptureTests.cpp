@@ -45,7 +45,7 @@ bool FTBMirrorCaptureTest::RunTest(const FString&)
 	if(Authored) { if(TActorIterator<ATBMirror> It(World);It) Mirror=*It; }
 	else Mirror=World->SpawnActor<ATBMirror>(FVector(0,0,10000),FRotator::ZeroRotator);
 	if(!Mirror) { Mode->SetActorTickEnabled(ModeTick); Player->Team=OldTeam; PC->ClientPreparationRole(OldRound,OldTeam); return false; }
-	const FVector Eye = Residential ? Mirror->GetActorLocation() + Mirror->GetActorForwardVector() * 95.f
+	const FVector Eye = Residential ? Mirror->GetActorLocation() + Mirror->GetActorForwardVector() * TBTest::ResidentialMirrorEyeDistanceCm
 	    : (Authored ? FVector(260,-430,150) : FVector(220,15,10015));
 	auto* Camera=World->SpawnActor<ACameraActor>(Eye,(Mirror->GetActorLocation()-Eye).Rotation());
 	Camera->GetCameraComponent()->FieldOfView=65;
