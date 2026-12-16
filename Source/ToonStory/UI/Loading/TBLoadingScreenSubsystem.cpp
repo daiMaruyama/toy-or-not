@@ -202,10 +202,21 @@ bool UTBLoadingScreenSubsystem::UpdateWorldHold(double Now, float DeltaTime)
 }
 
 // エンジンが用意している、ほかの人の声の出力を無音にする設定。声の部品が作り直されても効く。
+// 設定はプロセスで1つなので、PIEで同じプロセスにいるクライアントのどれかが幕を出している間は無音にし、
+// 最後の1つが外したときに、無音にする前の値へ戻す。今の設定元と同じ優先度で書き、あとからの変更を妨げない。
+static int32 VoiceOffCount = 0;
+static int32 VoiceOutputBeforeMute = 0;
+
 static void MuteRemoteVoices(bool bMute)
 {
-	if (auto* Mute = IConsoleManager::Get().FindConsoleVariable(TEXT("voice.MuteAudioEngineOutput")))
-		Mute->Set(bMute ? 1 : 0, ECVF_SetByCode);
+	auto* Mute = IConsoleManager::Get().FindConsoleVariable(TEXT("voice.MuteAudioEngineOutput"));
+	const auto SetBy = [Mute]() { return EConsoleVariableFlags(Mute->GetFlags() & ECVF_SetByMask); };
+	if (bMute && VoiceOffCount++ == 0 && Mute)
+	{
+		VoiceOutputBeforeMute = Mute->GetInt();
+		Mute->Set(1, SetBy());
+	}
+	if (!bMute && VoiceOffCount > 0 && --VoiceOffCount == 0 && Mute) Mute->Set(VoiceOutputBeforeMute, SetBy());
 }
 
 void UTBLoadingScreenSubsystem::UpdateVoiceOff()
@@ -307,6 +318,7 @@ void UTBLoadingScreenSubsystem::PreLoadMap(const FWorldContext& Context, const F
 	SelectFilmForTravel();
 	const FText Status = TBText::Get(TEXT("Root.Loading.Prepare"));
 	bHardLoad = true;
+	UpdateVoiceOff(); // 読み込みの間はTickが来ないので、ここで声を止める。
 	LoadedAt = FPlatformTime::Seconds();
 	if (TravelShownAt <= 0.) TravelShownAt = LoadedAt;
 	// PIE viewports share one editor process. Keep each transition in the owning viewport.
