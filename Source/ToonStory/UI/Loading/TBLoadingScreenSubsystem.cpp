@@ -22,7 +22,9 @@
 #include "EngineUtils.h"
 #include "Async/Async.h"
 #include "ImageUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "MoviePlayer.h"
@@ -199,6 +201,33 @@ bool UTBLoadingScreenSubsystem::UpdateWorldHold(double Now, float DeltaTime)
 	return true;
 }
 
+// エンジンが用意している、ほかの人の声の出力を無音にする設定。声の部品が作り直されても効く。
+// 設定はプロセスで1つなので、PIEで同じプロセスにいるクライアントのどれかが幕を出している間は無音にし、
+// 最後の1つが外したときに、無音にする前の値へ戻す。今の設定元と同じ優先度で書き、あとからの変更を妨げない。
+static int32 VoiceOffCount = 0;
+static int32 VoiceOutputBeforeMute = 0;
+
+static void MuteRemoteVoices(bool bMute)
+{
+	auto* Mute = IConsoleManager::Get().FindConsoleVariable(TEXT("voice.MuteAudioEngineOutput"));
+	const auto SetBy = [Mute]() { return EConsoleVariableFlags(Mute->GetFlags() & ECVF_SetByMask); };
+	if (bMute && VoiceOffCount++ == 0 && Mute)
+	{
+		VoiceOutputBeforeMute = Mute->GetInt();
+		Mute->Set(1, SetBy());
+	}
+	if (!bMute && VoiceOffCount > 0 && --VoiceOffCount == 0 && Mute) Mute->Set(VoiceOutputBeforeMute, SetBy());
+}
+
+void UTBLoadingScreenSubsystem::UpdateVoiceOff()
+{
+	const bool bOff = IsCoveringViewport();
+	if (bOff == bVoiceOff) return;
+	bVoiceOff = bOff;
+	MuteRemoteVoices(bOff);
+	OnCoveringChanged.Broadcast();
+}
+
 bool UTBLoadingScreenSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
 	return !CastChecked<UGameInstance>(Outer)->IsDedicatedServerInstance() && GetDefault<UTBLoadingScreenSettings>()->bEnabled;
@@ -247,6 +276,9 @@ void UTBLoadingScreenSubsystem::Deinitialize()
 	}
 	StopMovie();
 	RemoveOverlay();
+	// 終了時は消音を戻すだけにする。知らせると、残っているコントローラーがマイクを起動しなおす。
+	if (bVoiceOff) MuteRemoteVoices(false);
+	bVoiceOff = false;
 	Screen.Reset();
 	MovieScreen.Reset();
 	for (auto& Future : PendingPosters)
@@ -286,6 +318,7 @@ void UTBLoadingScreenSubsystem::PreLoadMap(const FWorldContext& Context, const F
 	SelectFilmForTravel();
 	const FText Status = TBText::Get(TEXT("Root.Loading.Prepare"));
 	bHardLoad = true;
+	UpdateVoiceOff(); // 読み込みの間はTickが来ないので、ここで声を止める。
 	LoadedAt = FPlatformTime::Seconds();
 	if (TravelShownAt <= 0.) TravelShownAt = LoadedAt;
 	// PIE viewports share one editor process. Keep each transition in the owning viewport.
@@ -490,6 +523,7 @@ bool UTBLoadingScreenSubsystem::ArrivalReady(UWorld* World, float DeltaTime)
 
 void UTBLoadingScreenSubsystem::Tick(float DeltaTime)
 {
+	ON_SCOPE_EXIT { UpdateVoiceOff(); };
 	FinishPostersIfReady();
 	const auto* Settings = GetDefault<UTBLoadingScreenSettings>();
 	UWorld* World = GetGameInstance()->GetWorld();

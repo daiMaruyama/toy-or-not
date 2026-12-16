@@ -374,6 +374,12 @@ int32 STBLoadingScreen::PaintCurtain(FSlateWindowElementList& Out, const FGeomet
 			const float Dt = FMath::Min(Step, Left);
 			HemSpeed += (Omega * Omega * (Target - Hem) - 2.f * HemDamping * Omega * HemSpeed) * Dt;
 			Hem += HemSpeed * Dt;
+			// 左右の布は真ん中でぶつかって止まる。勢いで越えると、開きはじめに裾だけがさらに閉じる動きになる。
+			if (Hem > 1.f)
+			{
+				Hem = 1.f;
+				HemSpeed = FMath::Min(HemSpeed, 0.f);
+			}
 		}
 	}
 	LastHemPaint = HemSeenAt = Now;

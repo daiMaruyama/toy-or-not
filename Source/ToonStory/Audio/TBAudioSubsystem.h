@@ -101,6 +101,8 @@ private:
 	TWeakObjectPtr<UAudioComponent> MusicComponent;
 	FDelegateHandle CleanupHandle;
 	ETBMusicState MusicState = ETBMusicState::None;
+	// MusicComponent が鳴らしている曲。移動のあとは MusicState が None に戻っても、こちらは前の曲のまま。
+	ETBMusicState MusicTrack = ETBMusicState::None;
 	float MasterVolume = 1.f, MusicVolume = 1.f, EffectsVolume = 1.f, VoiceVolume = 1.f;
 	float MusicFadeSeconds = .5f;
 	float LobbyCountSettleSeconds = 1.5f;
@@ -118,6 +120,7 @@ private:
 	double LastErrorTime = -1000;
 	double ResultMusicAt = 0;
 	void ChangeMusic(ETBMusicState Next);
+	UAudioComponent* MusicToCarry() const;
 	void StopOwnedAudio(UAudioComponent* KeepMusic = nullptr);
 	void ReleaseVoiceTracking();
 	void OnWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
