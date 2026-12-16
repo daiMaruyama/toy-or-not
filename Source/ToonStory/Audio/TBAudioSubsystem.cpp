@@ -79,7 +79,8 @@ void UTBAudioSubsystem::OnWorldCleanup(UWorld* World, bool bSessionEnded, bool b
 	ReleaseVoiceTracking(); // Voice components are owned/stopped by their talkers.
 	PlaybackWorld.Reset();
 	ToyActionMasks.Reset();
-	if (!KeepMusic || MusicState != ETBMusicState::Results) MusicState = ETBMusicState::None;
+	// 引き継いだ曲もMusicStateは空にする。次の曲が決まるまでChangeMusic(None)は何もせず、曲は鳴りつづける。
+	MusicState = ETBMusicState::None;
 	bSawPlaying = bResultCuePlayed = false;
 }
 
@@ -131,7 +132,7 @@ void UTBAudioSubsystem::EnsurePlaybackWorld(UWorld* World)
 		PlaybackWorld = World;
 		LobbyCountedAt = -1;
 		ToyActionMasks.Reset();
-		if (!KeepMusic || MusicState != ETBMusicState::Results) MusicState = ETBMusicState::None;
+		MusicState = ETBMusicState::None;
 		bSawPlaying = bResultCuePlayed = false;
 		LastLobbyCount = LastRemainingSecond = -1;
 		bFirstLobbyTick = true;

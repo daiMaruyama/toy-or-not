@@ -375,10 +375,14 @@ bool FTBAudioMusicAcrossTravelTest::RunTest(const FString& Parameters)
 		return Wave;
 	};
 	auto* Settings = GetMutableDefault<UTBAudioSettings>();
-	Settings->Music.FindOrAdd(ETBMusicState::Lobby).Sound = MakeWave();
+	auto* LobbyWave = MakeWave();
+	Settings->Music.FindOrAdd(ETBMusicState::Lobby).Sound = LobbyWave;
+	Settings->Music.FindOrAdd(ETBMusicState::Results).Sound = LobbyWave; // 実際の設定と同じく、結果とロビーは同じ曲。
 	Settings->Music.FindOrAdd(ETBMusicState::Match).Sound = MakeWave();
 	Audio->ReloadAudioSettings();
 	const ETBPhase OriginalPhase = State->Phase;
+	const ETBWinner OriginalWinner = State->Winner;
+	State->Winner = ETBWinner::None;
 	State->Phase = ETBPhase::Lobby;
 	Audio->Tick(0.f);
 	UAudioComponent* LobbyMusic = FTBAudioSubsystemTestAccess::Music(Audio);
@@ -388,18 +392,31 @@ bool FTBAudioMusicAcrossTravelTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Lobby music keeps playing through the world change"), IsValid(LobbyMusic) && LobbyMusic->IsPlaying());
 		Audio->Tick(0.f);
 		TestTrue(TEXT("The same track continues in the next lobby"), FTBAudioSubsystemTestAccess::Music(Audio) == LobbyMusic);
+		// 結果からロビーへ戻るとき、GameStateが届く前のフレームでも曲を止めない。
+		State->Phase = ETBPhase::Results;
+		Audio->Tick(0.f);
+		FTBAudioSubsystemTestAccess::CleanupWorld(Audio, World);
+		World->SetGameState(nullptr);
+		Audio->Tick(0.f);
+		World->SetGameState(State);
+		TestTrue(TEXT("Music keeps playing before the next game state arrives"),
+		         FTBAudioSubsystemTestAccess::Music(Audio) == LobbyMusic && LobbyMusic->IsPlaying());
+		State->Phase = ETBPhase::Lobby;
+		Audio->Tick(0.f);
+		TestTrue(TEXT("The results track continues in the lobby"), FTBAudioSubsystemTestAccess::Music(Audio) == LobbyMusic);
 		FTBAudioSubsystemTestAccess::CleanupWorld(Audio, World);
 		State->Phase = ETBPhase::Playing;
 		Audio->Tick(0.f);
 		UAudioComponent* MatchMusic = FTBAudioSubsystemTestAccess::Music(Audio);
 		TestTrue(TEXT("A different track replaces the carried music"), MatchMusic && MatchMusic != LobbyMusic);
 	}
+	State->Winner = OriginalWinner;
 	State->Phase = OriginalPhase;
 	Audio->Tick(0.f);
 	return !HasAnyErrors();
 }
 
-// 結果の曲を残したままワールドが変わるとMusicStateがResultsのまま残る。それでも入室音は鳴ること。
+// 結果の曲を残したままワールドが変わっても、ロビーに戻ったら入室音は鳴ること。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBAudioLobbyJoinAfterResultsTest, "ToonStory.Audio.LobbyJoinAfterResults",
                                  EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBAudioLobbyJoinAfterResultsTest::RunTest(const FString& Parameters)
@@ -458,7 +475,7 @@ bool FTBAudioLobbyJoinAfterResultsTest::RunTest(const FString& Parameters)
 	State->Phase = ETBPhase::Results;
 	Audio->Tick(0.f);
 	FTBAudioSubsystemTestAccess::CleanupWorld(Audio, World);
-	if (TestEqual(TEXT("Results music is kept across the world change"), Audio->GetMusicState(), ETBMusicState::Results))
+	if (TestTrue(TEXT("Results music is kept across the world change"), FTBAudioSubsystemTestAccess::Music(Audio) && FTBAudioSubsystemTestAccess::Music(Audio)->IsPlaying()))
 	{
 		Before = CountJoin();
 		State->Phase = ETBPhase::Lobby;
@@ -470,7 +487,7 @@ bool FTBAudioLobbyJoinAfterResultsTest::RunTest(const FString& Parameters)
 	State->Phase = ETBPhase::Results;
 	Audio->Tick(0.f);
 	FTBAudioSubsystemTestAccess::CleanupWorld(Audio, World);
-	if (TestEqual(TEXT("Results music is kept again"), Audio->GetMusicState(), ETBMusicState::Results))
+	if (TestTrue(TEXT("Results music is kept again"), FTBAudioSubsystemTestAccess::Music(Audio) && FTBAudioSubsystemTestAccess::Music(Audio)->IsPlaying()))
 	{
 		const auto Players = State->PlayerArray;
 		State->PlayerArray.Reset();
