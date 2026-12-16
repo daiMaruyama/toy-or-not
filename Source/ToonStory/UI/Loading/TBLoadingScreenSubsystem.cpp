@@ -201,14 +201,19 @@ bool UTBLoadingScreenSubsystem::UpdateWorldHold(double Now, float DeltaTime)
 	return true;
 }
 
+// エンジンが用意している、ほかの人の声の出力を無音にする設定。声の部品が作り直されても効く。
+static void MuteRemoteVoices(bool bMute)
+{
+	if (auto* Mute = IConsoleManager::Get().FindConsoleVariable(TEXT("voice.MuteAudioEngineOutput")))
+		Mute->Set(bMute ? 1 : 0, ECVF_SetByCode);
+}
+
 void UTBLoadingScreenSubsystem::UpdateVoiceOff()
 {
 	const bool bOff = IsCoveringViewport();
 	if (bOff == bVoiceOff) return;
 	bVoiceOff = bOff;
-	// エンジンが用意している、ほかの人の声の出力を無音にする設定。声の部品が作り直されても効く。
-	if (auto* Mute = IConsoleManager::Get().FindConsoleVariable(TEXT("voice.MuteAudioEngineOutput")))
-		Mute->Set(bOff ? 1 : 0, ECVF_SetByCode);
+	MuteRemoteVoices(bOff);
 	OnCoveringChanged.Broadcast();
 }
 
@@ -260,8 +265,9 @@ void UTBLoadingScreenSubsystem::Deinitialize()
 	}
 	StopMovie();
 	RemoveOverlay();
-	bHardLoad = false;
-	UpdateVoiceOff();
+	// 終了時は消音を戻すだけにする。知らせると、残っているコントローラーがマイクを起動しなおす。
+	if (bVoiceOff) MuteRemoteVoices(false);
+	bVoiceOff = false;
 	Screen.Reset();
 	MovieScreen.Reset();
 	for (auto& Future : PendingPosters)

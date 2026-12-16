@@ -344,7 +344,60 @@ bool FTBAudioPhaseTest::RunTest(const FString& Parameters)
 struct FTBAudioSubsystemTestAccess
 {
 	static void CleanupWorld(UTBAudioSubsystem* Audio, UWorld* World) { Audio->OnWorldCleanup(World, false, false); }
+	static UAudioComponent* Music(const UTBAudioSubsystem* Audio) { return Audio->MusicComponent.Get(); }
 };
+
+// 移動でワールドが片付いても曲は止めない。次のワールドで同じ曲なら続け、違う曲なら切り替える。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBAudioMusicAcrossTravelTest, "ToonStory.Audio.MusicAcrossTravel",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBAudioMusicAcrossTravelTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = FindAudioTestWorld();
+	if (!TestNotNull(TEXT("Run in a standalone stage with -game"), World)) return false;
+	auto* Audio = World->GetGameInstance()->GetSubsystem<UTBAudioSubsystem>();
+	auto* State = World->GetGameState<ATBGameState>();
+	if (!TestNotNull(TEXT("Audio subsystem"), Audio) || !TestNotNull(TEXT("Match state"), State)) return false;
+	// 続ける曲は再生中のコンポーネントが必要で、音の出力装置がないと作られない。
+	if (!GEngine->UseSound())
+	{
+		AddInfo(TEXT("Skipped: needs an audio device (run without -nosound)"));
+		return true;
+	}
+	FScopedEmptyAudio Empty(Audio);
+	auto MakeWave = []()
+	{
+		auto* Wave = NewObject<USoundWaveProcedural>();
+		Wave->NumChannels = 1;
+		Wave->SetSampleRate(22050);
+		TArray<uint8> Silence;
+		Silence.SetNumZeroed(4410);
+		Wave->QueueAudio(Silence.GetData(), Silence.Num());
+		return Wave;
+	};
+	auto* Settings = GetMutableDefault<UTBAudioSettings>();
+	Settings->Music.FindOrAdd(ETBMusicState::Lobby).Sound = MakeWave();
+	Settings->Music.FindOrAdd(ETBMusicState::Match).Sound = MakeWave();
+	Audio->ReloadAudioSettings();
+	const ETBPhase OriginalPhase = State->Phase;
+	State->Phase = ETBPhase::Lobby;
+	Audio->Tick(0.f);
+	UAudioComponent* LobbyMusic = FTBAudioSubsystemTestAccess::Music(Audio);
+	if (TestNotNull(TEXT("Lobby music plays"), LobbyMusic))
+	{
+		FTBAudioSubsystemTestAccess::CleanupWorld(Audio, World);
+		TestTrue(TEXT("Lobby music keeps playing through the world change"), IsValid(LobbyMusic) && LobbyMusic->IsPlaying());
+		Audio->Tick(0.f);
+		TestTrue(TEXT("The same track continues in the next lobby"), FTBAudioSubsystemTestAccess::Music(Audio) == LobbyMusic);
+		FTBAudioSubsystemTestAccess::CleanupWorld(Audio, World);
+		State->Phase = ETBPhase::Playing;
+		Audio->Tick(0.f);
+		UAudioComponent* MatchMusic = FTBAudioSubsystemTestAccess::Music(Audio);
+		TestTrue(TEXT("A different track replaces the carried music"), MatchMusic && MatchMusic != LobbyMusic);
+	}
+	State->Phase = OriginalPhase;
+	Audio->Tick(0.f);
+	return !HasAnyErrors();
+}
 
 // 結果の曲を残したままワールドが変わるとMusicStateがResultsのまま残る。それでも入室音は鳴ること。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBAudioLobbyJoinAfterResultsTest, "ToonStory.Audio.LobbyJoinAfterResults",
@@ -550,20 +603,18 @@ bool FTBAudioRegisteredClipTest::RunTest(const FString& Parameters)
 	const ETBPhase OriginalPhase = State->Phase;
 	State->Phase = ETBPhase::Lobby;
 	Audio->Tick(0.f);
+	// 曲はマップの読み直しをまたげるよう、どのワールドにも属さずに鳴る。
 	auto FindMusic = [&]() -> UAudioComponent*
 	{
-		for (TObjectIterator<UAudioComponent> It; It; ++It)
-		{
-			if (It->GetWorld() == World && It->IsRegistered() && It->GetSound() == Wave && !It->GetAttachParent()) return *It;
-		}
-		return nullptr;
+		UAudioComponent* Playing = FTBAudioSubsystemTestAccess::Music(Audio);
+		return Playing && Playing->GetSound() == Wave && Playing->IsPlaying() ? Playing : nullptr;
 	};
 	TWeakObjectPtr<UAudioComponent> Music = FindMusic();
 	TestTrue(TEXT("Registering a lobby track creates BGM"), Music.IsValid());
 	Audio->Tick(0.f);
 	TestTrue(TEXT("Same phase reuses the BGM component"), FindMusic() == Music.Get());
 	Audio->ReloadAudioSettings();
-	TestFalse(TEXT("Reload stops old BGM"), Music.IsValid() && Music->IsRegistered());
+	TestFalse(TEXT("Reload stops old BGM"), Music.IsValid() && Music->IsPlaying());
 	State->Phase = OriginalPhase;
 	return !HasAnyErrors();
 }
