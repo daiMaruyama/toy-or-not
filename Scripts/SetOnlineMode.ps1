@@ -19,4 +19,4 @@ $Config = [regex]::Replace($Config, '(?m)^bUseSteamNetworking=.*$', "bUseSteamNe
 $Definition = '+NetDriverDefinitions=(DefName="GameNetDriver",DriverClassName="' + $Driver + '",DriverClassNameFallback="' + $Driver + '")'
 $Config = [regex]::Replace($Config, '(?m)^\+NetDriverDefinitions=\(DefName="GameNetDriver"[^\r\n]*', $Definition)
 [IO.File]::WriteAllText($ConfigPath, $Config, [Text.UTF8Encoding]::new($false))
-Write-Host "Mode: $Mode. Restart Unreal Editor and rebuild the package after changing modes."
+Write-Host "Default mode: $Mode. Use -SteamMode or -LANMode at launch to override it without rebuilding."

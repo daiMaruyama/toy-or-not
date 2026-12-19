@@ -29,14 +29,28 @@ LB（L1）を押している間は人間がしゃがみ、おもちゃは倒れ�
 
 ## ビルド
 
-既定はLANです。Steam配布時だけ切り替え、作成後はLANへ戻します。切り替え時はEditorを終了し、変更後に再起動してください。
+試遊用の配布物は、次の手順で一度だけ作成します。`-Configuration Development` を指定すると、同じ `ToonStory.exe` を起動する `SteamMode.cmd` と `LANMode.cmd` が両方入ります。古いパッケージのexeだけを交換しても切り替え機能は使えません。
 
 ```powershell
 .\Scripts\BuildEditor.ps1 -EngineRoot 'C:\Program Files\Epic Games\UE_5.8'
-.\Scripts\PackageWindows.ps1 -EngineRoot 'C:\Program Files\Epic Games\UE_5.8'
+.\Scripts\PackageWindows.ps1 -EngineRoot 'C:\Program Files\Epic Games\UE_5.8' -Configuration Development
 ```
 
-パッケージは既定でShippingになり、`.pdb`を含めません。コンソール・`TBBench`・`-log`を使う確認には `-Configuration Development` を付けます。出力先の `Builds/Windows` は毎回空にしてから作り直します。
+`-Configuration` を省略すると製品配布用のShipping版になり、起動用の `.cmd`、`steam_appid.txt`、`.pdb` は同梱されません。コンソール・`TBBench`・`-log` を使う確認にはDevelopment版を使います。出力先の `Builds/Windows` は毎回空にしてから作り直します。
+
+## 通信方式の切り替え
+
+ゲームを終了し、全員が同じ通信方式で起動します。Development版では `ToonStory.exe` の隣にある `SteamMode.cmd` と `LANMode.cmd` を使えます。PowerShellではexeのあるフォルダーから次のどちらかを実行します。
+
+```powershell
+.\ToonStory.exe -SteamMode
+.\ToonStory.exe -LANMode
+```
+
+- `-SteamMode` はSteamとSteamSocketsを使います。Steamにログインしてください。Steamが使えない場合、LANの部屋を自動で作成することはありません。
+- `-LANMode` はNullとIpNetDriverを使います。`-nosteam` でもLANになります。両方式を同時に指定した場合はLANが優先されます。
+- 引数はその起動中だけ有効です。引数なしではパッケージ作成時の既定値（このリポジトリではLAN）に戻ります。切り替えのための再ビルドや設定ファイルの編集は不要です。
+- Shipping版はSteamの起動オプションに同じ引数を指定できます。Steam接続には製品のApp IDが渡るようSteamから起動してください。引数なしの既定値を変えて配布する場合だけ、作成前に `Scripts/SetOnlineMode.ps1 -Mode Steam` または `-Mode LAN` で `Config/DefaultEngine.ini` を変更します。
 
 ## マップ
 
@@ -74,13 +88,13 @@ Contentはサブモジュールです。マップや素材はContent側で管理
 
 ## 1台でルールを確認する（Steamを使わないPIE）
 
-エディタを終了し、プロジェクトルートのPowerShellで実行します。
+エディタを終了し、プロジェクトルートのPowerShellからLANで起動します。
 
 ```powershell
-.\Scripts\SetOnlineMode.ps1 -Mode LAN
+& 'C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe' "$PWD\ToonStory.uproject" -LANMode
 ```
 
-エディタを再起動して `TB_ToyWorldDemoExpanded` または `TB_StylizedHouse` を開き、Playの設定をNumber of Players=3、Net Mode=Play As Listen Server、New Editor Windowにします。単純な地形でルールを確認する場合はArenaを使います。PIEの接続を使うため、この段階ではTBHost/TBFindを呼びません。
+`TB_ToyWorldDemoExpanded` または `TB_StylizedHouse` を開き、Playの設定をNumber of Players=3、Net Mode=Play As Listen Server、New Editor Windowにします。単純な地形でルールを確認する場合はArenaを使います。PIEの接続を使うため、この段階ではTBHost/TBFindを呼びません。
 
 F10でコンソールを開き、ホストで次を入力します。
 
@@ -108,19 +122,15 @@ TBPrefer 1
 
 1. 2台以上のWindows PCと、それぞれ別のSteamアカウントを用意。救助とおもちゃ同士の衝突まで試すなら3台・3人で行う。
 2. 各PCでSteamを起動してオンライン状態でログイン。エディタ内の複数窓によるSteam実接続テストは避け、Developmentパッケージを使う。
-3. エディタを終了し、以下でSteamへ切り替えてパッケージする。
+3. 対応するDevelopment版がなければ、以下で一度パッケージする。
 
 ```powershell
-.\Scripts\SetOnlineMode.ps1 -Mode Steam
 .\Scripts\PackageWindows.ps1 -EngineRoot 'C:\Program Files\Epic Games\UE_5.8' -Configuration Development
-.\Scripts\SetOnlineMode.ps1 -Mode LAN
 ```
-
-LANへ戻しても、作成済みのSteamパッケージの設定は変わりません。
 
 4. `Builds/Windows` 以下のパッケージ全体を各PCへコピー。exeだけをコピーしない。
 5. スクリプトはDevelopmentテスト用 `steam_appid.txt` を実行ファイルのフォルダーへ配置する。内容は設定ファイルの `SteamDevAppId` から取得する（現在5582500）。手動パッケージの場合は必要に応じて同じファイルを置く。Steamへの製品アップロードには含めない。Steamへ出す版は `-Configuration` を付けずにShippingで作り、このファイルは置かれない。
-6. 全員がパッケージのToonStory.exeを起動。ホストはF10で `TBHost`、参加者は `TBFind`、結果が表示されたら `TBJoin 0`（目的の部屋の番号）を実行。
+6. 全員が `SteamMode.cmd` または `ToonStory.exe -SteamMode` で起動。ホストはF10で `TBHost`、参加者は `TBFind`、結果が表示されたら `TBJoin 0`（目的の部屋の番号）を実行。
 7. 接続後にホストが `TBRules 1 1 60 5`（2人）または `TBRules 1 2 60 5`（3人）を設定。全員R、ホストF5。
 8. 再戦はホストの「Return together to lobby」または `TBLobby`。全員同じ接続のままロビーに戻り、Readyして再開始する。部屋を退出・終了したい場合だけ `TBLeave` を使う。
 
@@ -128,7 +138,7 @@ LANへ戻しても、作成済みのSteamパッケージの設定は変わりま
 
 部屋一覧の所有者名を確認してください。コードは独自の識別子で結果を絞りますが、部屋検索・Steam招待・異なる回線での接続は実機検証が必要です。
 
-接続できない場合は `-log` を付けて起動し、`LogOnline`・`STEAM`・`SteamSockets`と `[ToyBoxSession]` を確認します。Steamログイン、同じビルド/モード、対象マップの保存とCook、Windows Firewallの許可を確認してください。LANに切り替えた場合は再パッケージが必要です。
+接続できない場合はDevelopment版に `-log` を付け、`[TBOnlineMode]` の指定と `LogOnline` の実際の接続方式、`SteamSockets` と `[ToyBoxSession]` を確認します。Steamログイン、同じビルド/モード、対象マップの保存とCook、Windows Firewallの許可を確認してください。
 
 
 ## 設定と切断時の確認

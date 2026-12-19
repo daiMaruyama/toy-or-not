@@ -43,7 +43,7 @@ https://github.com/user-attachments/assets/cc3d75a0-89a7-4c05-a74d-c5f1be18c925
 - **サーバー権威**：部屋を作った人のPCがサーバーを兼ねるリッスンサーバーです。凝視で止める、捕まえる、箱に入れる、勝ち負けは、サーバー側（`ATBGameMode`、`ATBBox`など）で判定します。クライアントは入力を送り、結果を受け取って表示します。
 - **入力の送信**：移動と凝視のボタンは、CharacterMovementの移動データに乗せて送ります。捕まえる・置く・挑発などの操作は、サーバーRPCで送ります。
 - **ゲーム状態の管理と同期**：試合の段階・残り時間・集めた電池の数は`ATBGameState`に、各プレイヤーの陣営・準備・止まっているか・凝視のされ方は`ATBPlayerState`に置き、レプリケーションで全員に配ります。
-- **セッション管理**：`UTBSession`がOnline Subsystemを使います。既定はLAN（Null）で、Steam向けのパッケージを作るときだけ[Scripts/SetOnlineMode.ps1](Scripts/SetOnlineMode.ps1)で切り替えます。
+- **セッション管理**：`UTBSession`がOnline Subsystemを使います。既定はLAN（Null）です。同じ実行ファイルを `-SteamMode` または `-LANMode` で起動すると、再ビルドせずに[通信方式を選べます](docs/PLAYTEST.md#通信方式の切り替え)。
 - **ボイスチャット**：UE標準のVOIPで音声を送受信し、距離による音量と、箱越しにこもる聞こえ方を`UTBVoiceComponent`で付けます。
 - **UI**：画面の配置と見た目はWidget Blueprint（WBP、Content側）で作り、表示する内容（文言・数値・表示の切り替え）はC++の親クラスが決めます。
 - **パラメータ管理**：ルール・キャラ・演出の値はData Asset（`UTBRuleData`、`UTBCharacterData`、`UTBConfigData`）に置き、どのアセットを使うかはプロジェクト設定（`UTBDataSettings`）で選びます。
