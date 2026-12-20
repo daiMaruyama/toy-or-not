@@ -607,23 +607,27 @@ void UTBSession::RoomClosed()
 
 void UTBSession::NetworkFailed(UWorld* World, UNetDriver* Driver, ENetworkFailure::Type Type, const FString& Error)
 {
-	// 入室前の拒否はWorldなしで届く。同じプロセスの別の部屋を閉じないよう接続元を照合する。
-	if (!World && Driver && GEngine && Type == ENetworkFailure::PendingConnectionFailure)
+	// 入室前の拒否・タイムアウトはWorldなしでも届く。接続待ちのドライバーから参加元を特定する。
+	const bool bDisconnected = Type == ENetworkFailure::ConnectionLost || Type == ENetworkFailure::ConnectionTimeout;
+	const auto* Pending = Driver && GEngine && (Type == ENetworkFailure::PendingConnectionFailure || bDisconnected)
+	    ? GEngine->GetWorldContextFromPendingNetGameNetDriver(Driver) : nullptr;
+	if (Pending)
 	{
-		const auto* Context = GEngine->GetWorldContextFromPendingNetGameNetDriver(Driver);
-		if (!Context || Context->OwningGameInstance != GetGameInstance()) return;
-		World = Context->World();
+		if (Pending->OwningGameInstance != GetGameInstance() || (World && World != Pending->World())) return;
+		World = Pending->World();
 	}
 	if (!World || World != GetWorld()) return;
 	if (bOfflineReturnFailurePending) return;
-	if (World->GetNetMode() != NM_Client &&
-	    (Type == ENetworkFailure::ConnectionLost || Type == ENetworkFailure::ConnectionTimeout)) return;
+	// 入室待ちのタイトルと接続済みクライアントだけを退出させ、参加者が切断してもホストの部屋は残す。
+	const bool bJoining = Pending && World->GetNetMode() == NM_Standalone;
+	if (bDisconnected && !bJoining && World->GetNetMode() != NM_Client) return;
 	UE_LOG(LogTemp, Warning, TEXT("[ToyBoxSession] Connection ended: %s"), *Error);
 	if (bReturningOffline || CurrentOperation == ESessionOperation::Closing) return;
 	const bool bRoomUnavailable = Error == TEXT("Server full.") || Error == TEXT("Lobby is full.") ||
 	    Error == TEXT("Match already started. Join the next lobby.");
 	DisconnectReason = bRoomUnavailable ? TEXT("Room is closed or full. TBFind to refresh.") :
-	    TEXT("接続が切れました。通信状況を確認してください。\n") + Error;
+	    TEXT("接続が切れました。通信状況を確認してください。\n");
+	if (!bRoomUnavailable && !(bJoining && bDisconnected)) DisconnectReason += Error;
 	CurrentOperation = ESessionOperation::Idle;
 	Leave();
 }
