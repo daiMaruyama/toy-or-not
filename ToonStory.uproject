@@ -5,6 +5,11 @@
 	"Description": "",
 	"Modules": [
 		{
+			"Name": "TBOnlineMode",
+			"Type": "Runtime",
+			"LoadingPhase": "PostConfigInit"
+		},
+		{
 			"Name": "ToonStory",
 			"Type": "Runtime",
 			"LoadingPhase": "Default"

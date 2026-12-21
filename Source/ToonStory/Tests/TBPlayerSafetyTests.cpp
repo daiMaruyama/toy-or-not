@@ -399,8 +399,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBSafetyClient, "ToonStory.SafetyNetwork.Clien
                                  EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBSafetyClient::RunTest(const FString& Parameters)
 {
+	// キック通知を受けて正常に退出した場合、通信エラーは発生しない。
 	AddExpectedError(TEXT("UEngine::BroadcastNetworkFailure: FailureType = (FailureReceived|ConnectionLost)"),
-	                 EAutomationExpectedErrorFlags::Contains, 0);
+	                 EAutomationExpectedErrorFlags::Contains, -1);
 	auto* World = SafetyWorld();
 	if (!World)
 	{

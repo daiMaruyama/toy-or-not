@@ -20,6 +20,10 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "OnlineSubsystem.h"
+#include "OnlineSubsystemUtils.h"
+#include "Online/OnlineSessionNames.h"
+#include "Interfaces/OnlineSessionInterface.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/ScopeExit.h"
@@ -454,6 +458,11 @@ public:
 			Test->TestTrue(TEXT("Room opens dedicated lobby"), World->GetMapName().EndsWith(TEXT("TB_Lobby")));
 			if (Host)
 			{
+				// 直接接続でテストする場合も、LAN検索から外れる広告IDの不一致を検出する。
+				const auto Sessions = Online::GetSessionInterface(World);
+				const auto* Room = Sessions ? Sessions->GetNamedSession(NAME_GameSession) : nullptr;
+				if (Room && Room->SessionSettings.bIsLANMatch)
+					Test->TestEqual(TEXT("LAN advertises the local build"), Room->SessionSettings.BuildUniqueId, GetBuildUniqueId());
 				PC->ServerSelectStage(3);
 			}
 			Step = 1;
@@ -544,9 +553,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBClientLifecycleTest, "ToonStory.Network.Clie
                                  EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 bool FTBClientLifecycleTest::RunTest(const FString& Parameters)
 {
-	// UE logs these expected transport errors when a listen host intentionally closes.
+	// 解散通知が先に届く正常終了では通信エラーが出ない。退出後の状態は引き続き検査する。
 	AddExpectedError(TEXT("UEngine::BroadcastNetworkFailure: FailureType = (FailureReceived|ConnectionLost)"),
-	                 EAutomationExpectedErrorFlags::Contains, 0);
+	                 EAutomationExpectedErrorFlags::Contains, -1);
 	for (const auto& Context : GEngine->GetWorldContexts())
 	{
 		if (Context.WorldType == EWorldType::Game)

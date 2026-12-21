@@ -21,6 +21,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "Misc/PackageName.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
 #include "UI/TBUIText.h"
 #include "UI/Loading/TBLoadingScreenSubsystem.h"
@@ -92,6 +93,15 @@ bool UTBSession::Acquire()
 		return true;
 	}
 	IOnlineSubsystem* OnlineSubsystem = Online::GetSubsystem(GetWorld());
+	// Steamの初期化失敗時にUEがNullへ戻っても、意図せずLANの部屋を作成・検索させない。
+	FString Service;
+	GConfig->GetString(TEXT("OnlineSubsystem"), TEXT("DefaultPlatformService"), Service, GEngineIni);
+	if (Service.Equals(TEXT("Steam"), ESearchCase::IgnoreCase) &&
+	    (!OnlineSubsystem || OnlineSubsystem->GetSubsystemName() != FName(TEXT("Steam"))))
+	{
+		Message(TEXT("No online session interface."), true);
+		return false;
+	}
 	if (!OnlineSubsystem || !OnlineSubsystem->GetSessionInterface().IsValid())
 	{
 		Message(TEXT("No online session interface."), true);
@@ -149,7 +159,7 @@ void UTBSession::Host()
 	Settings.bUsesPresence = !bIsLAN;
 	Settings.bAllowJoinViaPresence = !bIsLAN;
 	Settings.bUseLobbiesIfAvailable = !bIsLAN;
-	Settings.BuildUniqueId = 2;
+	// LAN検索はUEの既定のBuildUniqueIdと照合する。ゲーム固有の互換性はBuildTagで判定する。
 	Settings.Set(GameKey, BuildTag, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	Settings.Set(LobbyKey, true, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	CurrentOperation = ESessionOperation::Creating;
@@ -597,13 +607,27 @@ void UTBSession::RoomClosed()
 
 void UTBSession::NetworkFailed(UWorld* World, UNetDriver* Driver, ENetworkFailure::Type Type, const FString& Error)
 {
+	// 入室前の拒否・タイムアウトはWorldなしでも届く。接続待ちのドライバーから参加元を特定する。
+	const bool bDisconnected = Type == ENetworkFailure::ConnectionLost || Type == ENetworkFailure::ConnectionTimeout;
+	const auto* Pending = Driver && GEngine && (Type == ENetworkFailure::PendingConnectionFailure || bDisconnected)
+	    ? GEngine->GetWorldContextFromPendingNetGameNetDriver(Driver) : nullptr;
+	if (Pending)
+	{
+		if (Pending->OwningGameInstance != GetGameInstance() || (World && World != Pending->World())) return;
+		World = Pending->World();
+	}
 	if (!World || World != GetWorld()) return;
 	if (bOfflineReturnFailurePending) return;
-	if (World->GetNetMode() != NM_Client &&
-	    (Type == ENetworkFailure::ConnectionLost || Type == ENetworkFailure::ConnectionTimeout)) return;
+	// 入室待ちのタイトルと接続済みクライアントだけを退出させ、参加者が切断してもホストの部屋は残す。
+	const bool bJoining = Pending && World->GetNetMode() == NM_Standalone;
+	if (bDisconnected && !bJoining && World->GetNetMode() != NM_Client) return;
 	UE_LOG(LogTemp, Warning, TEXT("[ToyBoxSession] Connection ended: %s"), *Error);
 	if (bReturningOffline || CurrentOperation == ESessionOperation::Closing) return;
-	DisconnectReason = TEXT("接続が切れました。通信状況を確認してください。\n") + Error;
+	const bool bRoomUnavailable = Error == TEXT("Server full.") || Error == TEXT("Lobby is full.") ||
+	    Error == TEXT("Match already started. Join the next lobby.");
+	DisconnectReason = bRoomUnavailable ? TEXT("Room is closed or full. TBFind to refresh.") :
+	    TEXT("接続が切れました。通信状況を確認してください。\n");
+	if (!bRoomUnavailable && !(bJoining && bDisconnected)) DisconnectReason += Error;
 	CurrentOperation = ESessionOperation::Idle;
 	Leave();
 }
@@ -678,7 +702,39 @@ void UTBSession::ClearChat()
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "UObject/StrongObjectPtr.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBOnlineModeTest, "ToonStory.Session.OnlineMode",
+                                 EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBOnlineModeTest::RunTest(const FString&)
+{
+	const TCHAR* Args = FCommandLine::Get();
+	FString Service;
+	GConfig->GetString(TEXT("OnlineSubsystem"), TEXT("DefaultPlatformService"), Service, GEngineIni);
+	if (FParse::Param(Args, TEXT("LANMode")) || FParse::Param(Args, TEXT("nosteam"))) Service = TEXT("Null");
+	else if (FParse::Param(Args, TEXT("SteamMode"))) Service = TEXT("Steam");
+	const bool bSteam = Service.Equals(TEXT("Steam"), ESearchCase::IgnoreCase);
+	auto* OSS = IOnlineSubsystem::Get();
+	if (!TestNotNull(TEXT("Active online subsystem"), OSS)) return false;
+	TestEqual(TEXT("Actual service matches launch mode"), OSS->GetSubsystemName(), FName(*Service));
+	const FName ExpectedDriver(bSteam ? TEXT("/Script/SteamSockets.SteamSocketsNetDriver")
+	                                 : TEXT("/Script/OnlineSubsystemUtils.IpNetDriver"));
+	int32 GameDrivers = 0;
+	bool bHasReplay = false;
+	for (const auto& Driver : GEngine->NetDriverDefinitions)
+	{
+		if (Driver.DefName == NAME_DemoNetDriver) bHasReplay = true;
+		if (Driver.DefName != NAME_GameNetDriver) continue;
+		++GameDrivers;
+		TestEqual(TEXT("Primary driver"), Driver.DriverClassName, ExpectedDriver);
+		TestEqual(TEXT("Fallback driver"), Driver.DriverClassNameFallback, ExpectedDriver);
+	}
+	TestEqual(TEXT("Exactly one game driver"), GameDrivers, 1);
+	TestTrue(TEXT("Replay driver preserved"), bHasReplay);
+	return true;
+}
 
 namespace
 {
