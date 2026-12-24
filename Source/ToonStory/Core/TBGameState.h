@@ -46,12 +46,20 @@ class TOONSTORY_API ATBGameState : public AGameStateBase
 	GENERATED_BODY()
 public:
 	ATBGameState();
+	void RefreshSuccessor();
+	const APlayerState* GetSuccessor() const { return Successor; }
+	FGuid GetMigrationTicket() const { return MigrationTicket; }
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndReason) override;
 	const FTBStageFraming* ResultFraming() const { return StageFraming.GetPtrOrNull(); }
 	const TArray<TWeakObjectPtr<class AStaticMeshActor>>& TidyProps() const { return TidyRoomProps; }
 private:
+	// 切断後に各端末の参加者一覧が変わっても、同じ後継者と部屋を選べるようにする。
+	UPROPERTY(Replicated)
+	TObjectPtr<APlayerState> Successor;
+	UPROPERTY(Replicated)
+	FGuid MigrationTicket;
 	void ReadResultMarks();
 	TOptional<FTBStageFraming> StageFraming;
 	TArray<TWeakObjectPtr<class AStaticMeshActor>> TidyRoomProps;

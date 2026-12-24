@@ -340,10 +340,12 @@ void ATBHUD::DrawHUD()
 	}
 	if (bConfirmingLeave)
 	{
-		const bool Host = PC->HasAuthority();
-		DrawConfirmation(TBText::String(Host ? TEXT("Root.Room.ConfirmClose") : TEXT("Root.Room.ConfirmLeave")),
-		    Host ? TBText::String(TEXT("Root.Room.CloseDetail")) : FString(), TEXT("CancelLeave"), TEXT("ConfirmLeave"),
-		    TBText::String(Host ? TEXT("Root.Room.Close") : TEXT("Stage.Leave")));
+		FString Detail;
+		if (PC->HasAuthority() && State->GetSuccessor())
+			Detail = TBText::GetLanguage() == TEXT("en") ? TEXT("Others regroup in a new lobby.")
+			    : TEXT("残った人は新ホストのロビーに移ります。");
+		DrawConfirmation(TBText::String(TEXT("Root.Room.ConfirmLeave")), Detail, TEXT("CancelLeave"),
+		    TEXT("ConfirmLeave"), TBText::String(TEXT("Stage.Leave")));
 		return;
 	}
 	if (bPlayersOpen)

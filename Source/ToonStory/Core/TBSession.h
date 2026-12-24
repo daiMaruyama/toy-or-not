@@ -8,6 +8,7 @@
 #include "Engine/EngineBaseTypes.h"
 #include "TimerManager.h"
 #include "Containers/Ticker.h"
+#include "Data/TBTypes.h"
 #include "TBSession.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FTBSessionChanged);
@@ -38,7 +39,7 @@ public:
 	UFUNCTION(BlueprintPure)
 	bool IsBusy() const
 	{
-		return CurrentOperation != ESessionOperation::Idle;
+		return CurrentOperation != ESessionOperation::Idle || Migration.IsSet();
 	}
 	UPROPERTY(BlueprintReadOnly)
 	FString Status = TEXT("Create a room or find friends to begin.");
@@ -55,6 +56,8 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FTBOfflineReturnTest;
 	friend class FTBSessionBuildCompatibilityTest;
+	friend class FTBHostMigrationTest;
+	friend class FTBMigrationRecoveryTest;
 	friend class FTBSessionJoinCleanupTest;
 	friend class FTBUILocalizationRoomsTest;
 #endif
@@ -69,6 +72,34 @@ private:
 		Dropping
 	};
 	ESessionOperation CurrentOperation = ESessionOperation::Idle;
+	struct FMigration
+	{
+		FString Ticket;
+		FString SteamOwner;
+		FString PreviousRoom;
+		FString PreviousSteamOwner;
+		int32 MissingLANSearches = 0;
+		FTBSettings Rules;
+		int32 Stage = 0;
+		ETBTeam Preference = ETBTeam::None;
+		bool bHost = false;
+		bool bTraveling = false;
+		double Deadline = 0;
+		double NextAttempt = 0;
+		double OwnerCheckDeadline = 0;
+		bool Matches(const FOnlineSessionSearchResult& Result) const;
+		bool VerifyOwner(const FNamedOnlineSession* Room) const;
+	};
+	TOptional<FMigration> Migration;
+	void CaptureMigration();
+	bool CheckSteamDeparture(double Now, const FString& Owner);
+	bool RetryMigrationJoin();
+	void TickMigration();
+	void FinishMigrationSearch(bool bSucceeded);
+	void RestoreMigratedLobby();
+	void StartHost();
+	void StartSearch();
+	void StartLeaving();
 	IOnlineSessionPtr Sessions;
 	TSharedPtr<FOnlineSessionSearch> Search;
 	TArray<FOnlineSessionSearchResult> Results;

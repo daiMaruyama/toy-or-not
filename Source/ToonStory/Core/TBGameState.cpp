@@ -11,6 +11,7 @@
 #include "Engine/World.h"
 #include "Engine/Level.h"
 #include "GameFramework/PlayerState.h"
+#include "GameFramework/PlayerController.h"
 #include "GamePlay/TBBox.h"
 #include "GamePlay/TBPushableProps.h"
 #include "GamePlay/TBRoomLighting.h"
@@ -22,6 +23,23 @@ ATBGameState::ATBGameState()
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 	PrimaryActorTick.TickGroup = TG_PostPhysics;
+}
+
+void ATBGameState::RefreshSuccessor()
+{
+	if (!HasAuthority() || GetNetMode() != NM_ListenServer) return;
+	APlayerState* Next = nullptr;
+	for (APlayerState* Player : PlayerArray)
+	{
+		if (!IsValid(Player) || Player->IsABot()) continue;
+		const auto* PC = Cast<APlayerController>(Player->GetOwner());
+		if (!IsValid(PC) || PC->IsLocalController()) continue;
+		if (!Next || Player->GetPlayerId() < Next->GetPlayerId()) Next = Player;
+	}
+	if (Successor == Next) return;
+	Successor = Next;
+	MigrationTicket = Next ? FGuid::NewGuid() : FGuid();
+	ForceNetUpdate();
 }
 
 void ATBGameState::Tick(float DeltaSeconds)
@@ -103,6 +121,8 @@ void ATBGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ATBGameState, Settings);
+	DOREPLIFETIME(ATBGameState, Successor);
+	DOREPLIFETIME(ATBGameState, MigrationTicket);
 	DOREPLIFETIME(ATBGameState, StageName);
 	DOREPLIFETIME(ATBGameState, SelectedStage);
 	DOREPLIFETIME(ATBGameState, bTravelPending);
