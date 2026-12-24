@@ -6,6 +6,7 @@
 #include "GamePlay/Events/TBMomArrivalZone.h"
 #include "Core/TBController.h"
 #include "Core/TBGameState.h"
+#include "Core/TBGameMode.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameHelpers.h"
 #include "Character/TBCharacter.h"
@@ -122,6 +123,11 @@ bool FTBMomEventTest::RunTest(const FString&)
 	Move(0,500); Zone->StartEvent(); Zone->Advance(10);
 	TestEqual(TEXT("Deadline forces human defeat"),Match->Winner,ETBWinner::Toys);
 	TestEqual(TEXT("Deadline ends round"),Match->Phase,ETBPhase::Results);
+	TestEqual(TEXT("Only the missed deadline selects the door scene"),Match->ResultStyle,ETBResultStyle::MomArrival);
+	TestTrue(TEXT("Three cuts preserve ten seconds for emotes"),FMath::IsNearlyEqual(Match->EndTime-Match->ResultStartTime,13.25,.01));
+	TestFalse(TEXT("Results stay hidden during entry"),Match->IsResultRevealed());
+	if (auto* Mode = World->GetAuthGameMode<ATBGameMode>()) Mode->Results.Clear(World);
+	TestEqual(TEXT("No door scene for the next round"),Match->ResultStyle,ETBResultStyle::None);
 	Playing.Hold(); Zone->StartEvent(); ++Match->HidePreparation.Round; Zone->Advance(1);
 	TestFalse(TEXT("Previous round never carries event"),Zone->State.bActive);
 	Match->HidePreparation.EndsAt=Match->GetServerWorldTimeSeconds();

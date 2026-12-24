@@ -165,6 +165,15 @@ void FTBCharacterCamera::ApplyCelebrationView(FMinimalViewInfo& OutResult)
 	DrivingCameraVehicle.Reset();
 	const FVector Focus = Owner.GetActorLocation() + FVector(0, 0, Owner.BaseEyeHeight * .5f);
 	const auto* Match = TB::GS(Owner.GetWorld());
+	if (Match && Match->ResultStyle == ETBResultStyle::MomArrival)
+	{
+		// 玄関と反対向きに撮影。少人数なら中央、両端では本人と隣のおもちゃを収める。
+		const double Slot = Owner.GetActorLocation().Y - Match->ResultShot.GetLocation().Y;
+		OutResult.Location = Owner.GetActorLocation() + FVector(84, -FMath::Clamp(Slot, -19.5, 19.5), 14);
+		OutResult.Rotation = FRotator(-8, 180, 0);
+		OutResult.FOV = 61.f;
+		return;
+	}
 	const bool bAfterBook = Match && Match->ResultStyle == ETBResultStyle::PictureBook;
 	const FRotator View = bAfterBook
 	    ? FRotator(TB::BookShot::EmotePitch, Owner.GetActorRotation().Yaw + TB::BookShot::EmoteYawOffset, 0.f)

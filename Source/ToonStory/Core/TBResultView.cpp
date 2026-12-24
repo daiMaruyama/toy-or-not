@@ -9,6 +9,7 @@
 #include "Data/TBCinematicShots.h"
 #include "Data/TBPresentationData.h"
 #include "GamePlay/TBBookCamera.h"
+#include "GamePlay/TBMomStage.h"
 #include "GamePlay/TBBoxLid.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
 #include "GamePlay/TBRuleMath.h"
@@ -16,6 +17,11 @@
 #include "Camera/CameraActor.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
+
+bool FTBResultView::HidesChat(const ATBGameState& State) const
+{
+	return State.Phase == ETBPhase::Results && State.ResultStyle == ETBResultStyle::MomArrival && !State.IsResultRevealed();
+}
 
 bool FTBResultView::IsSpectatingResults() const
 {
@@ -69,7 +75,7 @@ void FTBResultView::UpdateResultView()
 	}
 	if (!UpdateResultPresentation(*State)) return;
 	ATBCharacter* Target = nullptr;
-	if (State->ResultStyle == ETBResultStyle::PictureBook && !IsSpectatingResults())
+	if ((State->ResultStyle == ETBResultStyle::PictureBook || State->ResultStyle == ETBResultStyle::MomArrival) && !IsSpectatingResults())
 		Target = Owner.GetPawn<ATBCharacter>();
 	else if (IsSpectatingResults())
 	{
@@ -109,6 +115,32 @@ bool FTBResultView::UpdateResultPresentation(const ATBGameState& State)
 {
 	const auto& Feel = TB::PresentationData().Result;
 	const ETBResultStyle Style = State.ResultStyle;
+	if (Style == ETBResultStyle::MomArrival)
+	{
+		bResultCut = !bResultRevealed;
+		bResultRevealed = State.IsResultRevealed();
+		// 最初の数フレームは戸板や人物の材質が描画されるまで覆う。
+		const float Darkness = 1.f - FMath::SmoothStep(.12f, .36f, float(State.ResultElapsed()));
+		if (Owner.PlayerCameraManager && Darkness > 0.f)
+		{
+			Owner.PlayerCameraManager->SetManualCameraFade(Darkness, FLinearColor::Black, false);
+			bResultFade = true;
+		}
+		else if (Owner.PlayerCameraManager && bResultFade)
+		{
+			Owner.PlayerCameraManager->StopCameraFade();
+			bResultFade = false;
+		}
+		if (!bResultRevealed)
+		{
+			ATBMomStage::ShowEntry(Owner, State, ResultCamera);
+			return false;
+		}
+		if (bResultCut && Owner.PlayerCameraManager) Owner.PlayerCameraManager->SetGameCameraCutThisFrame();
+		if (ResultCamera.IsValid()) ResultCamera->Destroy();
+		ResultCamera.Reset();
+		return true;
+	}
 	if (Style == ETBResultStyle::TidyRoom)
 	{
 		bResultRevealed = TB::TidyShot::UpdateCamera(Owner, State, ResultCamera, bResultRevealed);

@@ -127,6 +127,8 @@ struct TOONSTORY_API FTBGuideLine
 struct TOONSTORY_API FTBGuideContext
 {
 	ETBGuideScene Scene = ETBGuideScene::None;
+	// おもちゃの自由時間には、ロビーと同じエモートの行を使う。
+	bool bToyCelebration = false;
 	// 今の状態の札。行の「濃くする条件」はここにあるかどうかで決まる。
 	FGameplayTagContainer States;
 	// ガイドを消している（切り替えのキーの札だけ出す）。

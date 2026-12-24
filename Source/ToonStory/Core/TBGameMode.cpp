@@ -997,7 +997,8 @@ void ATBGameMode::Finish(ETBWinner Winner, const FString& Why, bool Abort, ETBRe
 		It->DropToy();
 		It->ApplyState();
 	}
-	if (!Abort && MatchInfo->ResultStyle == ETBResultStyle::TidyRoom) Results.PlaceWinners(GetWorld());
+	if (!Abort && (MatchInfo->ResultStyle == ETBResultStyle::TidyRoom || MatchInfo->ResultStyle == ETBResultStyle::MomArrival))
+		Results.PlaceWinners(GetWorld());
 }
 
 // 退出者の状態を整理し、両陣営が残っていれば試合を続ける。

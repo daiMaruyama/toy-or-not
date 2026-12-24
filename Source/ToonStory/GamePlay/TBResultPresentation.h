@@ -23,6 +23,7 @@ public:
 
 private:
 	void PlaceVehicleWinners(UWorld* World, class ATBGameState* State);
+	TWeakObjectPtr<class ATBMomStage> MomStage;
 	TWeakObjectPtr<class ATBGardenDrive> GardenStage;
 	bool bResultPlaced = true;
 	TArray<TWeakObjectPtr<AActor>> TidyHiddenProps;

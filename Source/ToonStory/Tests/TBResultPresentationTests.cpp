@@ -354,6 +354,38 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	PC->UpdateResultView();
 	TestNull(TEXT("No shot camera for direct results"), Cast<ACameraActor>(PC->GetViewTarget()));
 
+	// 箱にいたおもちゃも舞台に並び、子どものアップが終わってから勝者の入力を受け付ける。
+	Playing.Hold(World->GetTimeSeconds() + 600);
+	Info->ToyState = ETBToyState::Boxed;
+	Mode->Finish(ETBWinner::Toys, TEXT("test"), false, ETBResultStyle::MomArrival);
+	TestTrue(TEXT("Toy lineup is ready before the camera cut"), Mode->Results.IsPlaced());
+	TestEqual(TEXT("Starts closed"), TB::MomShot::DoorAngle(0.f), 0.f);
+	TestTrue(TEXT("Door bursts open"), TB::MomShot::DoorAngle(1.f) > 90.f);
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 1.87;
+	PC->UpdateResultView();
+	auto* Entry = Cast<ACameraActor>(PC->GetViewTarget());
+	if (!TestNotNull(TEXT("Entry camera"), Entry)) return false;
+	const FVector Entrance = Entry->GetActorLocation();
+	const auto* Lens = Entry->GetCameraComponent();
+	TestEqual(TEXT("Mother stays in color"), Lens->PostProcessBlendWeight, 0.f);
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 1.88;
+	PC->UpdateResultView();
+	TestTrue(TEXT("Cut to child, not a camera pan"), FVector::Dist(Entrance, Entry->GetActorLocation()) > 300.);
+	TestTrue(TEXT("Only the reaction camera uses monochrome"), Lens->PostProcessBlendWeight == 1.f &&
+	    Lens->PostProcessSettings.bOverride_ColorSaturation && Lens->PostProcessSettings.ColorSaturation.W == 0.);
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 3.24;
+	PC->UpdateResultView();
+	TestTrue(TEXT("Camera holds on the surprised child"), Cast<ACameraActor>(PC->GetViewTarget()) && !PC->IsResultShown());
+	TestTrue(TEXT("Cannot emote during entry"), !Toy->IsCelebrating() && !Toy->TryEmote(ETBEmoteKind::Wave));
+	TestTrue(TEXT("Boxed toy joins the group"), FVector::Dist(Toy->GetActorLocation(), State->ResultShot.GetLocation()) < 300.);
+	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 3.26;
+	PC->UpdateResultView();
+	TestTrue(TEXT("Boxed winner sees own toy after the reaction"), Toy->IsCelebrating() && PC->GetViewTarget() == Toy && PC->IsResultShown());
+	Info->Team = ETBTeam::Human;
+	TestTrue(TEXT("Children can only spectate"), PC->IsSpectatingResults() && !Toy->TryEmote(ETBEmoteKind::Wave));
+	Info->Team = ETBTeam::Toy;
+	Info->ToyState = ETBToyState::Free;
+
 	// 人間の勝ちは、箱の部屋のふたがあればふた、無ければ直接リザルトへ。
 	Playing.Hold(World->GetTimeSeconds() + 600);
 	Mode->Finish(ETBWinner::Humans, TEXT("test"));
@@ -437,6 +469,95 @@ struct FReviewPlayers
 	TArray<TWeakObjectPtr<ULocalPlayer>> Created;
 	bool bDisabled;
 };
+
+// 描画確認を兼ねるため、試合を終了してよい単独起動でのみ実行する。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBMomStageReview, "ToonStory.Review.MomStage",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBMomStageReview::RunTest(const FString&)
+{
+	if (!FParse::Param(FCommandLine::Get(), TEXT("MomStageReview"))) return true;
+	UWorld* World = nullptr;
+	for (const auto& Context : GEngine->GetWorldContexts())
+		if (Context.WorldType == EWorldType::Game) World = Context.World();
+	if (!World || World->GetNetMode() != NM_Standalone || !World->GetGameViewport()) return false;
+	auto* State = World->GetGameState<ATBGameState>();
+	auto* Mode = World->GetAuthGameMode<ATBGameMode>();
+	auto* Witness = Cast<ATBController>(World->GetFirstPlayerController());
+	auto Players = MakeShared<FReviewPlayers>(*World->GetGameViewport());
+	auto* Friend = Players->Add();
+	auto* Human = Players->Add();
+	if (!Witness || !Friend || !Human || !Mode || !State) return false;
+	World->GetGameViewport()->SetForceDisableSplitscreen(true);
+	TBTest::BeginPlaying(*State);
+	State->EndTime = State->GetServerWorldTimeSeconds() + 600.;
+	++State->HidePreparation.Round;
+	for (auto* PC : {Witness, Friend, Human})
+	{
+		auto* Body = PC->GetPawn<ATBCharacter>();
+		if (!Body || !Body->TBPS()) return false;
+		auto* Info = Body->TBPS();
+		Info->Team = PC == Human ? ETBTeam::Human : ETBTeam::Toy;
+		Info->ToyState = PC == Witness ? ETBToyState::Boxed : ETBToyState::Free;
+		if (PC != Human)
+		{
+			auto* Model = Cast<ATBToyCharacter>(Body);
+			if (!Model) return false;
+			Model->SelectedToyIndex = Model->ToyCatalogue.IndexOfByPredicate([PC, Witness](TSubclassOf<AActor> Class)
+			{
+				return Class && Class->GetName().Contains(PC == Witness ? TEXT("Teddy") : TEXT("Duck"));
+			});
+			if (!TestTrue(TEXT("Review model available"), Model->SelectedToyIndex != INDEX_NONE)) return false;
+			Model->RefreshToyPresentation();
+		}
+		Body->ApplyState();
+		PC->ClientPreparationRole(State->HidePreparation.Round, Info->Team);
+	}
+	const double Ready = World->GetTimeSeconds() + 1.;
+	const bool Record = FParse::Param(FCommandLine::Get(), TEXT("MomReel"));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=]()
+	{
+		if (World->GetTimeSeconds() < Ready) return false;
+		if (UTBLoadingScreenSubsystem::IsCovering(World->GetGameInstance()) && World->GetTimeSeconds() < Ready + 30.) return false;
+		Mode->Finish(ETBWinner::Toys, TEXT("test"), false, ETBResultStyle::MomArrival);
+		if (Record) RecordResultReel(State);
+		return true;
+	}));
+	auto Beat = MakeShared<int32>(0);
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=, this]()
+	{
+		const double Time = State->ResultElapsed();
+		const double At[] = {.60, 1.42, 2.22, 2.98, 3.56, 4.45, 6.2, 9.2, 11.7};
+		if (State->Phase != ETBPhase::Results) { AddError(TEXT("Unexpected end of scene")); return true; }
+		if (*Beat >= UE_ARRAY_COUNT(At))
+		{
+			if (Record && Time < TB::MomShot::FreeTimeStart + 9.96) return false;
+			Players->Restore();
+			return true;
+		}
+		if (Time < At[*Beat]) return false;
+		auto* Toy = Witness->GetPawn<ATBToyCharacter>();
+		if (*Beat == 1 || *Beat == 2 || *Beat == 3)
+			TestTrue(TEXT("Entry blocks input"), !Toy->TryEmote(ETBEmoteKind::Wave) && !Witness->IsResultShown());
+		if (*Beat == 4)
+		{
+			TestTrue(TEXT("Boxed toy can wave"), Toy->TryEmote(ETBEmoteKind::Wave));
+			TestTrue(TEXT("Free toy can dance"), Friend->GetPawn<ATBCharacter>()->TryEmote(ETBEmoteKind::Dance));
+			TestTrue(TEXT("Human watches both winners"), Human->IsSpectatingResults() && Human->ResultViewCandidates().Num() == 2 &&
+			    !Human->GetPawn<ATBCharacter>()->TryEmote(ETBEmoteKind::Wave));
+			TestTrue(TEXT("Original toy size"), Toy->ToyVisual->GetRelativeScale3D().Equals(FVector(TBToyPresentation::SizeScale)));
+		}
+		if (*Beat >= 6)
+		{
+			const ETBEmoteKind More[] = {ETBEmoteKind::Cheer, ETBEmoteKind::Surprise, ETBEmoteKind::Dance};
+			TestTrue(TEXT("Winners can change emotes"), Toy->TryEmote(More[*Beat - 6]));
+			TestTrue(TEXT("Second winner can change emotes"), Friend->GetPawn<ATBCharacter>()->TryEmote(More[(*Beat - 5) % 3]));
+		}
+		if (!Record) FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / FString::Printf(TEXT("MomReview/shot-%d.png"), *Beat), true, false);
+		++*Beat;
+		return false;
+	}));
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBPictureBookReview, "ToonStory.PictureBook.OnStage",
 	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)

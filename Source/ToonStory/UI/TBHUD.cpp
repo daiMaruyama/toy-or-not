@@ -234,6 +234,61 @@ void ATBHUD::PostRender()
 	if (GazeShadeWidget && !bGazeShadeWanted) GazeShadeWidget->Hide();
 }
 
+// 演出の時刻から毎フレーム再現し、参加が遅れた端末でも同じカットに合わせる。
+void ATBHUD::DrawMomAccents(float Time)
+{
+	using namespace TB::MomShot;
+	if (Time < ReactionStart) return;
+	if (Time < FreeTimeStart)
+	{
+		// 網点は画面に固定し、寄りの動きで模様が泳がないようにする。
+		if (ReactionTone)
+		{
+			const float Pitch = FMath::Max(6.f, FMath::RoundToFloat(Canvas->ClipY / 90.f));
+			DrawTexture(ReactionTone, 0, 0, Canvas->ClipX, Canvas->ClipY, 0, 0,
+			            Canvas->ClipX / Pitch, Canvas->ClipY / Pitch, FLinearColor(0, 0, 0, .32f));
+		}
+		return;
+	}
+	const float Age = Time - FreeTimeStart;
+	const FVector2D Size(Canvas->ClipX, Canvas->ClipY);
+	const float Scale = FMath::Min(Canvas->ClipX / 960.f, Canvas->ClipY / 540.f);
+	const FLinearColor Gold(1.f, .65f, .08f);
+	TArray<FCanvasUVTri> Shapes;
+	auto Triangle = [&](FVector2D A, FVector2D B, FVector2D C, FLinearColor Color)
+	{
+		FCanvasUVTri& Tri = Shapes.AddDefaulted_GetRef();
+		Tri.V0_Pos = A;
+		Tri.V1_Pos = B;
+		Tri.V2_Pos = C;
+		Tri.V0_Color = Tri.V1_Color = Tri.V2_Color = Color;
+	};
+	// 紙吹雪は中央を避け、左右に寄せる。
+	const FLinearColor Colors[] = {Gold, {1.f,.12f,.18f}, {.12f,.9f,.86f}, {1.f,.94f,.72f}};
+
+	// 紙の勝利札に沿って色旗を飾る。
+	for (int32 i = 0; i < 18; ++i)
+	{
+		const double X = (i + .5) / 18.;
+		const FVector2D Point(X * Size.X, (.025 + .14 * FMath::Sin(PI * X)) * Size.Y);
+		const FVector2D Half(Size.X / 39., .011 * Size.Y * FMath::Cos(PI * X));
+		Triangle(Point - Half, Point + Half, Point + FVector2D(0., Scale * 27.), Colors[i % 4]);
+	}
+	for (int32 i = 0; i < 48; ++i)
+	{
+		const float Phase = i * 5.37f + Age * 3.8f;
+		const float X = .05f + .36f * (i * 17 % 47) / 47.f + .04f * FMath::Sin(Phase);
+		const float Y = FMath::Frac(i * .384f + Age * (.18f + .025f * (i % 6)));
+		const FVector2D Center = Size * FVector2D(i % 2 ? X : 1.f - X, Y * 1.06f - .03f);
+		const FVector2D A = FVector2D(FMath::Cos(Phase), FMath::Sin(Phase)) * Scale * 6.;
+		const FVector2D B = FVector2D(-A.Y, A.X) * (.34 + .21 * FMath::Sin(Phase * 2.f));
+		const auto Color = Colors[(i + i / 5) % 4];
+		Triangle(Center - A - B, Center + A - B, Center + A + B, Color);
+		Triangle(Center + A + B, Center - A + B, Center - A - B, Color);
+	}
+	Canvas->K2_DrawTriangle(nullptr, Shapes);
+}
+
 void ATBHUD::DrawTidySparkles(const ATBGameState& State)
 {
 	// 元の960×540の構図で、家具や床にきらめきを置く位置。
@@ -360,6 +415,8 @@ void ATBHUD::DrawHUD()
 	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted)
 	{
+		if (State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::MomArrival)
+			DrawMomAccents(State->ResultElapsed());
 		if (State->ResultStyle == ETBResultStyle::TidyRoom && !State->IsResultRevealed())
 			DrawTidySparkles(*State);
 		else
@@ -510,6 +567,8 @@ void ATBHUD::PrepareControls(const ATBGameState& MatchState, ATBController& Cont
 	if (!Context.bOpenMic && !Context.bMicMuted) Context.States.AddTag(TB::Guide::Tags::PushToTalk);
 	Context.bHidden = Settings && Settings->IsGuideHidden();
 
+	Context.bToyCelebration = Context.Scene == ETBGuideScene::Results && MatchState.ResultStyle == ETBResultStyle::MomArrival &&
+	    Character && Character->IsCelebrating();
 	ControlsView = TB::Guide::Build(GuideTable, &Controller, Context);
 }
 

@@ -17,6 +17,7 @@
 #include "GamePlay/Items/TBEscapeExit.h"
 #include "GamePlay/Items/TBGardenDrive.h"
 #include "GamePlay/TBBoxLid.h"
+#include "GamePlay/TBMomStage.h"
 #include "GamePlay/TBDummyToy.h"
 #include "GamePlay/TBPickup.h"
 
@@ -66,6 +67,17 @@ void FTBResultPresentation::Begin(UWorld* World, ETBResultStyle Style)
 			ResultVehicle->StartResultDrive(ResultExit->ResultPassPoint(), State->ResultStartTime, Feel.CoverSeconds);
 		}
 	}
+	else if (State->Winner == ETBWinner::Toys && Style == ETBResultStyle::MomArrival)
+	{
+		// 庭の演出と同じく、試合用の地形や扉から離れた位置に設ける。
+		const FVector Origin(0, 0, 24000);
+		MomStage = World->SpawnActor<ATBMomStage>(Origin, FRotator::ZeroRotator);
+		if (MomStage.IsValid())
+		{
+			State->ResultStyle = Style;
+			State->ResultShot = MomStage->GetActorTransform();
+		}
+	}
 	else if (State->Winner == ETBWinner::Humans && Style == ETBResultStyle::TidyRoom)
 	{
 		State->ResultStyle = Style;
@@ -97,6 +109,7 @@ void FTBResultPresentation::Begin(UWorld* World, ETBResultStyle Style)
 	// 結果の画面を見られる時間は変えず、演出の分だけ延ばす。
 	const float TransitionSeconds = State->ResultStyle == ETBResultStyle::None ? 0.f : Feel.CoverSeconds + Feel.RevealSeconds;
 	const float IntroSeconds = State->ResultStyle == ETBResultStyle::TidyRoom ? ATBGameState::TidyRoomSeconds :
+	    State->ResultStyle == ETBResultStyle::MomArrival ? TB::MomShot::FreeTimeStart :
 	    State->ResultGarden ? ATBGardenDrive::FreeTime : TransitionSeconds;
 	State->EndTime = State->ResultStartTime +
 	    (State->ResultStyle == ETBResultStyle::PictureBook ? ATBGameState::BookSeconds() : IntroSeconds) + DurationSeconds;
@@ -109,6 +122,12 @@ void FTBResultPresentation::PlaceWinners(UWorld* World)
 	auto* State = TB::GS(World);
 	if (bResultPlaced || !State) return;
 	bResultPlaced = true;
+	if (State->ResultStyle == ETBResultStyle::MomArrival && MomStage.IsValid())
+	{
+		for (TActorIterator<ATBEscapeVehicle> It(World); It; ++It) It->ReleasePassengers();
+		MomStage->PlaceToys(*State);
+		return;
+	}
 	const bool bBook = State->ResultStyle == ETBResultStyle::PictureBook;
 	if (State->ResultStyle == ETBResultStyle::TidyRoom || bBook)
 	{
@@ -202,6 +221,8 @@ void FTBResultPresentation::DismountGardenPassengers(UWorld* World)
 
 void FTBResultPresentation::Clear(UWorld* World)
 {
+	if (MomStage.IsValid()) MomStage->Destroy();
+	MomStage.Reset();
 	for (const auto& Prop : TidyHiddenProps)
 		if (Prop.IsValid()) Prop->SetActorHiddenInGame(false);
 	for (const auto& Prop : TidyDisabledProps)

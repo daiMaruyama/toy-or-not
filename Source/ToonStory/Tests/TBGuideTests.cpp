@@ -128,6 +128,12 @@ bool FTBGuideSelectTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Start is dim for a guest"), Lobby.Lines[0].bDim);
 	TestFalse(TEXT("Start is bright for the host"), Build(Table, nullptr, Context(ETBGuideScene::Lobby, {Tags::Host})).Lines[0].bDim);
 	TestEqual(TEXT("No emotes in a match"), Human.Emotes.Num(), 0);
+	auto Results = Context(ETBGuideScene::Results);
+	TestTrue(TEXT("Spectators get no lobby gestures"), Build(Table, nullptr, Results).Emotes.IsEmpty());
+	Results.bToyCelebration = true;
+	const auto Winners = Build(Table, nullptr, Results);
+	TestEqual(TEXT("Toy winners get the lobby gestures"), Winners.Emotes.Num(), 1);
+	TestTrue(TEXT("No lobby commands during the celebration"), Winners.Lines.IsEmpty());
 
 	// 声を送っているかと声の大きさは、そのまま渡る。
 	FTBGuideContext Talking = Context(ETBGuideScene::Human);
