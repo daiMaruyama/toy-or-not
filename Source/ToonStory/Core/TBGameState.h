@@ -39,6 +39,19 @@ struct FTBHidePreparation
 	double EndsAt = 0;
 };
 
+// 切断時に他のプレイヤーのActorが消えていても、全員が同じ順番で辞退を判定できるようにする。
+USTRUCT()
+struct FTBHostCandidate
+{
+	GENERATED_BODY()
+	UPROPERTY()
+	int32 PlayerId = INDEX_NONE;
+	UPROPERTY()
+	FString SteamId;
+	UPROPERTY()
+	FGuid Withdrawal;
+};
+
 /** 試合設定・残り時間・勝敗など、全員が参照する情報を持つ。 */
 UCLASS()
 class TOONSTORY_API ATBGameState : public AGameStateBase
@@ -47,7 +60,7 @@ class TOONSTORY_API ATBGameState : public AGameStateBase
 public:
 	ATBGameState();
 	void RefreshSuccessor();
-	const APlayerState* GetSuccessor() const { return Successor; }
+	const TArray<FTBHostCandidate>& GetHostCandidates() const { return HostCandidates; }
 	FGuid GetMigrationTicket() const { return MigrationTicket; }
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void BeginPlay() override;
@@ -57,7 +70,7 @@ public:
 private:
 	// 切断後に各端末の参加者一覧が変わっても、同じ後継者と部屋を選べるようにする。
 	UPROPERTY(Replicated)
-	TObjectPtr<APlayerState> Successor;
+	TArray<FTBHostCandidate> HostCandidates;
 	UPROPERTY(Replicated)
 	FGuid MigrationTicket;
 	void ReadResultMarks();

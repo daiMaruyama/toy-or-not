@@ -48,15 +48,24 @@ void UTBSession::CaptureMigration()
 	const auto* State = World->GetGameState<ATBGameState>();
 	const auto* PC = GetGameInstance()->GetFirstLocalPlayerController();
 	const auto* Local = PC ? PC->GetPlayerState<ATBPlayerState>() : nullptr;
-	const auto* Next = State ? State->GetSuccessor() : nullptr;
-	if (!Room || !Local || !IsValid(Next) || !State->GetMigrationTicket().IsValid()) return;
+	if (!Room || !Local || !State || !State->GetMigrationTicket().IsValid()) return;
 
+	const auto& Candidates = State->GetHostCandidates();
+	const int32 LocalIndex = Candidates.IndexOfByPredicate([Local](const FTBHostCandidate& Candidate)
+	{
+		return Candidate.PlayerId == Local->GetPlayerId();
+	});
+	if (LocalIndex == INDEX_NONE) return;
 	const bool bLAN = Room->SessionSettings.bIsLANMatch;
-	if (!bLAN && (!Next->GetUniqueId().IsValid() || !Room->OwningUserId.IsValid())) return;
+	if (!bLAN && !Room->OwningUserId.IsValid()) return;
+	for (const auto& Entry : Candidates)
+		if (!Entry.Withdrawal.IsValid() || (!bLAN && Entry.SteamId.IsEmpty())) return;
 	auto& Plan = Migration.Emplace();
-	Plan.bHost = Local == Next;
+	Plan.Candidates = Candidates;
+	Plan.LocalIndex = LocalIndex;
+	Plan.bHost = LocalIndex == 0;
 	Plan.Ticket = State->GetMigrationTicket().ToString(EGuidFormats::Digits);
-	if (!bLAN) Plan.SteamOwner = Next->GetUniqueId().ToString();
+	if (!bLAN) Plan.SteamOwner = Candidates[0].SteamId;
 	// 自分だけの通信断なら、後継者以外も新しい部屋を待ち続けずに操作を戻す。
 	if (!bRoomClosed)
 	{
@@ -84,6 +93,37 @@ bool UTBSession::CheckSteamDeparture(double Now, const FString& Owner)
 		    : TEXT("ホストの退出を確認できませんでした。もう一度部屋を探してください。"));
 	}
 	return false;
+}
+
+// 作成や参加を送信した後は、遅れて届く成功通知による移動と競合させない。
+bool UTBSession::CanCancelMigration() const
+{
+	return Migration && Migration->Deadline > 0 && !Migration->bTraveling && !bReturningOffline &&
+	    (CurrentOperation == ESessionOperation::Idle || CurrentOperation == ESessionOperation::Finding);
+}
+
+void UTBSession::CancelMigration()
+{
+	if (!CanCancelMigration()) return;
+	const bool bFinding = CurrentOperation == ESessionOperation::Finding;
+	const FMigration Plan = MoveTemp(Migration.GetValue());
+	Migration.Reset();
+	CurrentOperation = ESessionOperation::Idle;
+	if (bFinding && Sessions.IsValid()) Sessions->CancelFindSessions();
+	Search.Reset();
+	Rooms.Reset();
+	Results.Reset();
+	// 一般参加者も後から候補になり得る。自分より後の人にだけ辞退を知らせる。
+	PublishWithdrawal(Plan);
+	const FString Notice = TBText::GetLanguage() == TEXT("en") ? TEXT("Reconnection cancelled.")
+	    : TEXT("再接続をキャンセルしました。");
+	if (Sessions.IsValid() && Sessions->GetNamedSession(NAME_GameSession))
+	{
+		CurrentOperation = ESessionOperation::Dropping;
+		if (Sessions->GetSessionState(NAME_GameSession) != EOnlineSessionState::Destroying &&
+		    !Sessions->DestroySession(NAME_GameSession)) CurrentOperation = ESessionOperation::Idle;
+	}
+	Message(Notice);
 }
 
 // 参加失敗後も同じ部屋の識別子と最初の期限を維持する。残ったセッションは次の検索前に破棄する。
@@ -134,7 +174,12 @@ void UTBSession::TickMigration()
 			Sessions->DestroySession(NAME_GameSession);
 		return;
 	}
-	if (Migration->bHost && Migration->PreviousRoom.IsEmpty()) StartHost();
+	if (Migration->bHost && Migration->PreviousRoom.IsEmpty())
+	{
+		// 通常退出ではすぐに作成できるため、タイトルで辞退する時間を確保する。
+		if (Now < Migration->HostNotBefore) Migration->NextAttempt = Migration->HostNotBefore;
+		else StartHost();
+	}
 	else StartSearch();
 }
 
@@ -152,8 +197,19 @@ void UTBSession::FinishMigrationSearch(bool bSucceeded)
 			return;
 		}
 	}
+	if (Migration->ApplyWithdrawals(Search->SearchResults) && Migration->bHost)
+	{
+		Migration->HostNotBefore = FPlatformTime::Seconds() + 5.0;
+		Message(TBText::GetLanguage() == TEXT("en") ? TEXT("You are next to host. Cancel to pass.")
+		    : TEXT("次のホストに選ばれました。辞退できます。"));
+	}
 	if (Migration->bHost)
 	{
+		if (Migration->PreviousRoom.IsEmpty())
+		{
+			Migration->NextAttempt = Migration->HostNotBefore;
+			return;
+		}
 		// 一度の応答漏れで昇格しない。失敗した検索は回数に含めない。
 		if (++Migration->MissingLANSearches >= 2) Migration->PreviousRoom.Reset();
 		Migration->NextAttempt = 0;

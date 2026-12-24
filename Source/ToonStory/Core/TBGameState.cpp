@@ -28,17 +28,30 @@ ATBGameState::ATBGameState()
 void ATBGameState::RefreshSuccessor()
 {
 	if (!HasAuthority() || GetNetMode() != NM_ListenServer) return;
-	APlayerState* Next = nullptr;
+	TArray<const APlayerState*> Players;
 	for (APlayerState* Player : PlayerArray)
 	{
 		if (!IsValid(Player) || Player->IsABot()) continue;
 		const auto* PC = Cast<APlayerController>(Player->GetOwner());
 		if (!IsValid(PC) || PC->IsLocalController()) continue;
-		if (!Next || Player->GetPlayerId() < Next->GetPlayerId()) Next = Player;
+		Players.Add(Player);
 	}
-	if (Successor == Next) return;
-	Successor = Next;
-	MigrationTicket = Next ? FGuid::NewGuid() : FGuid();
+	Players.Sort([](const APlayerState& A, const APlayerState& B) { return A.GetPlayerId() < B.GetPlayerId(); });
+	TArray<FTBHostCandidate> Next;
+	bool bChanged = Players.Num() != HostCandidates.Num();
+	for (const auto* Player : Players)
+	{
+		const int32 Index = Next.Num();
+		auto& Entry = Next.AddDefaulted_GetRef();
+		Entry.PlayerId = Player->GetPlayerId();
+		if (Player->GetUniqueId().IsValid()) Entry.SteamId = Player->GetUniqueId().ToString();
+		bChanged = bChanged || HostCandidates[Index].PlayerId != Entry.PlayerId || HostCandidates[Index].SteamId != Entry.SteamId;
+	}
+	if (!bChanged) return;
+	// 前回の辞退通知を、新しい参加者構成に持ち込まない。
+	for (auto& Entry : Next) Entry.Withdrawal = FGuid::NewGuid();
+	HostCandidates = MoveTemp(Next);
+	MigrationTicket = HostCandidates.IsEmpty() ? FGuid() : FGuid::NewGuid();
 	ForceNetUpdate();
 }
 
@@ -121,7 +134,7 @@ void ATBGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ATBGameState, Settings);
-	DOREPLIFETIME(ATBGameState, Successor);
+	DOREPLIFETIME(ATBGameState, HostCandidates);
 	DOREPLIFETIME(ATBGameState, MigrationTicket);
 	DOREPLIFETIME(ATBGameState, StageName);
 	DOREPLIFETIME(ATBGameState, SelectedStage);

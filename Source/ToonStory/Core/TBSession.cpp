@@ -30,8 +30,9 @@ namespace
 {
 	constexpr double OfflineReturnTimeoutSeconds = 30.0;
 	const FName GameKey(TEXT("TOYBOX_BUILD"));
-	const FString BuildTag(TEXT("ToonStory_HostMigration_20261222"));
+	const FString BuildTag(TEXT("ToonStory_HostMigration_20261225"));
 	const FName MigrationKey(TEXT("TB_RETURN"));
+	const FName WithdrawalKey(TEXT("TB_DECLINE"));
 	const FName LobbyKey(TEXT("LOBBY_OPEN"));
 
 	bool IsOpenRoom(const FOnlineSessionSearchResult& Result)
@@ -72,6 +73,7 @@ void UTBSession::Deinitialize()
 	}
 	if (Sessions.IsValid())
 	{
+		ExpireWithdrawals(TNumericLimits<double>::Max());
 		Sessions->ClearOnCreateSessionCompleteDelegate_Handle(CreateSessionHandle);
 		Sessions->ClearOnFindSessionsCompleteDelegate_Handle(FindSessionsHandle);
 		Sessions->ClearOnJoinSessionCompleteDelegate_Handle(JoinSessionHandle);
@@ -193,6 +195,15 @@ void UTBSession::StartHost()
 // 部屋作成後は専用ロビーをリッスンサーバーとして開く。
 void UTBSession::Created(FName Name, bool bSucceeded)
 {
+	if (WithdrawalNotices.Contains(Name))
+	{
+		if (!bSucceeded)
+		{
+			WithdrawalNotices.Remove(Name);
+			UE_LOG(LogTemp, Warning, TEXT("[TBHostMigration] 辞退通知を公開できませんでした"));
+		}
+		return;
+	}
 	if (Name != NAME_GameSession || CurrentOperation != ESessionOperation::Creating)
 	{
 		return;
@@ -318,6 +329,80 @@ void UTBSession::LobbyUpdated(FName Name, bool bSucceeded)
 			RefreshLobbyAvailability();
 		}
 	}
+}
+
+// 辞退は参加不可の短期通知として、通常のゲームとは別名で公開する。マップ移動や待ち受けは行わない。
+void UTBSession::PublishWithdrawal(const FMigration& Plan)
+{
+	if (!Sessions.IsValid() || !Plan.Candidates.IsValidIndex(Plan.LocalIndex + 1) || Plan.LocalIndex < 0) return;
+	const FString Code = Plan.Candidates[Plan.LocalIndex].Withdrawal.ToString(EGuidFormats::Digits);
+	const FName Name(*FString::Printf(TEXT("TBDecline_%s"), *Code));
+	FOnlineSessionSettings Settings;
+	Settings.NumPublicConnections = 2;
+	Settings.bIsLANMatch = Plan.SteamOwner.IsEmpty();
+	Settings.bShouldAdvertise = true;
+	Settings.bAllowJoinInProgress = true;
+	Settings.bAllowInvites = false;
+	Settings.bUsesPresence = !Settings.bIsLANMatch;
+	Settings.bUseLobbiesIfAvailable = !Settings.bIsLANMatch;
+	const auto Advertise = EOnlineDataAdvertisementType::ViaOnlineServiceAndPing;
+	Settings.Set(GameKey, BuildTag, Advertise);
+	Settings.Set(MigrationKey, Plan.Ticket, Advertise);
+	Settings.Set(LobbyKey, false, Advertise);
+	Settings.Set(WithdrawalKey, Code, Advertise);
+	WithdrawalNotices.Add(Name, Plan.Deadline);
+	if (!Sessions->CreateSession(0, Name, Settings) && WithdrawalNotices.Remove(Name))
+		UE_LOG(LogTemp, Warning, TEXT("[TBHostMigration] 辞退通知を開始できませんでした"));
+}
+
+void UTBSession::ExpireWithdrawals(double Now)
+{
+	for (auto It = WithdrawalNotices.CreateIterator(); It; ++It)
+	{
+		if (Now < It.Value()) continue;
+		const FName Name = It.Key();
+		if (Sessions.IsValid() && Sessions->GetNamedSession(Name))
+		{
+			if (Sessions->GetSessionState(Name) == EOnlineSessionState::Creating) continue;
+			if (!Sessions->DestroySession(Name))
+			{
+				It.Value() = Now + 2.0;
+				continue;
+			}
+		}
+		It.RemoveCurrent();
+	}
+}
+
+// 通知が届く順番は端末ごとに異なる。自分より前の候補が全員辞退した場合だけ作成を引き受ける。
+bool UTBSession::FMigration::ApplyWithdrawals(const TArray<FOnlineSessionSearchResult>& Results)
+{
+	if (bHost || !Candidates.IsValidIndex(LocalIndex) || Ticket.IsEmpty()) return false;
+	for (const auto& Result : Results)
+	{
+		const auto& Room = Result.Session;
+		const auto& Settings = Room.SessionSettings;
+		FString Tag, ReturnTicket, Code;
+		bool bOpen = true;
+		if (!Result.IsValid() || Settings.bIsLANMatch != SteamOwner.IsEmpty() ||
+		    !Settings.Get(GameKey, Tag) || Tag != BuildTag || !Settings.Get(LobbyKey, bOpen) || bOpen ||
+		    !Settings.Get(MigrationKey, ReturnTicket) || ReturnTicket != Ticket || !Settings.Get(WithdrawalKey, Code)) continue;
+		for (int32 Index = HostIndex; Index < LocalIndex; ++Index)
+		{
+			const auto& Candidate = Candidates[Index];
+			if (!Candidate.Withdrawal.IsValid() || Code != Candidate.Withdrawal.ToString(EGuidFormats::Digits)) continue;
+			if (!Settings.bIsLANMatch && (!Room.OwningUserId.IsValid() ||
+			    Room.OwningUserId->ToString() != Candidate.SteamId)) continue;
+			Withdrawn.Add(Index);
+		}
+	}
+	const int32 Previous = HostIndex;
+	while (HostIndex < LocalIndex && Withdrawn.Contains(HostIndex)) ++HostIndex;
+	if (HostIndex == Previous) return false;
+	bHost = HostIndex == LocalIndex;
+	if (!SteamOwner.IsEmpty()) SteamOwner = Candidates[HostIndex].SteamId;
+	UE_LOG(LogTemp, Log, TEXT("[TBHostMigration] 辞退を確認 次の候補=%d 自分が後継者=%d"), HostIndex, bHost);
+	return true;
 }
 
 bool UTBSession::FMigration::Matches(const FOnlineSessionSearchResult& Result) const
@@ -503,7 +588,11 @@ void UTBSession::Accepted(bool bSucceeded, int32 LocalUser, TSharedPtr<const FUn
 // 処理中の非同期操作は取り消さず、完了を待ってから退出してもらう。
 void UTBSession::Leave()
 {
-	if (Migration) return;
+	if (Migration)
+	{
+		CancelMigration();
+		return;
+	}
 	StartLeaving();
 }
 
@@ -652,9 +741,14 @@ void UTBSession::OfflineMapLoaded(UWorld* World)
 			const double Now = FPlatformTime::Seconds();
 			Migration->Deadline = Now + 45.0;
 			Migration->OwnerCheckDeadline = Now + 10.0;
+			Migration->HostNotBefore = Now + 6.0;
 		}
-		Message(TBText::GetLanguage() == TEXT("en") ? TEXT("Disconnected. Checking the room...")
-		    : TEXT("接続が切れました。部屋の状態を確認しています…"));
+		const bool bEnglish = TBText::GetLanguage() == TEXT("en");
+		if (Migration->bHost)
+			Message(bEnglish ? TEXT("Checking the room. Cancel to pass hosting.")
+			    : TEXT("部屋の状態を確認しています。キャンセルでホストを辞退できます。"));
+		else
+			Message(bEnglish ? TEXT("Disconnected. Checking the room...") : TEXT("接続が切れました。部屋の状態を確認しています…"));
 	}
 	else Message(bKicked ? TEXT("ホストによって部屋から退出しました。") : bRoomClosed ? TEXT("ホストが退出したため、部屋が解散しました。") : !DisconnectReason.IsEmpty() ? DisconnectReason :
 	    TEXT("Offline. Last match ended; TBHost / TBFind for a new lobby."));
@@ -751,6 +845,7 @@ void UTBSession::TravelFailed(UWorld* World, ETravelFailure::Type Type, const FS
 
 void UTBSession::FinishTravelRecovery()
 {
+	if (!WithdrawalNotices.IsEmpty()) ExpireWithdrawals(FPlatformTime::Seconds());
 	if (Migration && Migration->Deadline > 0 && CurrentOperation != ESessionOperation::Closing) TickMigration();
 	if (bOfflineReturnFailurePending)
 	{
@@ -953,6 +1048,61 @@ bool FTBMigrationRecoveryTest::RunTest(const FString&)
 	TestEqual(TEXT("同じ引き継ぎ先だけを探す"), Guest.Ticket, FString(TEXT("ReturnTicket")));
 	Guest.Deadline = 0;
 	TestFalse(TEXT("期限切れ後は再試行しない"), Session->RetryMigrationJoin());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBMigrationCancelTest, "ToonStory.Session.MigrationCancel",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBMigrationCancelTest::RunTest(const FString&)
+{
+	TStrongObjectPtr<UGameInstance> Instance(NewObject<UGameInstance>());
+	TStrongObjectPtr<UTBSession> Session(NewObject<UTBSession>(Instance.Get()));
+	auto& Plan = Session->Migration.Emplace();
+	Plan.Ticket = TEXT("ReturnTicket");
+	Plan.LocalIndex = 2;
+	Plan.SteamOwner = TEXT("First");
+	Plan.Deadline = FPlatformTime::Seconds() + 45.0;
+	for (const TCHAR* Owner : {TEXT("First"), TEXT("Second"), TEXT("Third")})
+	{
+		auto& Entry = Plan.Candidates.AddDefaulted_GetRef();
+		Entry.SteamId = Owner;
+		Entry.Withdrawal = FGuid::NewGuid();
+	}
+	FOnlineSessionSearchResult Notice;
+	auto& Room = Notice.Session;
+	Room.SessionInfo = MakeShared<FBuildTestSessionInfo>();
+	auto& Settings = Room.SessionSettings;
+	const auto Advertise = EOnlineDataAdvertisementType::ViaOnlineServiceAndPing;
+	Settings.Set(GameKey, BuildTag, Advertise);
+	Settings.Set(LobbyKey, false, Advertise);
+	Settings.Set(MigrationKey, Plan.Ticket, Advertise);
+	auto SetCandidate = [&](int32 Index)
+	{
+		const auto& Candidate = Plan.Candidates[Index];
+		Room.OwningUserId = FUniqueNetIdString::Create(Candidate.SteamId, FName(TEXT("STEAM")));
+		Settings.Set(WithdrawalKey, Candidate.Withdrawal.ToString(EGuidFormats::Digits), Advertise);
+	};
+	SetCandidate(1);
+	TestFalse(TEXT("辞退通知は参加対象外"), Plan.Matches(Notice));
+	TestFalse(TEXT("2番目の辞退だけでは先頭を飛ばさない"), Plan.ApplyWithdrawals({Notice}));
+	SetCandidate(0);
+	Room.OwningUserId = FUniqueNetIdString::Create(TEXT("Other"), FName(TEXT("STEAM")));
+	TestFalse(TEXT("別人の辞退通知は拒否する"), Plan.ApplyWithdrawals({Notice}));
+	SetCandidate(0);
+	Settings.Set(MigrationKey, FString(TEXT("OldTicket")), Advertise);
+	TestFalse(TEXT("前回の辞退通知は受け付けない"), Plan.ApplyWithdrawals({Notice}));
+	Settings.Set(MigrationKey, Plan.Ticket, Advertise);
+	TestTrue(TEXT("先頭の辞退で辞退済みの2番目も飛ばす"), Plan.ApplyWithdrawals({Notice}));
+	TestTrue(TEXT("3番目の自分が後継者になる"), Plan.bHost && Plan.SteamOwner == TEXT("Third"));
+	TestFalse(TEXT("同じ通知で二重に昇格しない"), Plan.ApplyWithdrawals({Notice}));
+	Plan.bTraveling = true;
+	TestFalse(TEXT("移動開始後はキャンセルしない"), Session->CanCancelMigration());
+	Plan.bTraveling = false;
+	Session->CurrentOperation = UTBSession::ESessionOperation::Finding;
+	TestTrue(TEXT("検索中は辞退できる"), Session->CanCancelMigration());
+	Session->Leave();
+	Session->Found(true);
+	TestFalse(TEXT("最後の候補が辞退した後は遅い検索通知でも復帰しない"), Session->IsBusy());
 	return true;
 }
 

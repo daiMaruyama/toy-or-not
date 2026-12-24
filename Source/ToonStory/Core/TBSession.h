@@ -9,6 +9,7 @@
 #include "TimerManager.h"
 #include "Containers/Ticker.h"
 #include "Data/TBTypes.h"
+#include "Core/TBGameState.h"
 #include "TBSession.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FTBSessionChanged);
@@ -32,6 +33,8 @@ public:
 	void Join(int32 Index);
 	UFUNCTION(BlueprintCallable)
 	void Leave();
+	bool CanCancelMigration() const;
+	void CancelMigration();
 	void RoomClosed();
 	void Kicked();
 	// 現在のPhaseに合わせ、検索・招待からの参加を開閉する（サーバー専用）。
@@ -58,6 +61,8 @@ private:
 	friend class FTBSessionBuildCompatibilityTest;
 	friend class FTBHostMigrationTest;
 	friend class FTBMigrationRecoveryTest;
+	friend class FTBMigrationCancelTest;
+	friend class FTBTitleMigrationCancelTest;
 	friend class FTBSessionJoinCleanupTest;
 	friend class FTBUILocalizationRoomsTest;
 #endif
@@ -78,6 +83,12 @@ private:
 		FString SteamOwner;
 		FString PreviousRoom;
 		FString PreviousSteamOwner;
+		TArray<FTBHostCandidate> Candidates;
+		TSet<int32> Withdrawn;
+		int32 LocalIndex = INDEX_NONE;
+		int32 HostIndex = 0;
+		double HostNotBefore = 0;
+		bool ApplyWithdrawals(const TArray<FOnlineSessionSearchResult>& Results);
 		int32 MissingLANSearches = 0;
 		FTBSettings Rules;
 		int32 Stage = 0;
@@ -91,6 +102,9 @@ private:
 		bool VerifyOwner(const FNamedOnlineSession* Room) const;
 	};
 	TOptional<FMigration> Migration;
+	TMap<FName, double> WithdrawalNotices;
+	void PublishWithdrawal(const FMigration& Plan);
+	void ExpireWithdrawals(double Now);
 	void CaptureMigration();
 	bool CheckSteamDeparture(double Now, const FString& Owner);
 	bool RetryMigrationJoin();

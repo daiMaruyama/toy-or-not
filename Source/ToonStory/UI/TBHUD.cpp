@@ -341,7 +341,7 @@ void ATBHUD::DrawHUD()
 	if (bConfirmingLeave)
 	{
 		FString Detail;
-		if (PC->HasAuthority() && State->GetSuccessor())
+		if (PC->HasAuthority() && !State->GetHostCandidates().IsEmpty())
 			Detail = TBText::GetLanguage() == TEXT("en") ? TEXT("Others regroup in a new lobby.")
 			    : TEXT("残った人は新ホストのロビーに移ります。");
 		DrawConfirmation(TBText::String(TEXT("Root.Room.ConfirmLeave")), Detail, TEXT("CancelLeave"),
