@@ -23,6 +23,8 @@ ATBHUD::ATBHUD()
 {
 	static ConstructorHelpers::FObjectFinder<UTexture2D> DefaultPhoto(TEXT("/Game/UI/Endings/PictureBook/T_DefaultBookPhoto"));
 	DefaultBookPhoto = DefaultPhoto.Object;
+	static ConstructorHelpers::FObjectFinder<UTexture2D> Tone(TEXT("/Game/UI/Designer/Imported/T_UI_RoomHalftone"));
+	ReactionTone = Tone.Object;
 }
 
 // 最後のプレイ画面をGPUで切り出し、本のページから直接参照する。

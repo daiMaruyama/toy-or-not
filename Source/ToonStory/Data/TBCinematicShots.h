@@ -25,6 +25,21 @@ namespace TB::EntranceShot
 	inline float Time(float PreparationProgress) { return PreparationProgress * AuthoredSeconds; }
 }
 
+namespace TB::MomShot
+{
+	inline constexpr float OpenStart = .75f, OpenEnd = 1.f;
+	inline constexpr float ReactionStart = 45.f / 24.f, FreeTimeStart = 78.f / 24.f;
+
+	inline float DoorAngle(float Time)
+	{
+		// 開き切るまで加速し、ストッパーで跳ね返る。
+		if (Time < OpenEnd)
+			return 104.f * FMath::Square(FMath::Max(0.f, (Time - OpenStart) / (OpenEnd - OpenStart)));
+		const float Since = Time - OpenEnd;
+		return 96.f + 8.f * FMath::Cos(31.f * Since) * FMath::Exp(-7.f * Since);
+	}
+}
+
 namespace TB::BookShot
 {
 	inline constexpr float ShutterTime = .16f, FlashRise = .07f, FlashHold = .10f, FlashFall = .29f;

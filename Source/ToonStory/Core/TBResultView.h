@@ -19,6 +19,7 @@ public:
 	bool IsRevealed() const { return bResultRevealed; }
 	bool IsFading() const { return bResultFade; }
 	bool IsSpectatingResults() const;
+	bool HidesChat(const ATBGameState& State) const;
 	TArray<ATBCharacter*> ResultViewCandidates() const;
 	ATBCharacter* GetResultViewCharacter() const;
 	void ViewNextResultPlayer(bool bInputBlocked, bool bPrevious);

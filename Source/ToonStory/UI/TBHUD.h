@@ -86,6 +86,9 @@ private:
 	// 結果画面（WBP_HudResults）。同じく、出す必要があるときだけ Show し、出さないフレームは隠す。
 	void DrawResults(const class ATBGameState& MatchState);
 	void DrawTidySparkles(const ATBGameState& State);
+	void DrawMomAccents(float Time);
+	UPROPERTY()
+	TObjectPtr<class UTexture2D> ReactionTone;
 	void ClearPictureBook();
 	void DrawPictureBook(const ATBGameState& State);
 	void SelectBookPhoto(double StartTime, class FRenderTarget* Target, FIntRect View);

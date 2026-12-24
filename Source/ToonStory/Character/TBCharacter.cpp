@@ -382,7 +382,7 @@ bool ATBCharacter::IsCelebrating() const
 {
 	const auto* State = TB::GS(GetWorld());
 	const auto* Info = TBPS();
-	if (State && (State->ResultStyle == ETBResultStyle::GardenDrive ||
+	if (State && (State->ResultStyle == ETBResultStyle::GardenDrive || State->ResultStyle == ETBResultStyle::MomArrival ||
 	    State->ResultStyle == ETBResultStyle::PictureBook || State->ResultStyle == ETBResultStyle::TidyRoom) && !State->IsResultRevealed()) return false;
 	return State && State->DidPlayerWin(Info);
 }

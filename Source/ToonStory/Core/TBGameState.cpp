@@ -158,6 +158,7 @@ float ATBGameState::BookSeconds()
 
 bool ATBGameState::IsResultRevealed() const
 {
+	if (ResultStyle == ETBResultStyle::MomArrival) return Phase == ETBPhase::Results && ResultElapsed() >= TB::MomShot::FreeTimeStart;
 	if (ResultStyle == ETBResultStyle::TidyRoom) return Phase == ETBPhase::Results && ResultElapsed() >= TidyRoomSeconds;
 	if (ResultStyle == ETBResultStyle::PictureBook) return Phase == ETBPhase::Results && ResultElapsed() >= BookSeconds();
 	return Phase == ETBPhase::Results &&

@@ -87,7 +87,10 @@ void ATBToyCharacter::UpdateAppearance(bool bToy)
 		AppliedVisual.Reset();
 		return;
 	}
-	const bool bOwnerNoSee = GetMesh()->bOwnerNoSee;
+	// 子どものアップから本人へ切り替える前に、一人称用の非表示を解除しておく。
+	const auto* Match = TB::GS(GetWorld());
+	const bool bOnMomStage = Match && Match->Phase == ETBPhase::Results && Match->ResultStyle == ETBResultStyle::MomArrival;
+	const bool bOwnerNoSee = GetMesh()->bOwnerNoSee && !bOnMomStage;
 	const bool bPause = IsMovementLocked();
 	// 親から毎フレーム呼ばれても、各パーツへの反映は状態が変わったときだけにする。
 	if (AppliedVisual.Get() == Visual && bAppliedOwnerNoSee == bOwnerNoSee && bAppliedPause == bPause)
