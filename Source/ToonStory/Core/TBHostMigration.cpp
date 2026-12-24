@@ -57,8 +57,8 @@ void UTBSession::CaptureMigration()
 	Plan.bHost = Local == Next;
 	Plan.Ticket = State->GetMigrationTicket().ToString(EGuidFormats::Digits);
 	if (!bLAN) Plan.SteamOwner = Next->GetUniqueId().ToString();
-	// 退出通知のない通信断では、試合中も元のホストの生存を確認してから引き継ぐ。
-	if (Plan.bHost && !bRoomClosed)
+	// 自分だけの通信断なら、後継者以外も新しい部屋を待ち続けずに操作を戻す。
+	if (!bRoomClosed)
 	{
 		Plan.PreviousRoom = Room->GetSessionIdStr();
 		if (!bLAN) Plan.PreviousSteamOwner = Room->OwningUserId->ToString();
@@ -141,7 +141,7 @@ void UTBSession::TickMigration()
 void UTBSession::FinishMigrationSearch(bool bSucceeded)
 {
 	if (!bSucceeded || !Search.IsValid()) return;
-	if (Migration->bHost)
+	if (!Migration->PreviousRoom.IsEmpty())
 	{
 		for (const auto& Result : Search->SearchResults)
 		{
@@ -151,6 +151,9 @@ void UTBSession::FinishMigrationSearch(bool bSucceeded)
 			    : TEXT("元のホストは接続中です。ロビーで再び参加できます。"));
 			return;
 		}
+	}
+	if (Migration->bHost)
+	{
 		// 一度の応答漏れで昇格しない。失敗した検索は回数に含めない。
 		if (++Migration->MissingLANSearches >= 2) Migration->PreviousRoom.Reset();
 		Migration->NextAttempt = 0;

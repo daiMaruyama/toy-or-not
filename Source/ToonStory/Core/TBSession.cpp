@@ -909,6 +909,20 @@ bool FTBMigrationRecoveryTest::RunTest(const FString&)
 	Session->FinishMigrationSearch(true);
 	TestFalse(TEXT("試合中の元ホストが応答すれば昇格しない"), Session->IsBusy());
 
+	auto& Participant = Session->Migration.Emplace();
+	Participant.PreviousRoom = TEXT("OtherRoom");
+	Session->FinishMigrationSearch(true);
+	Session->FinishMigrationSearch(true);
+	if (!TestTrue(TEXT("別の部屋だけなら一般参加者は引き継ぎ先を待つ"), Session->Migration.IsSet())) return false;
+	TestTrue(TEXT("一般参加者は昇格判定をしない"), Participant.MissingLANSearches == 0 && !Participant.bHost);
+	Participant.PreviousRoom = Room.GetSessionIdStr();
+	Session->FinishMigrationSearch(true);
+	TestFalse(TEXT("試合中でも元の部屋が応答すれば一般参加者の操作を戻す"), Session->IsBusy());
+	Room.SessionSettings.Set(LobbyKey, true, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	Session->Migration.Emplace().PreviousRoom = Room.GetSessionIdStr();
+	Session->FinishMigrationSearch(true);
+	TestFalse(TEXT("元のロビーを確認した一般参加者は期限を待たずに検索できる"), Session->IsBusy());
+
 	auto& Candidate = Session->Migration.Emplace();
 	Candidate.bHost = true;
 	Candidate.PreviousRoom = Room.GetSessionIdStr();
