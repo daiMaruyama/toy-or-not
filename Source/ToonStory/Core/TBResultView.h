@@ -31,6 +31,7 @@ private:
 	ATBController& Owner;
 	// 決着から覆いきるまでの演出を進める。結果の画面を映してよければtrue。
 	bool UpdateResultPresentation(const class ATBGameState& State);
+	void SetResultDarkness(float Darkness);
 	TWeakObjectPtr<class ACameraActor> ResultCamera;
 	bool bResultFade = false;
 	bool bResultCut = false;

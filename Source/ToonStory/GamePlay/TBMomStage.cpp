@@ -120,11 +120,13 @@ void ATBMomStage::BuildRoom()
 	{
 		auto* Surface = Part(Name, Cube, Center, Size);
 		if (Paper.Object) Surface->SetMaterial(0, Paper.Object);
+		return Surface;
 	};
 	Wall(TEXT("LeftWall"), {4,-380,180}, {8,640,360});
 	Wall(TEXT("RightWall"), {4,380,180}, {8,640,360});
 	Wall(TEXT("TopWall"), {4,0,286}, {8,120,148});
-	Wall(TEXT("BackWall"), {340,0,180}, {8,1400,360});
+	// 閉じた扉による遮蔽判定が開いた直後に残らないよう、奥の壁とママは玄関全体の範囲で判定する。
+	Wall(TEXT("BackWall"), {340,0,180}, {8,1400,360})->bUseAttachParentBound = true;
 	Wall(TEXT("HallEnd"), {-500,0,180}, {8,1400,360});
 	Wall(TEXT("West"), {-80,-620,180}, {880,8,360});
 	Wall(TEXT("East"), {-80,620,180}, {880,8,360});
@@ -146,6 +148,8 @@ void ATBMomStage::BuildRoom()
 	Mom->SetRelativeLocation({72,0,0});
 	auto* Model = Part(TEXT("Mom"), TEXT("/Game/Cinematics/TitleStory/Mom/SM_Mom_LOD2"), {0,0,92}, {92,50,184}, 113.);
 	Model->SetupAttachment(Mom);
+	Mom->bUseAttachParentBound = true;
+	Model->bUseAttachParentBound = true;
 	AddLights();
 }
 
@@ -245,12 +249,12 @@ void ATBMomStage::Tick(float DeltaSeconds)
 	}
 }
 
-void ATBMomStage::ShowEntry(APlayerController& Player, const ATBGameState& State, TWeakObjectPtr<ACameraActor>& Camera)
+bool ATBMomStage::ShowEntry(APlayerController& Player, const ATBGameState& State, TWeakObjectPtr<ACameraActor>& Camera)
 {
 	TActorIterator<ATBMomStage> Stage(Player.GetWorld());
-	if (!Stage) return;
+	if (!Stage || !Stage->HasActorBegunPlay()) return false;
 	if (!Camera.IsValid()) Camera = Player.GetWorld()->SpawnActor<ACameraActor>();
-	if (!Camera.IsValid()) return;
+	if (!Camera.IsValid()) return false;
 	using namespace TB::MomShot;
 	const float Time = State.ResultElapsed();
 	const bool Reaction = Time >= ReactionStart;
@@ -267,8 +271,9 @@ void ATBMomStage::ShowEntry(APlayerController& Player, const ATBGameState& State
 		const float Push = FMath::SmoothStep(.35f, 1.75f, Time);
 		const float Since = FMath::Max(0.f, Time - OpenEnd);
 		const float Kick = FMath::Sin(Since * 69.f) * FMath::Exp(-Since * 12.f);
-		Aim = Stage->GetActorLocation() + FVector(0, 0, 100. + 4. * Kick);
-		Eye = Stage->GetActorLocation() + FVector(-245. + 22. * Push, 0, 70.);
+		// おもちゃの目線から手元と足元に寄り、扉の反動でも顔を画角に入れない。
+		Aim = Stage->GetActorLocation() + FVector(0, 0, 60. + 2. * Kick);
+		Eye = Stage->GetActorLocation() + FVector(-245. + 22. * Push, 0, 46.);
 	}
 	// 直前のカットの履歴を引き継がず、顔の輪郭を保つ。
 	if (Player.PlayerCameraManager && (Player.GetViewTarget() != Camera.Get() ||
@@ -276,7 +281,7 @@ void ATBMomStage::ShowEntry(APlayerController& Player, const ATBGameState& State
 		Player.PlayerCameraManager->SetGameCameraCutThisFrame();
 	Camera->SetActorLocationAndRotation(Eye, (Aim - Eye).Rotation());
 	auto* Lens = Camera->GetCameraComponent();
-	Lens->SetFieldOfView(Reaction ? 62.f : 76.f);
+	Lens->SetFieldOfView(Reaction ? 62.f : 55.f);
 	// 共有の照明やワールドの色は変えず、子どもを撮るカットだけ墨と紙の明暗に寄せる。
 	Lens->PostProcessBlendWeight = Reaction ? 1.f : 0.f;
 	auto& Ink = Lens->PostProcessSettings;
@@ -289,4 +294,5 @@ void ATBMomStage::ShowEntry(APlayerController& Player, const ATBGameState& State
 	Ink.bOverride_BloomIntensity = true;
 	Ink.BloomIntensity = 0.f;
 	if (Player.GetViewTarget() != Camera.Get()) Player.SetViewTarget(Camera.Get());
+	return Player.GetViewTarget() == Camera.Get();
 }

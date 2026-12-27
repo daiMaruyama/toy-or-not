@@ -35,6 +35,14 @@ bool FTBMomEventTest::RunTest(const FString&)
 	auto& Rules=const_cast<UTBRuleData&>(TB::Rules()).Events.Mom;
 	const auto OldRules=Rules;
 	const auto OldWinner=Match->Winner; const FString OldReason=Match->Reason;
+	// 時間切れで既存の参加者も勝利舞台へ移るため、次のテストへ位置や視点を持ち越さない。
+	TArray<TPair<ATBCharacter*,FTransform>> OriginalPoses;
+	TArray<TPair<AController*,FRotator>> OriginalViews;
+	for (TActorIterator<ATBCharacter> It(World);It;++It)
+	{
+		OriginalPoses.Emplace(*It,It->GetActorTransform());
+		if (auto* Controller=It->GetController()) OriginalViews.Emplace(Controller,Controller->GetControlRotation());
+	}
 	TArray<TPair<ATBPlayerState*,ETBTeam>> Players;
 	for (auto It=World->GetPlayerControllerIterator();It;++It)
 		if (auto* PS=It->Get()->GetPlayerState<ATBPlayerState>()) { Players.Emplace(PS,PS->Team); PS->Team=ETBTeam::Toy; }
@@ -65,6 +73,8 @@ bool FTBMomEventTest::RunTest(const FString&)
 		}
 		for (const auto& Pair:Existing) Pair.Key->bEnabled=Pair.Value;
 		for (const auto& Pair:Players) Pair.Key->Team=Pair.Value;
+		for (const auto& Pose:OriginalPoses)
+			if (IsValid(Pose.Key)) Pose.Key->ApplyState();
 	};
 	auto Move=[&](int32 Index,float X,float Height=0) {
 		Humans[Index]->SetActorLocation(Zone->GetActorLocation()+FVector(X,0,Humans[Index]->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+Height));
@@ -126,6 +136,10 @@ bool FTBMomEventTest::RunTest(const FString&)
 	TestEqual(TEXT("Only the missed deadline selects the door scene"),Match->ResultStyle,ETBResultStyle::MomArrival);
 	TestTrue(TEXT("Three cuts preserve ten seconds for emotes"),FMath::IsNearlyEqual(Match->EndTime-Match->ResultStartTime,13.25,.01));
 	TestFalse(TEXT("Results stay hidden during entry"),Match->IsResultRevealed());
+	for (const auto& Pose:OriginalPoses)
+		if (IsValid(Pose.Key)) Pose.Key->SetActorTransform(Pose.Value,false,nullptr,ETeleportType::TeleportPhysics);
+	for (const auto& View:OriginalViews)
+		if (IsValid(View.Key)) View.Key->SetControlRotation(View.Value);
 	if (auto* Mode = World->GetAuthGameMode<ATBGameMode>()) Mode->Results.Clear(World);
 	TestEqual(TEXT("No door scene for the next round"),Match->ResultStyle,ETBResultStyle::None);
 	Playing.Hold(); Zone->StartEvent(); ++Match->HidePreparation.Round; Zone->Advance(1);

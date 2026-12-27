@@ -238,18 +238,7 @@ void ATBHUD::PostRender()
 void ATBHUD::DrawMomAccents(float Time)
 {
 	using namespace TB::MomShot;
-	if (Time < ReactionStart) return;
-	if (Time < FreeTimeStart)
-	{
-		// 網点は画面に固定し、寄りの動きで模様が泳がないようにする。
-		if (ReactionTone)
-		{
-			const float Pitch = FMath::Max(6.f, FMath::RoundToFloat(Canvas->ClipY / 90.f));
-			DrawTexture(ReactionTone, 0, 0, Canvas->ClipX, Canvas->ClipY, 0, 0,
-			            Canvas->ClipX / Pitch, Canvas->ClipY / Pitch, FLinearColor(0, 0, 0, .32f));
-		}
-		return;
-	}
+	if (Time < FreeTimeStart) return;
 	const float Age = Time - FreeTimeStart;
 	const FVector2D Size(Canvas->ClipX, Canvas->ClipY);
 	const float Scale = FMath::Min(Canvas->ClipX / 960.f, Canvas->ClipY / 540.f);
@@ -415,7 +404,7 @@ void ATBHUD::DrawHUD()
 	}
 	if (State->Phase == ETBPhase::Results || State->Phase == ETBPhase::Aborted)
 	{
-		if (State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::MomArrival)
+		if (State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::MomArrival && PC->IsResultShown())
 			DrawMomAccents(State->ResultElapsed());
 		if (State->ResultStyle == ETBResultStyle::TidyRoom && !State->IsResultRevealed())
 			DrawTidySparkles(*State);

@@ -20,7 +20,7 @@ public:
 	ATBMomStage();
 	virtual void Tick(float DeltaSeconds) override;
 	void PlaceToys(const ATBGameState& State);
-	static void ShowEntry(APlayerController& Player, const ATBGameState& State, TWeakObjectPtr<ACameraActor>& Camera);
+	static bool ShowEntry(APlayerController& Player, const ATBGameState& State, TWeakObjectPtr<ACameraActor>& Camera);
 
 private:
 	void BuildRoom();

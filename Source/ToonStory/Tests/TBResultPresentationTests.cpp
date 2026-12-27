@@ -25,6 +25,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
 #include "ActiveSound.h"
 #include "AudioDevice.h"
@@ -354,8 +355,25 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	PC->UpdateResultView();
 	TestNull(TEXT("No shot camera for direct results"), Cast<ACameraActor>(PC->GetViewTarget()));
 
-	// 箱にいたおもちゃも舞台に並び、子どものアップが終わってから勝者の入力を受け付ける。
+	// 決着だけが先に届き、舞台のレプリケーションが遅れている端末を再現する。
 	Playing.Hold(World->GetTimeSeconds() + 600);
+	PC->UpdateResultView();
+	State->Phase = ETBPhase::Results;
+	State->ResultStyle = ETBResultStyle::MomArrival;
+	auto* Manager = PC->PlayerCameraManager.Get();
+	if (!TestNotNull(TEXT("Camera manager"), Manager)) return false;
+	for (double Delay : {.6, 2.2, 3.26})
+	{
+		State->ResultStartTime = State->GetServerWorldTimeSeconds() - Delay;
+		PC->UpdateResultView();
+		TestTrue(TEXT("Missing stage stays black"), Manager->bEnableFading && Manager->FadeAmount == 1.f);
+		TestFalse(TEXT("No results over a missing stage"), PC->IsResultShown());
+	}
+	Playing.Hold(World->GetTimeSeconds() + 600);
+	PC->UpdateResultView();
+	TestFalse(TEXT("Leaving results clears the pending fade"), !!Manager->bEnableFading);
+
+	// 箱にいたおもちゃも舞台に並び、子どものアップが終わってから勝者の入力を受け付ける。
 	Info->ToyState = ETBToyState::Boxed;
 	Mode->Finish(ETBWinner::Toys, TEXT("test"), false, ETBResultStyle::MomArrival);
 	TestTrue(TEXT("Toy lineup is ready before the camera cut"), Mode->Results.IsPlaced());
@@ -368,6 +386,7 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	const FVector Entrance = Entry->GetActorLocation();
 	const auto* Lens = Entry->GetCameraComponent();
 	TestEqual(TEXT("Mother stays in color"), Lens->PostProcessBlendWeight, 0.f);
+	TestFalse(TEXT("Ready entry clears the fade"), !!Manager->bEnableFading);
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 1.88;
 	PC->UpdateResultView();
 	TestTrue(TEXT("Cut to child, not a camera pan"), FVector::Dist(Entrance, Entry->GetActorLocation()) > 300.);
@@ -379,7 +398,13 @@ bool FTBResultPresentationTest::RunTest(const FString&)
 	TestTrue(TEXT("Cannot emote during entry"), !Toy->IsCelebrating() && !Toy->TryEmote(ETBEmoteKind::Wave));
 	TestTrue(TEXT("Boxed toy joins the group"), FVector::Dist(Toy->GetActorLocation(), State->ResultShot.GetLocation()) < 300.);
 	State->ResultStartTime = State->GetServerWorldTimeSeconds() - 3.26;
+	const FVector StageSpot = Toy->GetActorLocation();
+	Toy->SetActorLocation(OldTransform.GetLocation());
 	PC->UpdateResultView();
+	TestTrue(TEXT("Wait for the winner to reach the stage"), Manager->bEnableFading && Manager->FadeAmount == 1.f && !PC->IsResultShown());
+	Toy->SetActorLocation(StageSpot);
+	PC->UpdateResultView();
+	TestFalse(TEXT("Winner arrival clears the fade"), !!Manager->bEnableFading);
 	TestTrue(TEXT("Boxed winner sees own toy after the reaction"), Toy->IsCelebrating() && PC->GetViewTarget() == Toy && PC->IsResultShown());
 	Info->Team = ETBTeam::Human;
 	TestTrue(TEXT("Children can only spectate"), PC->IsSpectatingResults() && !Toy->TryEmote(ETBEmoteKind::Wave));

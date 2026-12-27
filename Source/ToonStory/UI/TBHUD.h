@@ -87,8 +87,6 @@ private:
 	void DrawResults(const class ATBGameState& MatchState);
 	void DrawTidySparkles(const ATBGameState& State);
 	void DrawMomAccents(float Time);
-	UPROPERTY()
-	TObjectPtr<class UTexture2D> ReactionTone;
 	void ClearPictureBook();
 	void DrawPictureBook(const ATBGameState& State);
 	void SelectBookPhoto(double StartTime, class FRenderTarget* Target, FIntRect View);

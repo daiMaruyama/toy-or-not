@@ -20,7 +20,7 @@
 
 bool FTBResultView::HidesChat(const ATBGameState& State) const
 {
-	return State.Phase == ETBPhase::Results && State.ResultStyle == ETBResultStyle::MomArrival && !State.IsResultRevealed();
+	return State.Phase == ETBPhase::Results && State.ResultStyle == ETBResultStyle::MomArrival && !bResultRevealed;
 }
 
 bool FTBResultView::IsSpectatingResults() const
@@ -102,6 +102,23 @@ void FTBResultView::UpdateResultView()
 		for (TActorIterator<ATBCharacter> It(Owner.GetWorld()); It; ++It)
 			if (It->IsCelebrating() && (!Target || Before(*It, Target))) Target = *It;
 	}
+	// 決着、舞台、勝者の移動は別々に届く。自由時間に間に合わなければ、試合中の位置が映らなくなるまで待つ。
+	if (State->ResultStyle == ETBResultStyle::MomArrival && !bResultRevealed)
+	{
+		TActorIterator<ATBMomStage> Stage(Owner.GetWorld());
+		if (!Stage || !Stage->HasActorBegunPlay() || !Target ||
+		    !Stage->GetRootComponent()->Bounds.GetBox().IsInside(Target->GetActorLocation()))
+		{
+			SetResultDarkness(1.f);
+			return;
+		}
+		bResultCut = true;
+		bResultRevealed = true;
+		if (Owner.PlayerCameraManager) Owner.PlayerCameraManager->SetGameCameraCutThisFrame();
+		if (ResultCamera.IsValid()) ResultCamera->Destroy();
+		ResultCamera.Reset();
+		SetResultDarkness(0.f);
+	}
 	if (Target && Owner.GetViewTarget() != Target)
 	{
 		// 覆いが抜けるときは、覆いの下で切り替えてつながない。
@@ -111,35 +128,31 @@ void FTBResultView::UpdateResultView()
 	bResultCut = false;
 }
 
+void FTBResultView::SetResultDarkness(float Darkness)
+{
+	if (Owner.PlayerCameraManager && Darkness > 0.f)
+	{
+		Owner.PlayerCameraManager->SetManualCameraFade(Darkness, FLinearColor::Black, false);
+		bResultFade = true;
+	}
+	else if (Owner.PlayerCameraManager && bResultFade)
+	{
+		Owner.PlayerCameraManager->StopCameraFade();
+		bResultFade = false;
+	}
+}
+
 bool FTBResultView::UpdateResultPresentation(const ATBGameState& State)
 {
 	const auto& Feel = TB::PresentationData().Result;
 	const ETBResultStyle Style = State.ResultStyle;
 	if (Style == ETBResultStyle::MomArrival)
 	{
-		bResultCut = !bResultRevealed;
-		bResultRevealed = State.IsResultRevealed();
-		// 最初の数フレームは戸板や人物の材質が描画されるまで覆う。
-		const float Darkness = 1.f - FMath::SmoothStep(.12f, .36f, float(State.ResultElapsed()));
-		if (Owner.PlayerCameraManager && Darkness > 0.f)
-		{
-			Owner.PlayerCameraManager->SetManualCameraFade(Darkness, FLinearColor::Black, false);
-			bResultFade = true;
-		}
-		else if (Owner.PlayerCameraManager && bResultFade)
-		{
-			Owner.PlayerCameraManager->StopCameraFade();
-			bResultFade = false;
-		}
-		if (!bResultRevealed)
-		{
-			ATBMomStage::ShowEntry(Owner, State, ResultCamera);
-			return false;
-		}
-		if (bResultCut && Owner.PlayerCameraManager) Owner.PlayerCameraManager->SetGameCameraCutThisFrame();
-		if (ResultCamera.IsValid()) ResultCamera->Destroy();
-		ResultCamera.Reset();
-		return true;
+		if (bResultRevealed || State.IsResultRevealed()) return true;
+		// 先に視点を切り替え、遅れて届いた場合は全員と同じ時刻のカットから映す。
+		const bool bReady = ATBMomStage::ShowEntry(Owner, State, ResultCamera);
+		SetResultDarkness(bReady ? 1.f - FMath::SmoothStep(.12f, .36f, float(State.ResultElapsed())) : 1.f);
+		return false;
 	}
 	if (Style == ETBResultStyle::TidyRoom)
 	{
@@ -172,16 +185,7 @@ bool FTBResultView::UpdateResultPresentation(const ATBGameState& State)
 	// 車とふたは、覆いきる直前に暗くして、抜けるまでに戻す。
 	const float Dark = Style == ETBResultStyle::Car || Style == ETBResultStyle::Lid
 	    ? TBRuleMath::ResultDarkness(Elapsed, Feel.CoverSeconds, Feel.DarkenSeconds, Feel.RevealSeconds) : 0.f;
-	if (Owner.PlayerCameraManager && Dark > 0.f)
-	{
-		Owner.PlayerCameraManager->SetManualCameraFade(Dark, FLinearColor::Black, false);
-		bResultFade = true;
-	}
-	else if (Owner.PlayerCameraManager && bResultFade)
-	{
-		Owner.PlayerCameraManager->StopCameraFade();
-		bResultFade = false;
-	}
+	SetResultDarkness(Dark);
 	if (Style == ETBResultStyle::Lid)
 		if (auto* Lid = ATBBoxLid::Find(Owner.GetWorld())) Lid->HoldForResult(TBRuleMath::ResultLidOpen(Elapsed, Feel.CoverSeconds, Feel.LidSlamSeconds));
 	if (!bWaitingPlace && (Style == ETBResultStyle::None || Elapsed >= Feel.CoverSeconds))
