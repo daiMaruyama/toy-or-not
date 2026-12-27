@@ -94,7 +94,11 @@ FTBGuideView TB::Guide::Build(const UDataTable* Table, const APlayerController* 
 	TArray<const FTBGuideRow*> Rows;
 	Table->ForeachRow<FTBGuideRow>(TEXT("TBGuide"), [&](const FName&, const FTBGuideRow& Row)
 	{
-		if (Row.AppliesTo(Context.Scene)) Rows.Add(&Row);
+		if (Context.bToyCelebration && Row.Group == ETBGuideGroup::Emote)
+		{
+			if (Row.bLobby && Row.Action != TB::Keys::EmoteHairDisappear) Rows.Add(&Row);
+		}
+		else if (Row.AppliesTo(Context.Scene)) Rows.Add(&Row);
 	});
 	// 同じ並びの行は、表の並びのまま。
 	Rows.StableSort([](const FTBGuideRow& A, const FTBGuideRow& B) { return A.Order < B.Order; });

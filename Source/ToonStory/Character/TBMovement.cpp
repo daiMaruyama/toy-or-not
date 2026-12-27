@@ -10,6 +10,7 @@
 #include "GameFramework/PhysicsVolume.h"
 #include "Core/TBPlayerState.h"
 #include "Core/TBGameHelpers.h"
+#include "Core/TBGameState.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
@@ -308,7 +309,11 @@ void UTBMovement::PerformMovement(float DeltaSeconds)
 	{
 		SetMovementMode(MOVE_Falling);
 	}
-	if (ToyCharacter && ToyCharacter->IsToyFallen())
+	// 足場への接地とエモートの判定を保ちながら、舞台の並びを維持する。
+	const auto* State = TB::GS(GetWorld());
+	const bool bOnMomStage = State && State->Phase == ETBPhase::Results && State->ResultStyle == ETBResultStyle::MomArrival;
+	if (bOnMomStage) bWantsToCrouch = false;
+	if (bOnMomStage || (ToyCharacter && ToyCharacter->IsToyFallen()))
 	{
 		Acceleration = FVector::ZeroVector;
 		Velocity.X = Velocity.Y = 0;

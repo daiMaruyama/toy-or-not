@@ -209,6 +209,11 @@ void UTBAudioSubsystem::Tick(float DeltaTime)
 			ResultMusicAt = World->GetTimeSeconds() + FMath::Max(0.f, ATBGameState::TidyRoomSeconds - Elapsed);
 			bResultCuePlayed = true;
 		}
+		if (Next == ETBMusicState::Results && State->ResultStyle == ETBResultStyle::MomArrival)
+		{
+			if (!State->IsResultRevealed()) Next = ETBMusicState::None;
+			else if (State->ResultElapsed() > TB::MomShot::FreeTimeStart + .5f) bResultCuePlayed = true;
+		}
 		// 通常の勝敗音は、この端末で試合中の状態を経て、勝者と自分の陣営がそろってから鳴らす。
 		if (Next == ETBMusicState::Results && bSawPlaying && !bResultCuePlayed && Player &&
 		    Player->Team != ETBTeam::None && State->Winner != ETBWinner::None)

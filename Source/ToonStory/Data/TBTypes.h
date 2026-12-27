@@ -54,7 +54,8 @@ enum class ETBResultStyle : uint8
 	Mom UMETA(Hidden), // 以前保存した列挙値の番号を保つ。
 	GardenDrive,
 	PictureBook,
-	TidyRoom
+	TidyRoom,
+	MomArrival
 };
 UENUM(BlueprintType)
 enum class ETBRemoteKey : uint8

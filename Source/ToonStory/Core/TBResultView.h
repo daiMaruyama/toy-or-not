@@ -19,6 +19,7 @@ public:
 	bool IsRevealed() const { return bResultRevealed; }
 	bool IsFading() const { return bResultFade; }
 	bool IsSpectatingResults() const;
+	bool HidesChat(const ATBGameState& State) const;
 	TArray<ATBCharacter*> ResultViewCandidates() const;
 	ATBCharacter* GetResultViewCharacter() const;
 	void ViewNextResultPlayer(bool bInputBlocked, bool bPrevious);
@@ -30,6 +31,7 @@ private:
 	ATBController& Owner;
 	// 決着から覆いきるまでの演出を進める。結果の画面を映してよければtrue。
 	bool UpdateResultPresentation(const class ATBGameState& State);
+	void SetResultDarkness(float Darkness);
 	TWeakObjectPtr<class ACameraActor> ResultCamera;
 	bool bResultFade = false;
 	bool bResultCut = false;

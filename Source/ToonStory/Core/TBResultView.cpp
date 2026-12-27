@@ -9,6 +9,7 @@
 #include "Data/TBCinematicShots.h"
 #include "Data/TBPresentationData.h"
 #include "GamePlay/TBBookCamera.h"
+#include "GamePlay/TBMomStage.h"
 #include "GamePlay/TBBoxLid.h"
 #include "GamePlay/Items/TBEscapeVehicle.h"
 #include "GamePlay/TBRuleMath.h"
@@ -16,6 +17,11 @@
 #include "Camera/CameraActor.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
+
+bool FTBResultView::HidesChat(const ATBGameState& State) const
+{
+	return State.Phase == ETBPhase::Results && State.ResultStyle == ETBResultStyle::MomArrival && !bResultRevealed;
+}
 
 bool FTBResultView::IsSpectatingResults() const
 {
@@ -69,7 +75,7 @@ void FTBResultView::UpdateResultView()
 	}
 	if (!UpdateResultPresentation(*State)) return;
 	ATBCharacter* Target = nullptr;
-	if (State->ResultStyle == ETBResultStyle::PictureBook && !IsSpectatingResults())
+	if ((State->ResultStyle == ETBResultStyle::PictureBook || State->ResultStyle == ETBResultStyle::MomArrival) && !IsSpectatingResults())
 		Target = Owner.GetPawn<ATBCharacter>();
 	else if (IsSpectatingResults())
 	{
@@ -96,6 +102,23 @@ void FTBResultView::UpdateResultView()
 		for (TActorIterator<ATBCharacter> It(Owner.GetWorld()); It; ++It)
 			if (It->IsCelebrating() && (!Target || Before(*It, Target))) Target = *It;
 	}
+	// 決着、舞台、勝者の移動は別々に届く。自由時間に間に合わなければ、試合中の位置が映らなくなるまで待つ。
+	if (State->ResultStyle == ETBResultStyle::MomArrival && !bResultRevealed)
+	{
+		TActorIterator<ATBMomStage> Stage(Owner.GetWorld());
+		if (!Stage || !Stage->HasActorBegunPlay() || !Target ||
+		    !Stage->GetRootComponent()->Bounds.GetBox().IsInside(Target->GetActorLocation()))
+		{
+			SetResultDarkness(1.f);
+			return;
+		}
+		bResultCut = true;
+		bResultRevealed = true;
+		if (Owner.PlayerCameraManager) Owner.PlayerCameraManager->SetGameCameraCutThisFrame();
+		if (ResultCamera.IsValid()) ResultCamera->Destroy();
+		ResultCamera.Reset();
+		SetResultDarkness(0.f);
+	}
 	if (Target && Owner.GetViewTarget() != Target)
 	{
 		// 覆いが抜けるときは、覆いの下で切り替えてつながない。
@@ -105,10 +128,32 @@ void FTBResultView::UpdateResultView()
 	bResultCut = false;
 }
 
+void FTBResultView::SetResultDarkness(float Darkness)
+{
+	if (Owner.PlayerCameraManager && Darkness > 0.f)
+	{
+		Owner.PlayerCameraManager->SetManualCameraFade(Darkness, FLinearColor::Black, false);
+		bResultFade = true;
+	}
+	else if (Owner.PlayerCameraManager && bResultFade)
+	{
+		Owner.PlayerCameraManager->StopCameraFade();
+		bResultFade = false;
+	}
+}
+
 bool FTBResultView::UpdateResultPresentation(const ATBGameState& State)
 {
 	const auto& Feel = TB::PresentationData().Result;
 	const ETBResultStyle Style = State.ResultStyle;
+	if (Style == ETBResultStyle::MomArrival)
+	{
+		if (bResultRevealed || State.IsResultRevealed()) return true;
+		// 先に視点を切り替え、遅れて届いた場合は全員と同じ時刻のカットから映す。
+		const bool bReady = ATBMomStage::ShowEntry(Owner, State, ResultCamera);
+		SetResultDarkness(bReady ? 1.f - FMath::SmoothStep(.12f, .36f, float(State.ResultElapsed())) : 1.f);
+		return false;
+	}
 	if (Style == ETBResultStyle::TidyRoom)
 	{
 		bResultRevealed = TB::TidyShot::UpdateCamera(Owner, State, ResultCamera, bResultRevealed);
@@ -140,16 +185,7 @@ bool FTBResultView::UpdateResultPresentation(const ATBGameState& State)
 	// 車とふたは、覆いきる直前に暗くして、抜けるまでに戻す。
 	const float Dark = Style == ETBResultStyle::Car || Style == ETBResultStyle::Lid
 	    ? TBRuleMath::ResultDarkness(Elapsed, Feel.CoverSeconds, Feel.DarkenSeconds, Feel.RevealSeconds) : 0.f;
-	if (Owner.PlayerCameraManager && Dark > 0.f)
-	{
-		Owner.PlayerCameraManager->SetManualCameraFade(Dark, FLinearColor::Black, false);
-		bResultFade = true;
-	}
-	else if (Owner.PlayerCameraManager && bResultFade)
-	{
-		Owner.PlayerCameraManager->StopCameraFade();
-		bResultFade = false;
-	}
+	SetResultDarkness(Dark);
 	if (Style == ETBResultStyle::Lid)
 		if (auto* Lid = ATBBoxLid::Find(Owner.GetWorld())) Lid->HoldForResult(TBRuleMath::ResultLidOpen(Elapsed, Feel.CoverSeconds, Feel.LidSlamSeconds));
 	if (!bWaitingPlace && (Style == ETBResultStyle::None || Elapsed >= Feel.CoverSeconds))

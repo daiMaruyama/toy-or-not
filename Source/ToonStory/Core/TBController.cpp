@@ -854,7 +854,7 @@ bool ATBController::CanUseChat() const
 		return false;
 	}
 	const auto* HUD = Cast<ATBHUD>(GetHUD());
-	return !HUD || !HUD->IsChatBlocked();
+	return !ResultView.HidesChat(*State) && (!HUD || !HUD->IsChatBlocked());
 }
 
 bool ATBController::IsChatOpen() const

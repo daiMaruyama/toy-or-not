@@ -207,7 +207,7 @@ void ATBMomArrivalZone::Advance(float DeltaSeconds)
 			ResetEvent();
 			if (auto* Achievements = UTBRoundAchievements::Find(GetWorld())) Achievements->OnMomArrived(*Match);
 			if (auto* Mode=GetWorld()->GetAuthGameMode<ATBGameMode>())
-				Mode->Finish(ETBWinner::Toys,TEXT("ママが来た！ 説得が間に合わなかったため人間の負け！"));
+				Mode->Finish(ETBWinner::Toys,TEXT("ママが来た！ 説得が間に合わなかったため人間の負け！"),false,ETBResultStyle::MomArrival);
 		}
 	}
 }

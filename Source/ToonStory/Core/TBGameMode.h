@@ -63,6 +63,7 @@ private:
 	FTBResultPresentation Results;
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FTBResultPresentationTest;
+	friend class FTBMomEventTest;
 	friend class FTBRoundStartTest;
 	friend class FTBHousePartyTest;
 	friend class FTBMirrorGazeTest;
