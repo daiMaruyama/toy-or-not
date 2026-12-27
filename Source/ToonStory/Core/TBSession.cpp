@@ -375,10 +375,10 @@ void UTBSession::ExpireWithdrawals(double Now)
 }
 
 // 通知が届く順番は端末ごとに異なる。自分より前の候補が全員辞退した場合だけ作成を引き受ける。
-bool UTBSession::FMigration::ApplyWithdrawals(const TArray<FOnlineSessionSearchResult>& Results)
+bool UTBSession::FMigration::ApplyWithdrawals(const TArray<FOnlineSessionSearchResult>& Notices)
 {
 	if (bHost || !Candidates.IsValidIndex(LocalIndex) || Ticket.IsEmpty()) return false;
-	for (const auto& Result : Results)
+	for (const auto& Result : Notices)
 	{
 		const auto& Room = Result.Session;
 		const auto& Settings = Room.SessionSettings;

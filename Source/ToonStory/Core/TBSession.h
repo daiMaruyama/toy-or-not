@@ -88,7 +88,7 @@ private:
 		int32 LocalIndex = INDEX_NONE;
 		int32 HostIndex = 0;
 		double HostNotBefore = 0;
-		bool ApplyWithdrawals(const TArray<FOnlineSessionSearchResult>& Results);
+		bool ApplyWithdrawals(const TArray<FOnlineSessionSearchResult>& Notices);
 		int32 MissingLANSearches = 0;
 		FTBSettings Rules;
 		int32 Stage = 0;
