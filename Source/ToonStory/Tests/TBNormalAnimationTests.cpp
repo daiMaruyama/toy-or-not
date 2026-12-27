@@ -279,6 +279,18 @@ bool FTBNormalToyGaitTest::RunTest(const FString&)
 				TestTrue(TEXT("Finite, forward cadence"), FMath::IsFinite(Anim->GetPlayRate()) && Anim->GetPlayRate() > 0);
 				TestFalse(TEXT("Moving and idle are not paused"), Part->bPauseAnims);
 				if (Speed == 0) TestTrue(TEXT("Idle sample preserved"), FMath::IsNearlyZero(Input.X));
+				if (Speed == 0 && Part->GetSkeletalMeshAsset()->GetFName() == TEXT("SK_ReconField"))
+				{
+					// 歩行から戻った後も、後処理を止めずに全身が静止する。
+					PoseFrames(Part, 30);
+					const auto Idle = Part->GetComponentSpaceTransforms();
+					PoseFrames(Part, 60);
+					const auto& Later = Part->GetComponentSpaceTransforms();
+					bool Still = !Idle.IsEmpty() && Idle.Num() == Later.Num();
+					for (int32 Bone = 0; Still && Bone < Idle.Num(); ++Bone)
+						Still = Idle[Bone].Equals(Later[Bone], .001);
+					TestTrue(TEXT("兵士の待機中は全身が静止する"), Still);
+				}
 				if (Speed == 50) Input50 = Input.X;
 				if (Speed == 64) { Input64 = Input.X; Rate64 = Anim->GetPlayRate(); }
 				if (Speed == 66)
@@ -833,6 +845,22 @@ bool FTBEmoteTest::RunTest(const FString&)
 					++Mapped; PoseFrames(Part, 2);
 					const auto& Rest = RestPoses.FindChecked(Part);
 					const auto& Moving = Part->GetComponentSpaceTransforms();
+					if (Part->GetSkeletalMeshAsset()->GetFName() == TEXT("SK_ReconField"))
+					{
+						for (FName Foot : {FName(TEXT("foot_l")), FName(TEXT("foot_r"))})
+						{
+							const int32 Id = Part->GetBoneIndex(Foot);
+							TestTrue(TEXT("兵士のエモート中は両足を固定する"),
+							    Rest.IsValidIndex(Id) && Moving.IsValidIndex(Id) && Rest[Id].Equals(Moving[Id], .001));
+						}
+						if (Kind == ETBEmoteKind::Wave)
+						{
+							const FVector Shoulder = Part->GetSocketLocation(TEXT("upperarm_r"));
+							const FVector Elbow = Part->GetSocketLocation(TEXT("lowerarm_r"));
+							const FVector Hand = Part->GetSocketLocation(TEXT("hand_r"));
+							TestTrue(TEXT("手振りは肩より下に肘、上に手を置く"), Elbow.Z < Shoulder.Z && Hand.Z > Shoulder.Z);
+						}
+					}
 					if (Part->GetSkeletalMeshAsset()->GetName() == TEXT("SK_TeddyBear") &&
 					    (Kind == ETBEmoteKind::Wave || Kind == ETBEmoteKind::Surprise))
 					{

@@ -9,6 +9,7 @@
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
 #include "Components/ChildActorComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -24,6 +25,46 @@
 
 namespace
 {
+	constexpr auto PlushPackage = TEXT("/Game/Characters/ToyCollectionRealistic/TeddyBear/Honey/SK_TeddyBear");
+
+	bool IsPlushBear(const USkeletalMesh* Mesh)
+	{
+		static const FName Package(PlushPackage);
+		return Mesh && Mesh->GetOutermost()->GetFName() == Package;
+	}
+
+	void ApplyPlushBear(const TInlineComponentArray<USkeletalMeshComponent*>& Parts)
+	{
+		// プレイ用の個体だけを着せ替える。入場演出の元モデルと毛並みの各層は BP に残す。
+		for (auto* Body : Parts)
+		{
+			auto* Original = Body->GetSkeletalMeshAsset();
+			if (!Original || Original->GetFName() != TEXT("SK_TeddyBear") ||
+				Body->GetFName() != TEXT("ToyMesh")) continue;
+			auto* Plush = LoadObject<USkeletalMesh>(nullptr, PlushPackage);
+			if (!Plush || Plush == Original || Plush->GetSkeleton() != Original->GetSkeleton()) return;
+			Body->SetSkeletalMesh(Plush);
+			Body->EmptyOverrideMaterials();
+			for (auto* Layer : Parts)
+			{
+				if (Layer->GetSkeletalMeshAsset() != Original) continue;
+				Layer->SetVisibility(false);
+				Layer->SetLeaderPoseComponent(Body);
+			}
+			return;
+		}
+	}
+
+	FString ToyAnimationDirectory(const USkeletalMesh* Mesh)
+	{
+		// クマの着せ替えは入場用モデルと同じ骨格・歩行・視線補正を共有する。
+		if (IsPlushBear(Mesh) && Mesh->GetSkeleton())
+		{
+			return FPackageName::GetLongPackagePath(Mesh->GetSkeleton()->GetPathName());
+		}
+		return FPackageName::GetLongPackagePath(Mesh->GetPathName());
+	}
+
 	FName EmoteBone(const FReferenceSkeleton& Ref, std::initializer_list<const TCHAR*> Names)
 	{
 		for (const TCHAR* Name : Names)
@@ -47,6 +88,74 @@ namespace
 		TWeakObjectPtr<ATBCharacter> Pawn;
 	};
 	TMap<TWeakObjectPtr<UStaticMeshComponent>, FCarEmoteRest> CarEmoteRest;
+
+	void BuildFieldScoutEmote(const FTBEmoteSample& Sample, const FVector& Forward, const FVector& Right,
+	                          const FVector& Up, FTBEmotePose& Out)
+	{
+		const double Beat = Sample.Progress * 2. * PI;
+		auto Turn = [&](FName Bone, const FVector& Axis, double Degrees)
+		{
+			Out.Bones.Add({Bone, FQuat(Axis, FMath::DegreesToRadians(Degrees * Sample.Weight))});
+		};
+		// 腰とブーツは接地姿勢のまま。肘を少し前へ出し、上腕と前腕に挙上を分ける。
+		auto Arm = [&](bool bRight, double Reach, double Lift, double Bend)
+		{
+			const double Side = bRight ? 1. : -1.;
+			const FName Upper = bRight ? TEXT("upperarm_r") : TEXT("upperarm_l");
+			Turn(Upper, Right, -Reach);
+			Turn(Upper, Forward, Side * Lift);
+			Turn(bRight ? TEXT("lowerarm_r") : TEXT("lowerarm_l"), Forward, Side * Bend);
+		};
+		switch (Sample.Kind)
+		{
+		case ETBEmoteKind::Wave:
+		{
+			const double Swing = FMath::Sin(3. * Beat);
+			Turn(TEXT("head"), Forward, 4.);
+			// 待機姿勢で丸めた指を伸ばし、腕を上げる前に手のひらを正面へ向ける。
+			for (const TCHAR* Finger : {TEXT("index_02_r"), TEXT("middle_02_r"), TEXT("ring_02_r"), TEXT("pinky_02_r")})
+				Turn(Finger, Forward, 24.);
+			Turn(TEXT("hand_r"), Forward, 12.);
+			Turn(TEXT("hand_r"), Right, 30.);
+			Turn(TEXT("hand_r"), Up, 74.);
+			Arm(true, 11., 62., 100. + 17. * Swing);
+			Turn(TEXT("hand_r"), Forward, 9. + 6. * FMath::Sin(3. * Beat - .5));
+			break;
+		}
+		case ETBEmoteKind::Cheer:
+		{
+			const double Pump = FMath::Sin(2. * Beat);
+			Turn(TEXT("spine_03"), Right, -5.);
+			Turn(TEXT("head"), Right, -4. * Pump);
+			for (bool bRight : {false, true}) Arm(bRight, 9., 100. + 18. * Pump, 37. - 10. * Pump);
+			break;
+		}
+		case ETBEmoteKind::Surprise:
+		{
+			const double Recoil = 1. - FMath::SmoothStep(.32, 1., double(Sample.Progress));
+			Turn(TEXT("spine_03"), Right, -12. * Recoil);
+			Turn(TEXT("head"), Right, 5. * Recoil);
+			for (bool bRight : {false, true})
+				Arm(bRight, 14. * Recoil, 53. * Recoil, (112. + 4. * FMath::Sin(6. * Beat)) * Recoil);
+			break;
+		}
+		case ETBEmoteKind::Dance:
+		case ETBEmoteKind::WildDance:
+		{
+			const bool Wild = Sample.Kind == ETBEmoteKind::WildDance;
+			const double Swing = FMath::Sin(Beat * (Wild ? 8. : 3.));
+			Turn(TEXT("spine_03"), Up, (Wild ? 18. : 10.) * Swing);
+			Turn(TEXT("spine_03"), Forward, (Wild ? 11. : 6.) * Swing);
+			Turn(TEXT("head"), Right, (Wild ? 9. : 5.) * FMath::Sin(Beat * (Wild ? 12. : 6.)));
+			const double Lift = Wild ? 62. : 34.;
+			const double Pump = (Wild ? 40. : 19.) * Swing;
+			Arm(true, 18., Lift + Pump, 41. + Pump * .35);
+			Arm(false, 18., Lift - Pump, 41. - Pump * .35);
+			break;
+		}
+		default: break;
+		}
+	}
 }
 
 bool TBToyPresentation::SupportsEmoteMesh(const USkeletalMesh* Mesh)
@@ -99,12 +208,18 @@ void TBToyPresentation::BuildEmotePose(const USkeletalMeshComponent* Mesh, const
 	};
 	const FName Torso = EmoteTorso(Ref), Head = EmoteHead(Ref);
 	const FString Name = Asset->GetName();
+	if (Name == TEXT("SK_ReconField"))
+	{
+		BuildFieldScoutEmote(Sample, Forward, Right, Up, Out);
+		return;
+	}
 	if (Name == TEXT("SK_TeddyBear") && (Sample.Kind == ETBEmoteKind::Wave || Sample.Kind == ETBEmoteKind::Surprise))
 	{
 		// The joints lie inside the paws. The imported skeleton has a 100x root
 		// scale, so convert the measured mesh-centimeter offsets to bone-local units.
-		const FVector LeftSeam = FVector(.06, .86, 1.48) * .01;
-		const FVector RightSeam = FVector(.29, .87, -1.53) * .01;
+		const bool Plush = IsPlushBear(Asset);
+		const FVector LeftSeam = (Plush ? FVector(.06, -.24, .82) : FVector(.06, .86, 1.48)) * .01;
+		const FVector RightSeam = (Plush ? FVector(.185, -.24, -.804) : FVector(.29, .87, -1.53)) * .01;
 		if (Sample.Kind == ETBEmoteKind::Wave)
 		{
 			Add(TEXT("arm_R"), Forward, -67 - 18 * FMath::Sin(Beat * 2), RightSeam);
@@ -405,6 +520,7 @@ void TBToyPresentation::Initialize(AActor* Visual)
 	}
 	Visual->SetActorEnableCollision(false);
 	TInlineComponentArray<USkeletalMeshComponent*> Parts(Visual);
+	ApplyPlushBear(Parts);
 	for (auto* Part : Parts)
 	{
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -414,7 +530,7 @@ void TBToyPresentation::Initialize(AActor* Visual)
 		{
 			continue;
 		}
-		const FString Directory = FPackageName::GetLongPackagePath(Part->GetSkeletalMeshAsset()->GetPathName());
+		const FString Directory = ToyAnimationDirectory(Part->GetSkeletalMeshAsset());
 		const FString Name = Directory.Contains(TEXT("/Recon")) ? TEXT("BS_Recon") : TEXT("BS_Locomotion");
 		if (auto* Blend = LoadObject<UBlendSpace>(nullptr, *(Directory / Name)))
 		{
@@ -429,7 +545,7 @@ UClass* TBToyPresentation::LookPoseClass(const USkeletalMeshComponent* Part)
 {
 	const auto* Mesh = Part ? Part->GetSkeletalMeshAsset() : nullptr;
 	if (!Mesh) return nullptr;
-	const FString Directory = FPackageName::GetLongPackagePath(Mesh->GetPathName());
+	const FString Directory = ToyAnimationDirectory(Mesh);
 	return LoadClass<UAnimInstance>(nullptr, *(Directory / TEXT("ABP_TBLookLocomotion.ABP_TBLookLocomotion_C")));
 }
 
@@ -488,7 +604,7 @@ void TBToyPresentation::Animate(AActor* Visual, float Speed, bool Frozen)
 			}
 			if (!Cast<UBlendSpace>(Anim->GetCurrentAsset()) && Part->GetSkeletalMeshAsset())
 			{
-				const FString Directory = FPackageName::GetLongPackagePath(Part->GetSkeletalMeshAsset()->GetPathName());
+				const FString Directory = ToyAnimationDirectory(Part->GetSkeletalMeshAsset());
 				const FString Name = Directory.Contains(TEXT("/Recon")) ? TEXT("BS_Recon") : TEXT("BS_Locomotion");
 				if (auto* Blend = LoadObject<UBlendSpace>(nullptr, *(Directory / Name)))
 				{
@@ -543,7 +659,7 @@ FRotator TBToyPresentation::FallRotation(AActor* Visual, float Angle)
 			// rests its heels and rifle on the floor without burying either surface.
 			if (Name == TEXT("SK_Nutcracker")) return FRotator(Angle * (75.f / 90.f), 0, 0);
 			if (Name == TEXT("SK_TeddyBear")) return FRotator(-Angle, 0, 0);
-			if (Name == TEXT("SK_ReconSoldier") || Name == TEXT("SK_TinRobot"))
+			if (Name == TEXT("SK_ReconSoldier") || Name == TEXT("SK_ReconField") || Name == TEXT("SK_TinRobot"))
 				return FRotator(Angle, 0, 0);
 		}
 	return FRotator(0, 0, Angle);
@@ -579,8 +695,14 @@ void TBToyPresentation::Ground(UChildActorComponent* Visual, float FloorZ)
 			continue;
 		}
 		// Foot bones sit slightly above the sole. Use the lower supporting foot, never the lifted one.
-		float Bottom = FMath::Min(Part->GetSocketLocation(Left).Z, Part->GetSocketLocation(Right).Z) - .7f;
-		if (Part->GetSkeletalMeshAsset()->GetName().Contains(TEXT("Teddy")))
+		// 新しい兵士の足首は身長100cmのメッシュで靴底から約8cm。
+		const auto* Mesh = Part->GetSkeletalMeshAsset();
+		const bool Plush = IsPlushBear(Mesh);
+		float Sole = Mesh->GetFName() == TEXT("SK_ReconField") ? 8.f * Part->GetComponentScale().Z : .7f;
+		// 新しいクマは座ったときも足裏が最下点。腰の高さで補正すると浮く。
+		if (Plush) Sole = .56f * Part->GetComponentScale().Z;
+		float Bottom = FMath::Min(Part->GetSocketLocation(Left).Z, Part->GetSocketLocation(Right).Z) - Sole;
+		if (!Plush && Mesh->GetName().Contains(TEXT("Teddy")))
 		{
 			Bottom = FMath::Min(Bottom, float(Part->GetSocketLocation(TEXT("pelvis")).Z - 3.f));
 		}
