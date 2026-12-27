@@ -20,6 +20,8 @@ void TBPushableProps::ConfigureCharacterCollision(UStaticMeshComponent& Part)
 	Part.SetCollisionResponseToChannel(ECC_GameTraceChannel1, bYieldsToToy ? ECR_Ignore : ECR_Block);
 	Part.SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	Part.CanCharacterStepUpOn = ECB_No;
+	// 段差の乗り越えとは別に、車輪などを接地面にすると体重が掛かり、押し返されて床に沈む。
+	Part.SetWalkableSlopeOverride(FWalkableSlopeOverride(WalkableSlope_Unwalkable, 0.f));
 }
 
 TBPushableProps::ESelection TBPushableProps::SelectionForLevel(const ULevel& Level)

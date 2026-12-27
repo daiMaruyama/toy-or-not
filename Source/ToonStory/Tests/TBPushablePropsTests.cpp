@@ -121,6 +121,8 @@ bool FTBExpandedPropsTest::RunTest(const FString& Parameters)
 			TestEqual(FString::Printf(TEXT("押し方によらず大きさでおもちゃの衝突を決める (%s)"), *Tag.ToString()),
 				SizePart->GetCollisionResponseToChannel(ECC_GameTraceChannel1), Ratio > 1. ? ECR_Block : ECR_Ignore);
 			TestEqual(TEXT("人間の移動を妨げない"), SizePart->GetCollisionResponseToChannel(ECC_Pawn), ECR_Ignore);
+			TestTrue(TEXT("押せる小物は水平面でも足場にならない"),
+				SizePart->GetWalkableSlopeOverride().ModifyWalkableFloorZ(0.7f) > 1.f);
 		}
 	}
 	SizeProbe->Destroy();
