@@ -50,6 +50,7 @@ bool UTBTitleMenu::BuildPaperLayout()
 	HelpButton->SetCaption(TBText::Get(TEXT("Root.Title.Help")));
 	OptionsButton->SetCaption(TBText::Get(TEXT("Options.Title")));
 	QuitButton->SetCaption(TBText::Get(TEXT("Root.Title.QuitShort")));
+	HostButton->GetButton()->OnPressed.AddDynamic(this, &ThisClass::HostPressed);
 	HostButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::Host);
 	FindButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::Find);
 	QuitButton->GetButton()->OnClicked.AddDynamic(this, &ThisClass::AskQuit);
@@ -214,6 +215,11 @@ FReply UTBTitleMenu::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKe
 	if (bRoomCardsShown && bBack)
 	{
 		CloseFinder();
+		return FReply::Handled();
+	}
+	if (bBack && !KeyEvent.IsRepeat() && Session && Session->CanCancelMigration())
+	{
+		Host();
 		return FReply::Handled();
 	}
 	return Super::NativeOnPreviewKeyDown(Geometry, KeyEvent);

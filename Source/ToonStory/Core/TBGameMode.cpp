@@ -465,6 +465,7 @@ int32 ATBGameMode::LobbyPlayerCount() const
 void ATBGameMode::SyncLobbyCounts()
 {
 	auto* State = TB::GS(GetWorld());
+	if (State) State->RefreshSuccessor();
 	if (!State || State->Phase != ETBPhase::Lobby || State->bTravelPending) return;
 	const int32 Count = LobbyPlayerCount();
 	// Real players take precedence if someone joins after NPC counts were selected.

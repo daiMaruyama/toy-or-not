@@ -2,7 +2,13 @@
 
 ゲームの起動先は `/Game/Maps/Title` です。TitleはPawnを生成しない独立したレベルで、背景・文字・UMGメニューは仮デザインです。エディタの起動先は引き続きTB_KidsRoomです。
 
-## 担当範囲
+## ホスト退出時の流れ
+
+ホストが退出するか接続が切れると、残った参加者は一度Titleに戻ります。後継者を受信済みなら、UTBSessionが新しい部屋の作成・検索・参加を自動で進めます。引き継ぎ中は手動の作成・検索・参加を止めます。検証手順は [設定と切断時の確認](PLAYTEST.md#設定と切断時の確認) を参照してください。
+
+引き継ぎの確認・検索中は「部屋をつくる」の位置に「キャンセル」を表示します。Escとゲームパッドの戻るでも中止できます。ヘルプなどが開いている場合はその画面を閉じる操作が優先です。キャンセルした人はタイトルに残り、後継者が辞退した場合は次の候補に引き継ぎます。
+
+## Title初回実装時の担当範囲
 
 Title UIから既存のUTBSessionのHost / Find / Join / Leaveを呼び、Rooms・Status・IsBusyを表示に使い、Changedで表示を更新します。通信処理の内部は別担当のため変更しません。
 
@@ -10,7 +16,7 @@ UTBSessionの変更は、ReturnOfflineの移動先をTB_KidsRoom（未配置時�
 
 初回実装で追加していた通信状態管理、失敗時の自動後始末、タイムアウト処理、内部セッションにアクセスするNetworkPeerテストは取り消しました。以前の通信テスト結果は取り消し前の実装の記録であり、現在の切断処理の検証結果としては扱いません。
 
-## 仕様との照合で残った事項
+## Title初回実装時に残った事項
 
 [Notionのタスク](https://app.notion.com/p/3f2c02ee3d45816ea82eed41a9e0e892)には「退出・セッション破棄・通信失敗・トラベル失敗は、すべてReturnOfflineを通る」とあるものの、現行のTravelFailedはStatusの更新のみで、自動退出しません。またNetworkFailedの退出予約はIdle時に限られ、現在のWorldのタイマーを使います。このため、戻り先の変更だけで失敗時のTitle復帰を保証することはできません。ネットワーク担当との確認事項であり、Title側に代替の通信制御は追加していません。
 
@@ -19,11 +25,11 @@ UTBSessionの変更は、ReturnOfflineの移動先をTB_KidsRoom（未配置時�
 ## 手動確認
 
 1. コンテンツブラウザでMaps/Titleを開き、Standalone Game・Play Standaloneで再生する。
-2. Host roomでステージ内のロビーへ移動し、Close room / TitleでTitleへ戻る。再度作成できることを確認する。
+2. Host roomでロビーへ移動し、Leave roomでTitleへ戻る。再度作成できることを確認する。
 3. 2人で確認する場合は、もう一方がFind roomsで検索し、一覧から選んでJoin selected roomを押す。
 4. ロビーで役割希望・人数設定・Readyをそろえ、ホストがStart matchを押す。2人の短時間試験ならホストで `TBRules 1 1 10 5` を使う。
 5. 結果からReturn together to lobbyを選び、同じ部屋のまま再戦できることを確認する。
-6. ロビー・結果のLeave room / Close room、または試合中のEscメニューから退出してTitleへ戻る。
+6. ロビー・結果のLeave room、または試合中のEscメニューから退出してTitleへ戻る。ホストが退出した場合は残った人が新しいロビーに集合することも確認する。
 
 試合中のメニューはゲームを一時停止しません。PIEではEscがPlay終了に割り当てられている場合があるため、その場合はF10コンソールのTBLeaveで退出を確認してください。
 

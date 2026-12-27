@@ -72,7 +72,7 @@ void UTBTitleMenu::NativeConstruct()
 	Refresh(); // A late subscriber also needs the current state.
 	// 物語はゲーム起動後の最初の1回だけ。寸劇が無ければ、その段階は飛ばす。
 	auto* Memory = GetGameInstance()->GetSubsystem<UTBTitleStory>();
-	if (Memory && !Memory->bShown)
+	if (Memory && !Memory->bShown && !(Session && Session->CanCancelMigration()))
 	{
 		EnterStory();
 	}
@@ -242,7 +242,8 @@ void UTBTitleMenu::EnterMenu(bool bBeforeStoryEnd)
 	TitlePrintSheet->SetRenderTranslation(FVector2D(-680.f, 0));
 	MenuLayer->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	if (Blackout && BlackoutFade <= 0.f) Blackout->SetVisibility(ESlateVisibility::Collapsed);
-	HostButton->GetButton()->SetKeyboardFocus();
+	if (HostButton->GetButton()->GetIsFocusable()) HostButton->GetButton()->SetKeyboardFocus();
+	else HostButton->SetKeyboardFocus();
 }
 
 FReply UTBTitleMenu::NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& MouseEvent)
@@ -334,7 +335,11 @@ void UTBTitleMenu::Refresh()
 {
 	if (!Session) return;
 	const bool Ready = !Session->IsBusy();
-	HostButton->SetIsEnabled(Ready);
+	// 引き継ぎ待ちの間だけ、使えない「部屋をつくる」の位置を中止操作に使う。
+	const bool bCancel = Session->CanCancelMigration();
+	HostButton->SetCaption(bCancel ? FText::FromString(TBText::GetLanguage() == TEXT("en") ?
+	    TEXT("Cancel") : TEXT("キャンセル")) : TBText::Get(TEXT("Root.Title.Host")));
+	HostButton->SetIsEnabled(Ready || bCancel);
 	FindButton->SetIsEnabled(Ready);
 	FinderRefresh->GetButton()->SetIsEnabled(Ready);
 	FinderRefreshEmpty->GetButton()->SetIsEnabled(Ready);
@@ -412,7 +417,27 @@ namespace
 	}
 }
 
-void UTBTitleMenu::Host() { PlayMenuClick(GetGameInstance()); if (Session) Session->Host(); }
+void UTBTitleMenu::HostPressed()
+{
+	bPressedToCancel = Session && Session->CanCancelMigration();
+}
+
+void UTBTitleMenu::Host()
+{
+	if (!Session) return;
+	// 押してから離す間に元の部屋が見つかっても、キャンセル操作で部屋を作らない。
+	const bool bCancelRequested = bPressedToCancel;
+	bPressedToCancel = false;
+	if (Session->CanCancelMigration())
+	{
+		PlayMenuClick(GetGameInstance(), ETBSoundEvent::UIBack);
+		Session->CancelMigration();
+		return;
+	}
+	if (bCancelRequested) return;
+	PlayMenuClick(GetGameInstance());
+	Session->Host();
+}
 void UTBTitleMenu::Find()
 {
 	PlayMenuClick(GetGameInstance());

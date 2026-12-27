@@ -154,6 +154,8 @@ private:
 	int32 SelectedRoom = INDEX_NONE;
 	UFUNCTION() void Refresh();
 	UFUNCTION() void Hover();
+	bool bPressedToCancel = false;
+	UFUNCTION() void HostPressed();
 	UFUNCTION() void Host();
 	UFUNCTION() void Find();
 	UFUNCTION() void CloseFinder();

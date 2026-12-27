@@ -8,6 +8,8 @@
 #include "Engine/EngineBaseTypes.h"
 #include "TimerManager.h"
 #include "Containers/Ticker.h"
+#include "Data/TBTypes.h"
+#include "Core/TBGameState.h"
 #include "TBSession.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FTBSessionChanged);
@@ -31,6 +33,8 @@ public:
 	void Join(int32 Index);
 	UFUNCTION(BlueprintCallable)
 	void Leave();
+	bool CanCancelMigration() const;
+	void CancelMigration();
 	void RoomClosed();
 	void Kicked();
 	// 現在のPhaseに合わせ、検索・招待からの参加を開閉する（サーバー専用）。
@@ -38,7 +42,7 @@ public:
 	UFUNCTION(BlueprintPure)
 	bool IsBusy() const
 	{
-		return CurrentOperation != ESessionOperation::Idle;
+		return CurrentOperation != ESessionOperation::Idle || Migration.IsSet();
 	}
 	UPROPERTY(BlueprintReadOnly)
 	FString Status = TEXT("Create a room or find friends to begin.");
@@ -55,6 +59,10 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FTBOfflineReturnTest;
 	friend class FTBSessionBuildCompatibilityTest;
+	friend class FTBHostMigrationTest;
+	friend class FTBMigrationRecoveryTest;
+	friend class FTBMigrationCancelTest;
+	friend class FTBTitleMigrationCancelTest;
 	friend class FTBSessionJoinCleanupTest;
 	friend class FTBUILocalizationRoomsTest;
 #endif
@@ -69,6 +77,43 @@ private:
 		Dropping
 	};
 	ESessionOperation CurrentOperation = ESessionOperation::Idle;
+	struct FMigration
+	{
+		FString Ticket;
+		FString SteamOwner;
+		FString PreviousRoom;
+		FString PreviousSteamOwner;
+		TArray<FTBHostCandidate> Candidates;
+		TSet<int32> Withdrawn;
+		int32 LocalIndex = INDEX_NONE;
+		int32 HostIndex = 0;
+		double HostNotBefore = 0;
+		bool ApplyWithdrawals(const TArray<FOnlineSessionSearchResult>& Results);
+		int32 MissingLANSearches = 0;
+		FTBSettings Rules;
+		int32 Stage = 0;
+		ETBTeam Preference = ETBTeam::None;
+		bool bHost = false;
+		bool bTraveling = false;
+		double Deadline = 0;
+		double NextAttempt = 0;
+		double OwnerCheckDeadline = 0;
+		bool Matches(const FOnlineSessionSearchResult& Result) const;
+		bool VerifyOwner(const FNamedOnlineSession* Room) const;
+	};
+	TOptional<FMigration> Migration;
+	TMap<FName, double> WithdrawalNotices;
+	void PublishWithdrawal(const FMigration& Plan);
+	void ExpireWithdrawals(double Now);
+	void CaptureMigration();
+	bool CheckSteamDeparture(double Now, const FString& Owner);
+	bool RetryMigrationJoin();
+	void TickMigration();
+	void FinishMigrationSearch(bool bSucceeded);
+	void RestoreMigratedLobby();
+	void StartHost();
+	void StartSearch();
+	void StartLeaving();
 	IOnlineSessionPtr Sessions;
 	TSharedPtr<FOnlineSessionSearch> Search;
 	TArray<FOnlineSessionSearchResult> Results;

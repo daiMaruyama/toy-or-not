@@ -27,6 +27,7 @@
 #include "LevelSequenceActor.h"
 #include "LevelSequencePlayer.h"
 #include "Misc/ScopeExit.h"
+#include "Online/OnlineSessionNames.h"
 #include "UObject/UObjectGlobals.h"
 #include "MovieScene.h"
 #include "UI/TBOptionsMenu.h"
@@ -74,6 +75,60 @@ namespace
 			Button->OnClicked.Broadcast();
 		}
 	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTBTitleMigrationCancelTest, "ToonStory.Title.MigrationCancel",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTBTitleMigrationCancelTest::RunTest(const FString&)
+{
+	auto* PC = StoryTestController();
+	if (!TestNotNull(TEXT("タイトルを表示するプレイヤー"), PC)) return false;
+	auto* Session = PC->GetGameInstance()->GetSubsystem<UTBSession>();
+	if (!Session || Session->IsBusy() || !Session->Rooms.IsEmpty() ||
+	    (Session->Sessions.IsValid() && Session->Sessions->GetNamedSession(NAME_GameSession)))
+	{
+		AddError(TEXT("通信中のセッションを使わず、オフラインで実行してください。"));
+		return false;
+	}
+	auto* Menu = UTBTitleMenu::Create(PC);
+	if (!TestNotNull(TEXT("タイトル画面"), Menu)) return false;
+	auto* Memory = PC->GetGameInstance()->GetSubsystem<UTBTitleStory>();
+	const bool bShown = Memory->bShown;
+	const FString Status = Session->Status;
+	ON_SCOPE_EXIT
+	{
+		Menu->RemoveFromParent();
+		Memory->bShown = bShown;
+		Session->Migration.Reset();
+		Session->Message(Status);
+	};
+	auto Start = [Session]()
+	{
+		Session->Migration.Emplace().Deadline = FPlatformTime::Seconds() + 45.0;
+		Session->Changed.Broadcast();
+	};
+	Start();
+	Menu->AddToViewport();
+	auto* Choice = Cast<UTBTitleChoice>(Menu->WidgetTree->FindWidget(TEXT("HostButton")));
+	if (!TestNotNull(TEXT("キャンセルに切り替えるボタン"), Choice)) return false;
+	TestTrue(TEXT("検索中でもキャンセルボタンを押せる"), Choice->GetButton()->GetIsEnabled());
+	PressStoryButton(Menu, TEXT("HostButton"));
+	TestFalse(TEXT("ボタンで中止"), Session->IsBusy());
+	for (const FKey& Key : {EKeys::Escape, EKeys::Gamepad_FaceButton_Right})
+	{
+		Start();
+		Menu->SendKeyDownForTest(FKeyEvent(Key, FModifierKeysState(), 0, true, 0, 0));
+		TestTrue(TEXT("押しっぱなしでは辞退しない"), Session->CanCancelMigration());
+		Menu->SendKeyDownForTest(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		TestFalse(TEXT("戻る操作で中止"), Session->IsBusy());
+	}
+	Start();
+	Choice->GetButton()->OnPressed.Broadcast();
+	Session->Migration.Reset();
+	Session->Changed.Broadcast();
+	PressStoryButton(Menu, TEXT("HostButton"));
+	TestFalse(TEXT("操作中に確認が終わっても誤って部屋を作らない"), Session->IsBusy());
+	return true;
 }
 
 // 物語は最初の1回だけ。寸劇が無ければすぐメニュー。飛ばす入力で黒から明けてメニューへ。触ってもループは止めず、放置すると寸劇（オプションや検索の途中は流さない）。「ストーリーを見る」で戻る。
