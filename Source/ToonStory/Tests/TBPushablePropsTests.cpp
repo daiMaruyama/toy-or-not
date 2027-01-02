@@ -113,9 +113,17 @@ bool FTBExpandedPropsTest::RunTest(const FString& Parameters)
 	{
 		SizePart->SetWorldScale3D(ToyExtent * Ratio / 50.);
 		SizePart->SetWorldRotation(FRotator(24, 48, 11));
-		TBPushableProps::ConfigureCharacterCollision(*SizePart);
-		TestEqual(TEXT("Only props larger than the toy can block its capsule"), SizePart->GetCollisionResponseToChannel(ECC_GameTraceChannel1),
-			Ratio > 1. ? ECR_Block : ECR_Ignore);
+		for (const FName Tag : {FName(), FName(TEXT("TBBumpProp")), FName(TEXT("TBHandPushProp"))})
+		{
+			SizePart->ComponentTags.Reset();
+			if (!Tag.IsNone()) SizePart->ComponentTags.Add(Tag);
+			TBPushableProps::ConfigureCharacterCollision(*SizePart);
+			TestEqual(FString::Printf(TEXT("押し方によらず大きさでおもちゃの衝突を決める (%s)"), *Tag.ToString()),
+				SizePart->GetCollisionResponseToChannel(ECC_GameTraceChannel1), Ratio > 1. ? ECR_Block : ECR_Ignore);
+			TestEqual(TEXT("人間の移動を妨げない"), SizePart->GetCollisionResponseToChannel(ECC_Pawn), ECR_Ignore);
+			TestTrue(TEXT("押せる小物は水平面でも足場にならない"),
+				SizePart->GetWalkableSlopeOverride().ModifyWalkableFloorZ(0.7f) > 1.f);
+		}
 	}
 	SizeProbe->Destroy();
 	auto Probe = MakeShared<FExpandedPropProbe>();

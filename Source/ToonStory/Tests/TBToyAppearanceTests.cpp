@@ -17,6 +17,7 @@
 #include "Core/TBGameState.h"
 #include "Core/TBPlayerState.h"
 #include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -144,6 +145,50 @@ bool FTBToyRoundTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(TEXT("Car has saved mesh"), Car->Car->GetStaticMesh() != nullptr);
 			TestEqual(TEXT("Car visual has no collision"), Car->Car->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+			TInlineComponentArray<UStaticMeshComponent*> Wheels(Car);
+			Wheels.Remove(Car->Car.Get());
+			TestEqual(TEXT("ミニカーには独立した車輪が4つある"), Wheels.Num(), 4);
+			if (const UStaticMesh* Body = Car->Car->GetStaticMesh())
+			{
+				TestEqual(TEXT("タイヤを外した車体を使う"), Body->GetFName(), FName(TEXT("SM_MinicarBody")));
+				TestTrue(TEXT("接地と運搬用の下端を保つ"), FMath::IsNearlyZero(Body->GetBoundingBox().Min.Z, .001));
+			}
+			const FTransform OwnerBefore = Toy->GetActorTransform();
+			const double Dt = World->GetDeltaSeconds();
+			if (TestTrue(TEXT("対戦の時間が進んでいる"), Dt > 0.))
+			{
+				// タイヤ半径ぶん移動すると、左右の車輪は車体座標で同じ向きに1ラジアン回る。
+				const float Speed = 1.965 * Car->Car->GetComponentScale().Z / Dt;
+				Car->Animate(Speed, false);
+				Car->Animate(Speed, true);
+				Car->Animate(0, false);
+				for (auto* Wheel : Wheels)
+				{
+					TestNotNull(TEXT("タイヤのメッシュ"), Wheel->GetStaticMesh().Get());
+					TestTrue(TEXT("車体のエモートに追従する"), Wheel->GetAttachParent() == Car->Car);
+					TestEqual(TEXT("車輪は表示専用"), Wheel->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+					const FVector Up = Wheel->GetRelativeTransform().GetRotation().GetAxisZ();
+					TestTrue(TEXT("凍結・待機で回転を止める"), Up.Equals(FVector(0, FMath::Sin(1.), FMath::Cos(1.)), .001));
+				}
+			}
+			if (Dt > 0. && Dt < .15)
+			{
+				// 車体が反転し切る前は左右とも逆回転する。舵角の影響は凍結で除く。
+				const float Speed = 1.965 * Car->Car->GetComponentScale().Z / Dt;
+				const FVector Reverse = -Car->GetActorForwardVector();
+				TGuardValue<FVector> Velocity(Toy->GetCharacterMovement()->Velocity, Reverse * Speed);
+				Car->Animate(Speed, false);
+				const double Travel = FVector::DotProduct(Reverse, Car->GetActorForwardVector());
+				TestTrue(TEXT("切り返し直後は車体に対して後退中"), Travel < 0.);
+				Car->Animate(0, true);
+				for (auto* Wheel : Wheels)
+				{
+					const FVector Up = Wheel->GetRelativeTransform().GetRotation().GetAxisZ();
+					TestTrue(TEXT("車体前後方向の移動量だけ転がる"),
+					    Up.Equals(FVector(0, FMath::Sin(1. + Travel), FMath::Cos(1. + Travel)), .001));
+				}
+			}
+			TestTrue(TEXT("車体の回転は所有者の位置と向きを変えない"), Toy->GetActorTransform().Equals(OwnerBefore));
 		}
 		else TestTrue(TEXT("Visual has a skeletal mesh"), Parts.Num() > 0);
 		for (auto* Part : Parts)

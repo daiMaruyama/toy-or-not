@@ -23,4 +23,14 @@ public:
 	void Ground(UChildActorComponent* Visual, float FloorZ);
 	void Grip(UChildActorComponent* Visual, const FVector& Position);
 	bool CarryContacts(const ATBCharacter* Human, FVector& Left, FVector& Right) const;
+
+private:
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Wheels[4];
+
+	double Spin = 0.;
+	double Steering = 0.;
+	TOptional<double> Heading;
+
+	void UpdateWheels(float Speed, double RollingSpeed, double Turn, float DeltaSeconds);
 };

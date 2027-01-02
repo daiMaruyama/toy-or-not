@@ -16,10 +16,12 @@ void TBPushableProps::ConfigureCharacterCollision(UStaticMeshComponent& Part)
 	const bool bYieldsToToy = Mesh && Width <= TBCharacterGeometry::ToyRadius + UE_KINDA_SMALL_NUMBER &&
 		Extent.GetMax() <= TBCharacterGeometry::ToyHalfHeight + UE_KINDA_SMALL_NUMBER;
 	Part.SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-	const bool bSeparateFromPawn = Part.ComponentHasTag(TEXT("TBBumpProp")) || Part.ComponentHasTag(TEXT("TBHandPushProp"));
-	Part.SetCollisionResponseToChannel(ECC_GameTraceChannel1, bYieldsToToy || bSeparateFromPawn ? ECR_Ignore : ECR_Block);
+	// 押し方のタグは接触時の力だけを変える。大きな荷物はおもちゃの通り抜けを防ぐ。
+	Part.SetCollisionResponseToChannel(ECC_GameTraceChannel1, bYieldsToToy ? ECR_Ignore : ECR_Block);
 	Part.SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	Part.CanCharacterStepUpOn = ECB_No;
+	// 段差の乗り越えとは別に、車輪などを接地面にすると体重が掛かり、押し返されて床に沈む。
+	Part.SetWalkableSlopeOverride(FWalkableSlopeOverride(WalkableSlope_Unwalkable, 0.f));
 }
 
 TBPushableProps::ESelection TBPushableProps::SelectionForLevel(const ULevel& Level)

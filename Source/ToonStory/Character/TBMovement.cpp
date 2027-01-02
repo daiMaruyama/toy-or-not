@@ -96,8 +96,32 @@ void UTBMovement::ApplyImpactPhysicsForces(const FHitResult& Impact, const FVect
 		PushedPropsThisFrame.Add(Part);
 		float Impulse = Part->GetMass() * DeltaSpeed;
 		if (Part->ComponentHasTag(TEXT("TBBumpProp"))) Impulse = FMath::Min(Impulse, bHuman ? 70.f : 9.f);
-		Part->AddImpulseAtLocation(Direction * Impulse, Impact.ImpactPoint);
+		// 押し続ける物の端に毎フレーム回転を加えると、角がおもちゃを巻き込む。
+		if (!bHuman && Part->GetCollisionResponseToChannel(ECC_GameTraceChannel1) == ECR_Block)
+		{
+			Part->AddImpulse(Direction * Impulse);
+		}
+		else
+		{
+			Part->AddImpulseAtLocation(Direction * Impulse, Impact.ImpactPoint);
+		}
 	}
+}
+
+FVector UTBMovement::GetPenetrationAdjustment(const FHitResult& Hit) const
+{
+	const FVector Adjustment = Super::GetPenetrationAdjustment(Hit);
+	const auto* Part = Hit.GetComponent();
+	if (!Hit.bStartPenetrating || Hit.PenetrationDepth > 1.f || !IsMovingOnGround() ||
+	    !Part || !Part->ComponentHasTag(TEXT("TBPushable")) ||
+	    !UpdatedPrimitive || UpdatedPrimitive->GetCollisionObjectType() != ECC_GameTraceChannel1)
+	{
+		return Adjustment;
+	}
+	// 車輪などの斜面から離れる際に床へ押し込まれないよう、水平方向に少し余裕を取る。
+	const FVector Away = Adjustment.GetSafeNormal2D();
+	if (Away.IsNearlyZero()) return Adjustment;
+	return ConstrainDirectionToPlane(Away * (Adjustment.Size() + .25));
 }
 
 void UTBMovement::SweepPushableProps(float DeltaSeconds)
