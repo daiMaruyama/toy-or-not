@@ -36,6 +36,7 @@ public:
 	virtual void MoveAutonomous(float ClientTimeStamp, float DeltaTime, uint8 CompressedFlags,
 	                            const FVector& NewAccel) override;
 private:
+	virtual FVector GetPenetrationAdjustment(const FHitResult& Hit) const override;
 	bool bTogglePress = false;
 	double NextImpactPulse = 0.;
 	bool bBrushingProp = false;

@@ -32,5 +32,5 @@ private:
 	double Steering = 0.;
 	TOptional<double> Heading;
 
-	void UpdateWheels(float Speed, double Turn, float DeltaSeconds);
+	void UpdateWheels(float Speed, double RollingSpeed, double Turn, float DeltaSeconds);
 };

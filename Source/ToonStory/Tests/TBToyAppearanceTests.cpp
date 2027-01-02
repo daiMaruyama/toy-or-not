@@ -171,6 +171,23 @@ bool FTBToyRoundTest::RunTest(const FString& Parameters)
 					TestTrue(TEXT("凍結・待機で回転を止める"), Up.Equals(FVector(0, FMath::Sin(1.), FMath::Cos(1.)), .001));
 				}
 			}
+			if (Dt > 0. && Dt < .15)
+			{
+				// 車体が反転し切る前は左右とも逆回転する。舵角の影響は凍結で除く。
+				const float Speed = 1.965 * Car->Car->GetComponentScale().Z / Dt;
+				const FVector Reverse = -Car->GetActorForwardVector();
+				TGuardValue<FVector> Velocity(Toy->GetCharacterMovement()->Velocity, Reverse * Speed);
+				Car->Animate(Speed, false);
+				const double Travel = FVector::DotProduct(Reverse, Car->GetActorForwardVector());
+				TestTrue(TEXT("切り返し直後は車体に対して後退中"), Travel < 0.);
+				Car->Animate(0, true);
+				for (auto* Wheel : Wheels)
+				{
+					const FVector Up = Wheel->GetRelativeTransform().GetRotation().GetAxisZ();
+					TestTrue(TEXT("車体前後方向の移動量だけ転がる"),
+					    Up.Equals(FVector(0, FMath::Sin(1. + Travel), FMath::Cos(1. + Travel)), .001));
+				}
+			}
 			TestTrue(TEXT("車体の回転は所有者の位置と向きを変えない"), Toy->GetActorTransform().Equals(OwnerBefore));
 		}
 		else TestTrue(TEXT("Visual has a skeletal mesh"), Parts.Num() > 0);

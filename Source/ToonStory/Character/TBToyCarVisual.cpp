@@ -60,11 +60,12 @@ void ATBToyCarVisual::Animate(float Speed, bool Frozen)
 		{
 			SetActorRelativeRotation(FRotator::ZeroRotator);
 		}
-		UpdateWheels(0, 0, 0);
+		UpdateWheels(0, 0, 0, 0);
 		return;
 	}
 	const float DeltaSeconds = GetWorld()->GetDeltaSeconds();
 	double Turn = 0.;
+	double RollingSpeed = Speed;
 	if (Pawn && Speed > 1.f)
 	{
 		// 親の視点が先に回っても、車体は直前の走行方向から最短の弧で追いつく。
@@ -74,15 +75,20 @@ void ATBToyCarVisual::Animate(float Speed, bool Frozen)
 		const double Step = FMath::Clamp(Turn * (1. - FMath::Exp(-21. * DeltaSeconds)), -Limit, Limit);
 		Heading = FRotator::NormalizeAxis(Previous + Step);
 		SetActorRotation(FRotator(0, Heading.GetValue(), 0));
+		// 切り返しでは車体が追いつくまで後退する。横滑りは転がりに含めない。
+		if (!Pawn->GetVelocity().IsNearlyZero())
+		{
+			RollingSpeed *= FMath::Cos(FMath::DegreesToRadians(Turn - Step));
+		}
 	}
 	else
 	{
 		Heading.Reset();
 	}
-	UpdateWheels(Speed, Turn, DeltaSeconds);
+	UpdateWheels(Speed, RollingSpeed, Turn, DeltaSeconds);
 }
 
-void ATBToyCarVisual::UpdateWheels(float Speed, double Turn, float DeltaSeconds)
+void ATBToyCarVisual::UpdateWheels(float Speed, double RollingSpeed, double Turn, float DeltaSeconds)
 {
 	const double Radius = TireRadius * Car->GetComponentScale().Z;
 	if (Speed <= 1.f || Radius <= UE_SMALL_NUMBER)
@@ -92,7 +98,7 @@ void ATBToyCarVisual::UpdateWheels(float Speed, double Turn, float DeltaSeconds)
 	}
 	else
 	{
-		Spin = FRotator::NormalizeAxis(Spin + FMath::RadiansToDegrees(Speed * DeltaSeconds / Radius));
+		Spin = FRotator::NormalizeAxis(Spin + FMath::RadiansToDegrees(RollingSpeed * DeltaSeconds / Radius));
 		const double Target = FMath::Clamp(Turn * .36, -10., 10.);
 		Steering = FMath::Lerp(Steering, Target, 1. - FMath::Exp(-24. * DeltaSeconds));
 	}
